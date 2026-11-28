@@ -30,10 +30,10 @@ def valid_hash(value: str) -> bool:
 
 
 def _parse_numstat(raw: str) -> dict[str, Any] | None:
-    header = raw.split("\0", 6)
-    if len(header) != 7 or not header[0]:
+    header = raw.split("\0", 7)
+    if len(header) != 8 or not header[0]:
         return None
-    commit_hash, subject, author, date, parents, body, numstat = header
+    commit_hash, subject, author, author_date, date, parents, body, numstat = header
     records = iter(numstat.removeprefix("\n").split("\0"))
     files: list[dict[str, Any]] = []
     for record in records:
@@ -68,6 +68,7 @@ def _parse_numstat(raw: str) -> dict[str, Any] | None:
         "subject": subject,
         "body": body,
         "author": author,
+        "author_date": author_date,
         "date": date,
         "parents": parents.split() if parents else [],
         "files": files,
@@ -94,7 +95,7 @@ def get_commit(repo: str, commit_hash: str) -> dict[str, Any] | None:
             "--no-textconv",
             "--numstat",
             "-z",
-            "--format=%H%x00%s%x00%an%x00%cI%x00%P%x00%b",
+            "--format=%H%x00%s%x00%an%x00%aI%x00%cI%x00%P%x00%b",
             commit_hash,
         ],
     )
@@ -247,3 +248,26 @@ def get_submodules(repo: str) -> dict[str, Any] | None:
         return None
     entries = parse_submodule_status(raw, index)
     return {"submodules": entries} if entries is not None else None
+
+
+def get_submodule_subject(repo: str, path: str, recorded_commit: str) -> str | None:
+    """親のindexが指すコミットを、初期化済みの子で読む。"""
+    result = get_submodules(repo)
+    if result is None or not any(
+        entry["path"] == path
+        and entry["recorded_commit"] == recorded_commit
+        and entry["status"] in ("same", "different")
+        for entry in result["submodules"]
+    ):
+        return None
+    child = Path(repo).resolve() / path
+    # Gitが親リポジトリを探索した場合や、別パスへのリンクは対象外。
+    if child.resolve() != child or gitinfo._run(str(child), ["rev-parse", "--show-prefix"]) != "\n":
+        return None
+    raw = gitinfo._run(
+        str(child), ["--no-replace-objects", "log", "-1", "--format=%H%x00%s", recorded_commit, "--"],
+    )
+    if raw is None:
+        return None
+    commit, separator, subject = raw.removesuffix("\n").partition("\0")
+    return subject if separator and commit == recorded_commit else None

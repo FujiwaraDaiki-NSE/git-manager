@@ -1,4 +1,5 @@
 from app import detail
+from fastapi.testclient import TestClient
 from test_project import commit, git, init_repo
 
 
@@ -15,10 +16,13 @@ def test_parse_submodule_states_and_recorded_commit():
     assert detail.parse_submodule_status("invalid", "") is None
 
 
-def test_checkout_and_index_shas_match_git(tmp_path):
+def test_checkout_and_index_shas_match_git(tmp_path, monkeypatch):
+    from app import main
+
     source = tmp_path / "source"
     repo = tmp_path / "repo"
     init_repo(source)
+    commit(source, "recorded submodule commit")
     init_repo(repo)
     git(repo, "-c", "protocol.file.allow=always", "submodule", "add", str(source), "libs/module")
     submodule = repo / "libs/module"
@@ -32,6 +36,19 @@ def test_checkout_and_index_shas_match_git(tmp_path):
             git(submodule, "config", "user.name", "Test")
             git(submodule, "config", "user.email", "test@example.com")
             commit(submodule, "local submodule commit")
+
+    path = str(repo)
+    monkeypatch.setattr(main, "STATE", {path: {}})
+    monkeypatch.setattr(main.paths, "to_container", lambda value: value)
+    client = TestClient(main.app)
+    endpoint = "/api/repo/submodule-subject"
+    params = {"path": path, "submodule": "libs/module", "recorded_commit": recorded}
+    assert client.get(endpoint, params=params).json() == {"subject": "recorded submodule commit"}
+    assert client.get(endpoint, params={**params, "recorded_commit": checkout}).json() == {"subject": None}
+    assert client.get(endpoint, params={**params, "submodule": "../source"}).json() == {"subject": None}
+    assert client.get(endpoint, params={**params, "recorded_commit": recorded[:9]}).status_code == 422
+    git(repo, "submodule", "deinit", "-f", "--", "libs/module")
+    assert client.get(endpoint, params=params).json() == {"subject": None}
 
 
 def test_without_gitmodules_does_not_run_git(tmp_path, monkeypatch):
@@ -48,7 +65,6 @@ def test_git_failure_is_not_empty_list(tmp_path, monkeypatch):
 
 
 def test_detail_endpoint_preserves_empty_failure_and_unknown(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
     from app import main
     path = str(tmp_path)
     monkeypatch.setattr(main, "STATE", {path: {}})

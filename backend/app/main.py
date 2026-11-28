@@ -164,6 +164,11 @@ def _get_submodules_sync(host_path: str, repo: str) -> dict[str, Any] | None:
         return detail.get_submodules(repo)
 
 
+def _get_submodule_subject_sync(host_path: str, repo: str, submodule: str, recorded_commit: str) -> str | None:
+    with _repo_lock(host_path):
+        return detail.get_submodule_subject(repo, submodule, recorded_commit)
+
+
 def _read_stashes_sync(host_path: str, repo: str) -> dict[str, Any] | None:
     with _repo_lock(host_path):
         return stashes.get_stashes(repo)
@@ -1420,6 +1425,17 @@ async def get_repo_submodules(path: str) -> dict[str, Any]:
     if result is None:
         raise HTTPException(status_code=502, detail="サブモジュールの状態を取得できませんでした")
     return result
+
+
+@app.get("/api/repo/submodule-subject")
+async def get_repo_submodule_subject(path: str, submodule: str, recorded_commit: str) -> dict[str, str | None]:
+    repo = _known_repo(path)
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", recorded_commit):
+        raise HTTPException(status_code=422, detail="記録コミットは完全なコミットハッシュで指定してください")
+    subject = await asyncio.get_running_loop().run_in_executor(
+        pool, _get_submodule_subject_sync, path, repo, submodule, recorded_commit,
+    )
+    return {"subject": subject}
 
 
 @app.get("/api/repo/stashes")

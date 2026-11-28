@@ -9,7 +9,7 @@ def git(repo, *args):
     ).stdout.decode('utf-8')
 
 
-def test_commit_preserves_filenames_and_rename_pairs(tmp_path):
+def test_commit_preserves_filenames_and_rename_pairs(tmp_path, monkeypatch):
     git(tmp_path, 'init', '-q', '-b', 'main')
     git(tmp_path, 'config', 'user.name', 'Test')
     git(tmp_path, 'config', 'user.email', 'test@example.invalid')
@@ -25,11 +25,15 @@ def test_commit_preserves_filenames_and_rename_pairs(tmp_path):
     (tmp_path / 'binary.bin').write_bytes(b'\0\1\2')
     git(tmp_path, 'add', '.')
     body = '変更理由\n\n- 名前を保持\n- 区切り文字\x1fを保持\n'
+    monkeypatch.setenv('GIT_AUTHOR_DATE', '2026-10-16T17:39:13+09:00')
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '2026-10-16T17:39:36+09:00')
     git(tmp_path, 'commit', '-qm', '日本語の変更\x1f区切り文字も保持', '-m', body)
     result = detail.get_commit(str(tmp_path), git(tmp_path, 'rev-parse', 'HEAD').strip())
     assert result is not None
     assert result['subject'] == '日本語の変更\x1f区切り文字も保持'
     assert result['body'] == body
+    assert result['author_date'] == '2026-10-16T17:39:13+09:00'
+    assert result['date'] == '2026-10-16T17:39:36+09:00'
     files = {file['path']: file for file in result['files']}
     assert set(files) == {*names, renamed, 'binary.bin'}
     assert files[renamed]['old_path'] == old
