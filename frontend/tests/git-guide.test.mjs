@@ -19,6 +19,11 @@ test("guide search combines purpose/command and category", () => {
   assert.equal(gitGuide.filter((item) => guideMatches(item, "worktree", "変更")).length, 0);
   assert.equal(gitGuide.filter((item) => guideMatches(item, "競合", "変更"))[0].id, "conflict");
 });
+test("git status and status find the same guide entry", () => {
+  const ids = (query) => gitGuide.filter((item) => guideMatches(item, query, "すべて", GUIDE_DEFAULT_HISTORY_COUNTS)).map((item) => item.id);
+  assert.deepEqual(ids("status"), ["status"]);
+  assert.deepEqual(ids("git status"), ids("status"));
+});
 test("repo paths are shell-quoted without expanding metacharacters", () => {
   assert.equal(guideCommand("/tmp/a'b $(secret)", "status"), "git -C '/tmp/a'\\''b $(secret)' status");
   assert.equal(guideCommand(null, "status"), "git status");

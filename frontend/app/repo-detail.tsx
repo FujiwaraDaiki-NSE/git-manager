@@ -41,10 +41,11 @@ import WorktreeDiff, { type WorktreeDiffStage } from "./worktree-diff";
 import "./repo-tools.css";
 import "./status-file-tools.css";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   BranchRelationSummary,
   GraphView,
+  type GraphSelection,
 } from "./graph-view";
 import { buildBranchRelationSummary } from "./branch-relation.mjs";
 import { BranchesResponse, CommitDetail, GraphResponse, Repo } from "./types";
@@ -71,7 +72,7 @@ type StatusFileOrder = "asc" | "desc";
 const GRAPH_LIMIT_STEP = 200;
 // Keep in sync with backend/app/main.py MAX_GRAPH_LIMIT.
 const MAX_GRAPH_LIMIT = 2_000;
-const COMMIT_FETCH_DEBOUNCE_MS = 150;
+const COMMIT_ARROW_DELAY_MS = 150;
 
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   let response: Response;
@@ -341,10 +342,12 @@ function StatusPane({ repo }: { repo: Repo }) {
 export function CommitPane({
   repoPath,
   hash,
+  fromArrow,
   onCopy,
 }: {
   repoPath: string;
   hash: string;
+  fromArrow: boolean;
   onCopy: ((command: string) => void) | null;
 }) {
   const titleId = useId();
@@ -352,13 +355,14 @@ export function CommitPane({
   const [commitState, setCommitState] = useState<LoadState>("loading");
   const [commitError, setCommitError] = useState<string | null>(null);
   const [commitRetry, setCommitRetry] = useState(0);
+  const pendingLoad = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     setCommit(null);
     setCommitState("loading");
     setCommitError(null);
-    const timer = window.setTimeout(() => {
+    const load = () => {
       void getJson<CommitDetail>(
         `/api/repo/commit?${apiQuery(repoPath, { hash })}`,
         controller.signal,
@@ -369,19 +373,36 @@ export function CommitPane({
           setCommitState("ready");
         })
         .catch((reason: unknown) => {
-          if (controller.signal.aborted)
-            return;
+          if (controller.signal.aborted) return;
           setCommitError(
             reason instanceof Error ? reason.message : "unknown error",
           );
           setCommitState("error");
         });
-    }, COMMIT_FETCH_DEBOUNCE_MS);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
     };
+    if (commitRetry === 0) {
+      const start = () => {
+        window.clearTimeout(timer);
+        pendingLoad.current = null;
+        load();
+      };
+      const timer = window.setTimeout(start, COMMIT_ARROW_DELAY_MS);
+      pendingLoad.current = start;
+      return () => {
+        window.clearTimeout(timer);
+        pendingLoad.current = null;
+        controller.abort();
+      };
+    }
+    load();
+    return () => controller.abort();
   }, [repoPath, hash, commitRetry]);
+
+  useEffect(() => {
+    if (!fromArrow) pendingLoad.current?.();
+  }, [repoPath, hash, commitRetry, fromArrow]);
+
+  const command = commit === null ? null : worktreeCommand(commit.command, repoPath, null);
 
   return (
     <section
@@ -392,15 +413,15 @@ export function CommitPane({
       <div className="section-head">
         <div>
           <h3 id={titleId}>コミット詳細</h3>
-          {commit && <code className="cmdhint">{commit.command}</code>}
+          {command !== null && <code className="cmdhint">{command}</code>}
         </div>
-        {commit && (onCopy === null ? (
-          <CopyButton value={commit.command} label="コマンドをコピー" />
+        {command !== null && (onCopy === null ? (
+          <CopyButton value={command} label="コマンドをコピー" />
         ) : (
           <button
             className="copy"
             type="button"
-            onClick={() => onCopy(commit.command)}
+            onClick={() => onCopy(command)}
           >
             コマンドをコピー
           </button>
@@ -425,7 +446,8 @@ export function CommitPane({
           <div className="commit-meta">
             <strong>{commit.subject || "(no subject)"}</strong>
             <span>{commit.author}</span>
-            <span>{commit.date}</span>
+            {commit.author_date !== commit.date && <span>作成日時 <time dateTime={commit.author_date}>{commit.author_date}</time></span>}
+            <span>コミット日時 <time dateTime={commit.date}>{commit.date}</time></span>
           </div>
           {commit.body && <details className="commit-message" key={commit.hash}>
             <summary>コミット本文</summary>
@@ -452,9 +474,10 @@ export function CommitPane({
             key={commit.hash}
             files={commit.files}
             downloadName={`${commit.hash}-files.tsv`}
+            fileHistoryContext={{ repoPath, hash: commit.hash }}
             fileDiffContext={commit.patch_truncated ? { repoPath, hash: commit.hash } : undefined}
           />
-          <PatchView key={commit.hash} patch={commit.patch} />
+          <PatchView key={`patch:${commit.hash}`} patch={commit.patch} />
           {commit.patch_truncated && (
             <div className="truncated" role="status">
               {truncationLabel(200)}
@@ -686,7 +709,7 @@ export default function RepoDetail({
   const [graphState, setGraphState] = useState<LoadState>("idle");
   const [graphError, setGraphError] = useState<string | null>(null);
   const [graphRetry, setGraphRetry] = useState(0);
-  const [selectedHash, setSelectedHash] = useState<string | null>(null);
+  const [selection, setSelection] = useState<GraphSelection | null>(null);
   const [branches, setBranches] = useState<BranchesResponse | null>(null);
   const [branchesState, setBranchesState] = useState<LoadState>("idle");
   const [branchesError, setBranchesError] = useState<string | null>(null);
@@ -694,7 +717,7 @@ export default function RepoDetail({
   const [showMerged, setShowMerged] = useState(false);
 
   useEffect(() => {
-    setSelectedHash(null);
+    setSelection(null);
     setShowMerged(false);
     setBranches(null);
   }, [repo.path]);
@@ -927,8 +950,8 @@ export default function RepoDetail({
                 <GraphView
                   rows={graph.rows}
                   maxLane={graph.max_lane}
-                  selectedHash={selectedHash}
-                  onSelect={setSelectedHash}
+                  selectedHash={selection?.hash ?? null}
+                  onSelect={setSelection}
                   onVirtualSelect={() => {
                     onTabChange("status");
                     document.getElementById("repo-tab-status")?.focus();
@@ -959,8 +982,8 @@ export default function RepoDetail({
         </section>
       )}
 
-      {activeTab === "graph" && selectedHash !== null && (
-        <CommitPane key={`${repo.path}:${selectedHash}`} repoPath={repo.path} hash={selectedHash} onCopy={onCopy} />
+      {activeTab === "graph" && selection !== null && (
+        <CommitPane key={`${repo.path}:${selection.hash}`} repoPath={repo.path} hash={selection.hash} fromArrow={selection.fromArrow} onCopy={onCopy} />
       )}
 
       {activeTab === "branches" && (

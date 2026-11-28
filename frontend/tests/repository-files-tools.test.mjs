@@ -12,6 +12,7 @@ import {
   repositoryFileLineContext,
   repositoryFilesQuery,
   repositoryFileQuery,
+  repositoryInventoryEmptyMessage,
   repositoryImagePreviewSrc,
   searchRepositoryFileEntries,
 } from "../app/repository-files-tools.mjs";
@@ -63,7 +64,7 @@ test("symlink targets stay unavailable when the retrieved tree cannot confirm th
 test("directory browsing creates only immediate children and breadcrumbs stay local", () => {
   assert.deepEqual(listRepositoryDirectoryEntries(entries, "").map((entry) => [entry.path, entry.type]), [["README.md", "blob"], ["src", "tree"]]);
   assert.deepEqual(listRepositoryDirectoryEntries(entries, "src").map((entry) => [entry.path, entry.type]), [["src/deep", "tree"], ["src/example.ts", "blob"]]);
-  assert.deepEqual(filterRepositoryFileEntries(entries, "src", "", false).map((entry) => entry.path), ["src/deep", "src/example.ts"]);
+  assert.deepEqual(filterRepositoryFileEntries(entries, "src", "", false, true).map((entry) => entry.path), ["src/deep", "src/example.ts"]);
 });
 
 test("path search covers all retrieved file entries and excludes directories", () => {
@@ -72,9 +73,26 @@ test("path search covers all retrieved file entries and excludes directories", (
 });
 
 test("directory path search matches retrieved trees across the inventory", () => {
-  assert.deepEqual(filterRepositoryFileEntries(entries, "unrelated", "SRC Deep", true), [entries[3]]);
-  assert.deepEqual(filterRepositoryFileEntries(entries, "", "example.ts", true), []);
+  assert.deepEqual(filterRepositoryFileEntries(entries, "unrelated", "SRC Deep", true, false), [entries[3]]);
+  assert.deepEqual(filterRepositoryFileEntries(entries, "", "example.ts", true, false), []);
   assert.throws(() => searchRepositoryFileEntries(entries, "src"), /directoriesOnly/);
+});
+
+test("scoped search keeps nested results and excludes sibling prefixes and the current tree", () => {
+  const inventory = [...entries, { ...entries[2], path: "src-other/example.ts" }];
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "ts", false, false).map((entry) => entry.path), [
+    "src-other/example.ts", "src/deep/value.ts", "src/example.ts",
+  ]);
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "ts", false, true).map((entry) => entry.path), ["src/deep/value.ts", "src/example.ts"]);
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "src", true, true), [entries[3]]);
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "", "example", false, true).map((entry) => entry.path), ["src-other/example.ts", "src/example.ts"]);
+});
+
+test("inventory empty messages distinguish a kind filter from an empty directory or search", () => {
+  assert.equal(repositoryInventoryEmptyMessage(false, "gitlink", false), "この階層にgitlinkはありません。");
+  assert.equal(repositoryInventoryEmptyMessage(false, null, false), "このディレクトリにファイルはありません。");
+  assert.equal(repositoryInventoryEmptyMessage(true, "gitlink", false), "検索に一致する取得済みパスはありません。");
+  assert.equal(repositoryInventoryEmptyMessage(false, "gitlink", true), "この階層に取得済みのgitlinkはありません。");
 });
 
 test("history handoff pins full hash, exact file, explicit follow, and info tab", () => {

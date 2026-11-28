@@ -8,6 +8,7 @@ import {
   findRepositoryTextMatches,
   indexRepositoryTextMatches,
   parseRepositoryLineNumber,
+  repositoryTextBlameRangeError,
   repositoryTextRange,
   REPOSITORY_TEXT_MAX_PREVIEW_BYTES,
   REPOSITORY_TEXT_PAGE_LINES,
@@ -78,7 +79,14 @@ function renderLineContent(
   return pieces;
 }
 
-export default function RepositoryTextView({ text, remote, revision, path }: { text: string; remote: string | null; revision: string; path: string }) {
+export default function RepositoryTextView({ text, remote, revision, path, blobSize, onBlameRange }: {
+  text: string;
+  remote: string | null;
+  revision: string;
+  path: string;
+  blobSize: number | null;
+  onBlameRange: ((range: { start: number; end: number }) => void) | null;
+}) {
   const previewText = useMemo(() => boundedRepositoryText(text, REPOSITORY_TEXT_MAX_PREVIEW_BYTES), [text]);
   const lines = useMemo(() => splitRepositoryText(previewText), [previewText]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -106,6 +114,7 @@ export default function RepositoryTextView({ text, remote, revision, path }: { t
   const activeMatchLine = activeMatch === undefined ? null : firstLines[activeMatchIndex];
   const goToLineNumber = useMemo(() => parseRepositoryLineNumber(lineQuery, lineNumber), [lineNumber, lineQuery]);
   const range = useMemo(() => repositoryTextRange(previewText, rangeStart, rangeEnd), [previewText, rangeEnd, rangeStart]);
+  const blameRangeError = onBlameRange ? repositoryTextBlameRangeError(lines, range, blobSize) : null;
   const githubRangeHref = buildRepositoryGitHubRangeHref(remote, revision, path, range);
   const resultsId = `${codeId}-results`;
 
@@ -178,12 +187,16 @@ export default function RepositoryTextView({ text, remote, revision, path }: { t
           <span className="repository-text-control-status" role="status">{lineQuery === "" ? `1〜${lineNumber}行` : goToLineNumber === null ? `1〜${lineNumber}の整数を指定` : `${goToLineNumber}行目へ移動できます`}</span>
         </div>
         <div className="repository-text-range-copy">
-          <label><span>開始行</span><input type="text" inputMode="numeric" value={rangeStart} onChange={(event) => setRangeStart(event.target.value)} placeholder="行番号" aria-label="コピー範囲の開始行" /></label>
+          <label><span>開始行</span><input type="text" inputMode="numeric" value={rangeStart} onChange={(event) => setRangeStart(event.target.value)} placeholder="行番号" aria-label="範囲の開始行" /></label>
           <span aria-hidden="true">〜</span>
-          <label><span>終了行</span><input type="text" inputMode="numeric" value={rangeEnd} onChange={(event) => setRangeEnd(event.target.value)} placeholder="行番号" aria-label="コピー範囲の終了行" /></label>
+          <label><span>終了行</span><input type="text" inputMode="numeric" value={rangeEnd} onChange={(event) => setRangeEnd(event.target.value)} placeholder="行番号" aria-label="範囲の終了行" /></label>
           {range ? <CopyButton value={range.text} label={`${range.start}〜${range.end}行目をコピー`} /> : <button type="button" className="copy-button" disabled aria-label="有効な行範囲を指定するとコピーできます">範囲をコピー</button>}
           {githubRangeHref && <CopyButton value={githubRangeHref} label="GitHub固定リンクをコピー" />}
-          <span className="repository-text-control-status" role="status">{rangeStart === "" && rangeEnd === "" ? "開始・終了行を指定するとコピーできます" : range === null ? `1〜${lineNumber}の有効な範囲を指定` : `${range.start}〜${range.end}行目をコピーできます`}</span>
+          {onBlameRange && <button type="button" disabled={range === null || blameRangeError !== null} onClick={() => {
+            if (range && blameRangeError === null) onBlameRange({ start: range.start, end: range.end });
+          }}>この範囲の変更元</button>}
+          <span className="repository-text-control-status" role="status">{rangeStart === "" && rangeEnd === "" ? "開始・終了行を指定してください" : range === null ? `1〜${lineNumber}の有効な範囲を指定` : `${range.start}〜${range.end}行目を選択中`}</span>
+          {blameRangeError && <span className="repository-text-control-status" role="status">{blameRangeError}</span>}
         </div>
         <div className="repository-text-display-controls">
           <button type="button" aria-pressed={showWhitespace} onClick={() => setShowWhitespace((value) => !value)}>{showWhitespace ? "空白記号を隠す" : "空白を可視化"}</button>

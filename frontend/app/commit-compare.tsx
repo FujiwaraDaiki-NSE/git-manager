@@ -11,6 +11,8 @@ import {
   buildComparisonFilesCsv,
   buildComparisonMarkdown,
   COMPARISON_STAT_LABELS,
+  comparisonEmptyMessage,
+  comparisonFileLineChanges,
   comparisonPathChanges,
   comparisonStatChanges,
   comparisonTextLineCounts,
@@ -138,6 +140,22 @@ function ComparisonPathChanges({ previous, current }: { previous: Numstat[]; cur
   );
 }
 
+function ComparisonFileLineChanges({ previous, current }: { previous: Numstat[]; current: Numstat[] }) {
+  const [open, setOpen] = useState(false);
+  const changes = comparisonFileLineChanges(previous, current);
+  return (
+    <details className="commit-compare-path-changes" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>共通ファイルの行数比較（{changes.length.toLocaleString()}件）</summary>
+      {open && (changes.length === 0 ? <p>行数が変化したファイルや計測対象外のファイルはありません。</p> : (
+        <ul>{changes.map(({ path, before, after }) => <li key={path}>
+          <code>{path}</code>
+          <div>前回 {before === null ? "対象外" : `追加${before.additions.toLocaleString()}・削除${before.deletions.toLocaleString()}`} → 今回 {after === null ? "対象外" : `追加${after.additions.toLocaleString()}・削除${after.deletions.toLocaleString()}`}</div>
+        </li>)}</ul>
+      ))}
+    </details>
+  );
+}
+
 export default function CommitCompare({ path, laneComparison }: CommitCompareProps) {
   const titleId = `commit-compare-title-${useId().replaceAll(":", "")}`;
   const [base, setBase] = useState("");
@@ -257,6 +275,7 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
     ? { base: base.trim(), target: target.trim(), mode }
     : request === null ? null : { base: laneComparison.base, target: laneComparison.target, mode: request.mode };
   const resultIsCurrent = sameRequest(comparisonInput, loadedRequest) || sameRequest(comparisonInput, data);
+  const emptyMessage = data === null ? null : comparisonEmptyMessage(data);
   const body = (
       <div className="commit-compare-body">
         {laneComparison !== null ? (
@@ -337,6 +356,7 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
               </div>
             </div>
             <ComparisonStats stats={data.stats} files={data.files} />
+            {emptyMessage !== null && <p className="commit-compare-text-lines">{emptyMessage}</p>}
             <details className="commit-compare-evidence">
               <summary>取得した比較の再利用・記録</summary>
               <dl>
@@ -373,6 +393,7 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
                 </table>
               </div>
               <ComparisonPathChanges previous={previous.files} current={data.files} />
+              <ComparisonFileLineChanges previous={previous.files} current={data.files} />
             </details>}
             <div className="commit-compare-command">
               <div><span>再現コマンド（読み取り専用・ハッシュ固定）</span><code>{comparisonReproductionCommand(path, data.command)}</code></div>

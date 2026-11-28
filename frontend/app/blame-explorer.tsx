@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CommitFiles from "./commit-files";
 import CopyButton from "./copy-button";
 import PatchView from "./patch-view";
@@ -53,6 +53,8 @@ type BlameResponse = {
 };
 
 type LoadState = "idle" | "loading" | "ready" | "error";
+
+export type BlameTarget = { revision: string; file: string; start: number; end: number };
 
 function shortHash(value: string) {
   return value.slice(0, 10);
@@ -220,7 +222,7 @@ function BlameOriginalSource({ path, line, onClose }: { path: string; line: Blam
   </dialog>;
 }
 
-export default function BlameExplorer({ path }: { path: string }) {
+export default function BlameExplorer({ path, sourceTarget }: { path: string; sourceTarget: BlameTarget | null }) {
   const [revision, setRevision] = useState("");
   const [file, setFile] = useState("");
   const [start, setStart] = useState("");
@@ -243,26 +245,13 @@ export default function BlameExplorer({ path }: { path: string }) {
   const [originalSource, setOriginalSource] = useState<{ path: string; line: BlameLine; trigger: HTMLButtonElement } | null>(null);
   const requestControllerRef = useRef<AbortController | null>(null);
   const requestKeyRef = useRef<string | null>(null);
+  const summaryRef = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
 
-  // A repository or investigation input change invalidates all rows tied to
-  // the previous immutable snapshot and aborts its in-flight request.
-  useEffect(() => {
+  const clearResult = useCallback(() => {
     requestControllerRef.current?.abort();
     requestControllerRef.current = null;
     requestKeyRef.current = null;
-    setRevision("");
-    setFile("");
-    setStart("");
-    setEnd("");
-    setQuery("");
-    setAuthorFilter("");
-    setCommitFilter("");
-    setDateFrom("");
-    setDateTo("");
-    setSubsetStart("");
-    setSubsetEnd("");
-    setLineOrder(BLAME_LINE_ORDER_CURRENT);
     setLines([]);
     setPinnedHash(null);
     setRange(null);
@@ -271,22 +260,11 @@ export default function BlameExplorer({ path }: { path: string }) {
     setExportStatus("");
     setSelectedHash(null);
     setOriginalSource(null);
-    setOpen(false);
-  }, [path]);
+  }, []);
 
-  useEffect(() => {
+  useEffect(() => () => {
     requestControllerRef.current?.abort();
-    requestControllerRef.current = null;
-    requestKeyRef.current = null;
-    setLines([]);
-    setPinnedHash(null);
-    setRange(null);
-    setState("idle");
-    setError(null);
-    setExportStatus("");
-    setSelectedHash(null);
-    setOriginalSource(null);
-  }, [file, revision, start, end]);
+  }, []);
 
   const authors = useMemo(() => blameAuthors(lines) as string[], [lines]);
   const commits = useMemo(() => blameCommits(lines) as string[], [lines]);
@@ -315,43 +293,24 @@ export default function BlameExplorer({ path }: { path: string }) {
   const rawContentIsNonContiguous = useMemo(() => blameRawLineContentIsNonContiguous(filtered), [filtered]);
   const hasFilters = query.trim() !== "" || authorFilter !== "" || commitFilter !== "" || dateFrom !== "" || dateTo !== "" || subsetStart !== "" || subsetEnd !== "" || lineOrder !== BLAME_LINE_ORDER_CURRENT;
 
-  const run = () => {
-    let selectedStart: number;
-    let selectedEnd: number;
-    try {
-      selectedStart = parseLineNumber(start, "開始行");
-      selectedEnd = parseLineNumber(end, "終了行");
-      if (selectedEnd < selectedStart) throw new Error("終了行は開始行以上で指定してください。");
-      if (selectedEnd - selectedStart + 1 > MAX_BLAME_LINES) throw new Error(`1回に取得できる行数は${MAX_BLAME_LINES}行以下です。`);
-    } catch (caught: unknown) {
-      setError(caught instanceof Error ? caught.message : "行範囲を確認してください。");
-      setState("error");
-      return;
-    }
+  const run = useCallback(({ revision, file, start, end }: BlameTarget) => {
     if (!revision || !file) {
       setError("リビジョンとファイル相対パスを入力してください。");
       setState("error");
       return;
     }
-    const requestKey = blameRequestKey(path, revision, file, selectedStart, selectedEnd);
+    const requestKey = blameRequestKey(path, revision, file, start, end);
     if (requestKey === null) {
       setError("調査条件を確認してください。");
       setState("error");
       return;
     }
-    requestControllerRef.current?.abort();
+    clearResult();
     const controller = new AbortController();
     requestControllerRef.current = controller;
     requestKeyRef.current = requestKey;
     setState("loading");
-    setError(null);
-    setLines([]);
-    setPinnedHash(null);
-    setRange(null);
-    setSelectedHash(null);
-    setOriginalSource(null);
-    setExportStatus("");
-    const params = blameQuery(path, revision, file, selectedStart, selectedEnd);
+    const params = blameQuery(path, revision, file, start, end);
     void fetch(`/api/repo/blame?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(await responseError(response));
       return await response.json() as BlameResponse;
@@ -368,9 +327,22 @@ export default function BlameExplorer({ path }: { path: string }) {
     }).finally(() => {
       if (requestControllerRef.current === controller && requestKeyRef.current === requestKey) requestControllerRef.current = null;
     });
+  }, [clearResult, path]);
+
+  const runFromForm = () => {
+    try {
+      const selectedStart = parseLineNumber(start, "開始行");
+      const selectedEnd = parseLineNumber(end, "終了行");
+      if (selectedEnd < selectedStart) throw new Error("終了行は開始行以上で指定してください。");
+      if (selectedEnd - selectedStart + 1 > MAX_BLAME_LINES) throw new Error(`1回に取得できる行数は${MAX_BLAME_LINES}行以下です。`);
+      run({ revision, file, start: selectedStart, end: selectedEnd });
+    } catch (caught: unknown) {
+      setError(caught instanceof Error ? caught.message : "行範囲を確認してください。");
+      setState("error");
+    }
   };
 
-  const clearFilters = () => {
+  const clearFilters = useCallback(() => {
     setQuery("");
     setAuthorFilter("");
     setCommitFilter("");
@@ -380,10 +352,22 @@ export default function BlameExplorer({ path }: { path: string }) {
     setSubsetEnd("");
     setLineOrder(BLAME_LINE_ORDER_CURRENT);
     setExportStatus("");
-  };
+  }, []);
+
+  useEffect(() => {
+    if (sourceTarget === null) return;
+    setRevision(sourceTarget.revision);
+    setFile(sourceTarget.file);
+    setStart(String(sourceTarget.start));
+    setEnd(String(sourceTarget.end));
+    clearFilters();
+    setOpen(true);
+    run(sourceTarget);
+    summaryRef.current?.focus();
+  }, [clearFilters, run, sourceTarget]);
 
   return <details className="blame-explorer" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary id="blame-explorer-title">行ごとの変更元を調べる <span>明示した版・範囲・CSV/JSON</span></summary>
+    <summary id="blame-explorer-title" ref={summaryRef}>行ごとの変更元を調べる <span>明示した版・範囲・CSV/JSON</span></summary>
     <div className="blame-explorer-body">
       <div className="blame-heading">
         <div>
@@ -394,11 +378,11 @@ export default function BlameExplorer({ path }: { path: string }) {
       </div>
 
       <div className="blame-inputs" role="group" aria-label="行帰属の対象">
-        <label><span>リビジョン（必須）</span><input type="text" value={revision} onChange={(event) => setRevision(event.target.value)} placeholder="HEAD、ブランチ名、完全ハッシュ" aria-label="行帰属のリビジョン" /></label>
-        <label><span>ファイル相対パス（必須）</span><input type="text" value={file} onChange={(event) => setFile(event.target.value)} placeholder="src/example.ts" aria-label="行帰属のファイル相対パス" /></label>
-        <label className="blame-line-number"><span>開始行（必須）</span><input type="text" inputMode="numeric" value={start} onChange={(event) => setStart(event.target.value)} placeholder="1" aria-label="行帰属の開始行" /></label>
-        <label className="blame-line-number"><span>終了行（必須）</span><input type="text" inputMode="numeric" value={end} onChange={(event) => setEnd(event.target.value)} placeholder="20" aria-label="行帰属の終了行" /></label>
-        <button type="button" className="primary-action" disabled={state === "loading"} onClick={run}>{state === "loading" ? "行帰属を取得中…" : "行帰属を取得"}</button>
+        <label><span>リビジョン（必須）</span><input type="text" value={revision} onChange={(event) => { setRevision(event.target.value); clearResult(); }} placeholder="HEAD、ブランチ名、完全ハッシュ" aria-label="行帰属のリビジョン" /></label>
+        <label><span>ファイル相対パス（必須）</span><input type="text" value={file} onChange={(event) => { setFile(event.target.value); clearResult(); }} placeholder="src/example.ts" aria-label="行帰属のファイル相対パス" /></label>
+        <label className="blame-line-number"><span>開始行（必須）</span><input type="text" inputMode="numeric" value={start} onChange={(event) => { setStart(event.target.value); clearResult(); }} placeholder="1" aria-label="行帰属の開始行" /></label>
+        <label className="blame-line-number"><span>終了行（必須）</span><input type="text" inputMode="numeric" value={end} onChange={(event) => { setEnd(event.target.value); clearResult(); }} placeholder="20" aria-label="行帰属の終了行" /></label>
+        <button type="button" className="primary-action" disabled={state === "loading"} onClick={runFromForm}>{state === "loading" ? "行帰属を取得中…" : "行帰属を取得"}</button>
       </div>
       <p className="blame-input-note">1回に取得できる範囲は最大{MAX_BLAME_LINES}行です。バイナリ、シンボリックリンク、Gitリンクは対象外です。</p>
 

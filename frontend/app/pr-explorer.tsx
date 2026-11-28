@@ -466,7 +466,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
         }}
       >
         <button className="subtle-button" type="button" onClick={() => commitDialog.current?.close()}>閉じる</button>
-        {selectedHash !== null && <CommitPane key={selectedHash} repoPath={project.main_path} hash={selectedHash} onCopy={null} />}
+        {selectedHash !== null && <CommitPane key={selectedHash} repoPath={project.main_path} hash={selectedHash} fromArrow={false} onCopy={null} />}
       </dialog>
     </section>
   );

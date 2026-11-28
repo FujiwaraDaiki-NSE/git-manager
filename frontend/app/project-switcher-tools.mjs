@@ -80,13 +80,14 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
   if (!query) return [];
   const terms = query.split(/\s+/);
 
-  /** @type {Map<string, { path: string, branch: string | null }[]>} */
+  /** @type {Map<string, { path: string, branch: string | null, head: string | null }[]>} */
   const matchesByProject = new Map();
   for (const repo of repos.values()) {
     if (repo.pending || repo.worktree_state === "prunable") continue;
     const branch = repo.detached === true || typeof repo.branch !== "string" || !repo.branch ? null : repo.branch;
     if (branch === null && repo.detached !== true) continue;
-    const checkout = { path: repo.path, branch };
+    const head = typeof repo.head === "string" ? repo.head.toLowerCase() : null;
+    const checkout = { path: repo.path, branch, head };
     const matches = matchesByProject.get(repo.common_dir);
     if (matches) matches.push(checkout);
     else matchesByProject.set(repo.common_dir, [checkout]);
@@ -97,14 +98,19 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
     if (project.main_path === null || matches === undefined) return [];
     const mainPath = project.main_path;
     const projectName = project.name.toLocaleLowerCase();
-    return matches.flatMap(({ path, branch }) => {
+    return matches.flatMap(({ path, branch, head }) => {
       const checkoutPath = path.toLocaleLowerCase();
       const branchName = branch?.toLocaleLowerCase();
-      if (!terms.every((term) => projectName.includes(term) || checkoutPath.includes(term) || branchName?.includes(term))) return [];
+      if (!terms.every((term) => projectName.includes(term) || checkoutPath.includes(term) || branchName?.includes(term)
+        || (head !== null && /^[0-9a-f]{4,64}$/.test(term) && head.startsWith(term)))) return [];
       const lane = branch === null ? `worktree:${path}` : `branch:${branch}`;
-      const params = new URLSearchParams({ path: mainPath, tab: "flow", range: "7d", lane });
+      const params = new URLSearchParams({ path: mainPath, tab: "flow", range: "7d" });
       if (homeQuery) params.set("home", homeQuery);
-      return [{ project, path, branch, href: `/project?${params}` }];
+      const statusParams = new URLSearchParams(params);
+      statusParams.set("gitPath", path);
+      statusParams.set("gitTab", "status");
+      params.set("lane", lane);
+      return [{ project, path, branch, href: `/project?${params}`, statusHref: `/project?${statusParams}` }];
     });
   });
 }

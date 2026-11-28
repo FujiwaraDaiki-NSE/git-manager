@@ -6,9 +6,9 @@ import CopyButton from "./copy-button";
 import type { CommitDetail } from "./types";
 import {
   adjacentTags,
-  collapseTagTargets,
   encodeTagCreatorFilter,
   filterTagInvestigation,
+  groupTagTargets,
   hasUnknownTagCreator,
   TAG_CREATOR_DATE_ALL,
   TAG_CREATOR_DATE_FILTERS,
@@ -18,7 +18,6 @@ import {
   tagCreatorIdentities,
   tagInvestigationMarkdown,
   tagSelectionVisibility,
-  tagTargetGroupSize,
   tagsJson,
   UNKNOWN_TAG_CREATOR_FILTER,
   UNKNOWN_TAG_OBJECT_TYPE_FILTER,
@@ -77,6 +76,19 @@ function shortHash(value: string | null) {
 
 function typeLabel(type: TagType) {
   return type === "annotated" ? "注釈付き" : "軽量";
+}
+
+function TagCreator({ tag }: { tag: TagSummary }) {
+  const label = tag.type === "annotated" ? "タグ作成者・日時"
+    : tag.peeled_type === "commit" ? "参照先のコミッター・日時"
+    : "作成者・日時";
+  return (
+    <span className="tag-explorer-creator">
+      <span>{label}</span>
+      <span>{tagCreatorIdentity(tag.creator) ?? "人物未取得"}</span>
+      <time dateTime={tag.creator_date || undefined}>{exactDate(tag.creator_date)}</time>
+    </span>
+  );
 }
 
 async function responseError(response: Response) {
@@ -265,14 +277,18 @@ export default function TagExplorer({ path }: { path: string }) {
     () => filterTagInvestigation(inventory?.tags ?? [], filterOptions) as TagSummary[],
     [filterOptions, inventory?.tags],
   );
-  const visible: TagSummary[] = useMemo(
-    () => collapseTagTargets(filtered, collapseTargets) as TagSummary[],
+  const groups: TagSummary[][] = useMemo(
+    () => groupTagTargets(filtered, collapseTargets) as TagSummary[][],
     [collapseTargets, filtered],
   );
+  const visible = useMemo(() => groups.map(([tag]) => tag), [groups]);
   const creatorIdentities = useMemo(() => tagCreatorIdentities(inventory?.tags ?? []), [inventory?.tags]);
   const includesUnknownCreator = useMemo(() => hasUnknownTagCreator(inventory?.tags ?? []), [inventory?.tags]);
   const dateRangeError = useMemo(() => tagCreatorDateRangeError(startDate, endDate), [endDate, startDate]);
-  const navigation = useMemo(() => adjacentTags(visible, selectedName), [selectedName, visible]);
+  const navigation = useMemo(() => {
+    const group = groups.find((tags) => tags.some((tag) => tag.name === selectedName));
+    return adjacentTags(visible, group ? group[0].name : null);
+  }, [groups, selectedName, visible]);
   const selectionVisibility = useMemo(() => tagSelectionVisibility(filtered, visible, selectedName), [filtered, selectedName, visible]);
   const tagReport = useMemo(() => detail ? tagInvestigationMarkdown(detail, path, commit) : null, [commit, detail, path]);
   const selectedTag = inventory?.tags.find((tag) => tag.name === selectedName);
@@ -340,7 +356,7 @@ export default function TagExplorer({ path }: { path: string }) {
       <summary>タグを調べる <span>一覧・検索・注釈</span></summary>
       <div className="tag-explorer-body">
         <div className="tag-explorer-heading">
-          <div><h3>タグを読み取り専用で確認</h3><p>タグの参照先と作成者を確認し、注釈付きタグのメッセージを表示します。</p></div>
+          <div><h3>タグを読み取り専用で確認</h3><p>タグの参照先や日時を確認し、注釈付きタグのメッセージを表示します。</p></div>
           <button className="tag-explorer-refresh" type="button" onClick={() => void loadInventory(true)} disabled={inventoryState === "loading"}>{inventoryState === "loading" ? "読み込み中…" : "一覧を更新"}</button>
         </div>
 
@@ -358,11 +374,11 @@ export default function TagExplorer({ path }: { path: string }) {
               </select>
             </label>
             <label><span>種類</span><select value={type} onChange={(event) => setType(event.target.value as "all" | TagType)} aria-label="タグの種類で絞り込み">{TAG_TYPES.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>
-            <label><span>作成者（完全一致）</span><select value={creatorFilter} onChange={(event) => setCreatorFilter(event.target.value)} aria-label="タグの作成者で完全一致絞り込み"><option value="">すべて</option>{creatorIdentities.map((identity) => <option key={identity} value={encodeTagCreatorFilter(identity)}>{identity}</option>)}{includesUnknownCreator && <option value={UNKNOWN_TAG_CREATOR_FILTER}>作成者未取得</option>}</select></label>
+            <label><span>人物（完全一致）</span><select value={creatorFilter} onChange={(event) => setCreatorFilter(event.target.value)} aria-label="タグ作成者・コミッターで完全一致絞り込み"><option value="">すべて</option>{creatorIdentities.map((identity) => <option key={identity} value={encodeTagCreatorFilter(identity)}>{identity}</option>)}{includesUnknownCreator && <option value={UNKNOWN_TAG_CREATOR_FILTER}>人物未取得</option>}</select></label>
             <label><span>対象object type</span><select value={objectType} onChange={(event) => setObjectType(event.target.value)} aria-label="タグの対象object typeで絞り込み"><option value="">すべて</option>{TAG_OBJECT_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}<option value={UNKNOWN_TAG_OBJECT_TYPE_FILTER}>対象不明</option></select></label>
-            <label><span>作成日の状態</span><select value={datePresence} onChange={(event) => { const next = event.target.value as TagCreatorDatePresence; setDatePresence(next); if (next === TAG_CREATOR_DATE_UNKNOWN) { setStartDate(null); setEndDate(null); } }} aria-label="タグ作成日の取得状態で絞り込み">{TAG_CREATOR_DATE_FILTERS.map((value) => <option key={value} value={value}>{value === TAG_CREATOR_DATE_ALL ? "すべて" : value === "known" ? "作成日あり" : "作成日未取得"}</option>)}</select></label>
-            <label><span>開始日（ローカル）</span><input type="date" value={startDate ?? ""} disabled={datePresence === TAG_CREATOR_DATE_UNKNOWN} onChange={(event) => setStartDate(event.target.value || null)} aria-label="タグ作成日の開始日（ローカル）" aria-invalid={Boolean(dateRangeError)} aria-describedby={dateRangeError ? "tag-explorer-date-error" : undefined} /></label>
-            <label><span>終了日（ローカル）</span><input type="date" value={endDate ?? ""} disabled={datePresence === TAG_CREATOR_DATE_UNKNOWN} onChange={(event) => setEndDate(event.target.value || null)} aria-label="タグ作成日の終了日（ローカル）" aria-invalid={Boolean(dateRangeError)} aria-describedby={dateRangeError ? "tag-explorer-date-error" : undefined} /></label>
+            <label><span>日時の取得状態</span><select value={datePresence} onChange={(event) => { const next = event.target.value as TagCreatorDatePresence; setDatePresence(next); if (next === TAG_CREATOR_DATE_UNKNOWN) { setStartDate(null); setEndDate(null); } }} aria-label="日時の取得状態で絞り込み">{TAG_CREATOR_DATE_FILTERS.map((value) => <option key={value} value={value}>{value === TAG_CREATOR_DATE_ALL ? "すべて" : value === "known" ? "日時あり" : "日時未取得"}</option>)}</select></label>
+            <label><span>開始日（ローカル）</span><input type="date" value={startDate ?? ""} disabled={datePresence === TAG_CREATOR_DATE_UNKNOWN} onChange={(event) => setStartDate(event.target.value || null)} aria-label="タグ一覧の日時の開始日（ローカル）" aria-invalid={Boolean(dateRangeError)} aria-describedby={dateRangeError ? "tag-explorer-date-error" : undefined} /></label>
+            <label><span>終了日（ローカル）</span><input type="date" value={endDate ?? ""} disabled={datePresence === TAG_CREATOR_DATE_UNKNOWN} onChange={(event) => setEndDate(event.target.value || null)} aria-label="タグ一覧の日時の終了日（ローカル）" aria-invalid={Boolean(dateRangeError)} aria-describedby={dateRangeError ? "tag-explorer-date-error" : undefined} /></label>
             <label><span>並び順</span><select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="タグの並び順">{TAG_SORTS.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>
             <label className="tag-explorer-collapse"><input type="checkbox" checked={collapseTargets} onChange={(event) => setCollapseTargets(event.target.checked)} aria-label="同じ対象objectを代表タグ1件にまとめる" /><span>同一対象をまとめる</span></label>
             <div className="tag-explorer-filter-actions">
@@ -376,9 +392,40 @@ export default function TagExplorer({ path }: { path: string }) {
           {dateRangeError && <p className="tag-explorer-date-error" id="tag-explorer-date-error" role="alert">{dateRangeError}</p>}
 
           {selectedName && selectionVisibility === "filtered" && <div className="tag-explorer-selection-notice" role="status"><span>選択中のタグ「{selectedName}」は現在の絞り込み条件で非表示です。</span><button type="button" onClick={clearSelection} aria-label="現在の条件外になったタグの選択を解除">選択を解除</button></div>}
-          {selectedName && selectionVisibility === "collapsed" && <div className="tag-explorer-selection-notice" role="status"><span>選択中のタグ「{selectedName}」は同じ対象objectの代表タグにまとめられているため、一覧では非表示です。詳細の選択は保持しています。</span><button type="button" onClick={clearSelection} aria-label="集約されたタグの選択を解除">選択を解除</button></div>}
+          {selectedName && selectionVisibility === "collapsed" && <div className="tag-explorer-selection-notice" role="status"><span>選択中のタグ「{selectedName}」は代表タグの別名として表示できます。</span><button type="button" onClick={clearSelection} aria-label="集約されたタグの選択を解除">選択を解除</button></div>}
 
-          {inventory.tags.length === 0 ? <p className="tag-explorer-empty">タグはありません。</p> : visible.length === 0 ? <p className="tag-explorer-empty">{dateRangeError ? "日付範囲が無効なため、タグを表示できません。" : "条件に一致するタグはありません。"}</p> : <div className="tag-explorer-table-wrap"><table className="tag-explorer-table"><caption className="sr-only">表示中のタグ一覧</caption><thead><tr><th scope="col">タグ名</th><th scope="col">種類</th><th scope="col">タグobject</th><th scope="col">参照先</th><th scope="col">作成者・日付</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead><tbody>{visible.map((tag) => { const groupSize = collapseTargets ? tagTargetGroupSize(filtered, tag) : 1; return <tr key={tag.name} className={tag.name === selectedName ? "is-selected" : undefined}><td><button className="tag-explorer-select" type="button" onClick={() => setSelectedName(tag.name)} aria-pressed={tag.name === selectedName}><strong>{tag.name}</strong>{groupSize > 1 && <span className="tag-explorer-collapse-label">同一対象 {groupSize}件の代表</span>}</button></td><td><span className={`tag-explorer-type tag-explorer-type-${tag.type}`}>{typeLabel(tag.type)}</span></td><td><code title={tag.hash}>{shortHash(tag.hash)}</code><CopyButton value={tag.hash} label={`${tag.name} のtag object hashをコピー`} /></td><td><code title={tag.peeled_hash || undefined}>{shortHash(tag.peeled_hash)}</code><span className="tag-explorer-target-type">{tag.peeled_type || "対象不明"}</span></td><td><span>{tagCreatorIdentity(tag.creator) ?? "作成者未取得"}</span><time dateTime={tag.creator_date || undefined}>{exactDate(tag.creator_date)}</time></td><td><button className="tag-explorer-detail-button" type="button" onClick={() => setSelectedName(tag.name)} aria-label={`${tag.name}の詳細を表示`}>詳細</button></td></tr>; })}</tbody></table></div>}
+          {inventory.tags.length === 0 ? <p className="tag-explorer-empty">タグはありません。</p> : visible.length === 0 ? <p className="tag-explorer-empty">{dateRangeError ? "日付範囲が無効なため、タグを表示できません。" : "条件に一致するタグはありません。"}</p> : (
+            <div className="tag-explorer-table-wrap">
+              <table className="tag-explorer-table">
+                <caption className="sr-only">表示中のタグ一覧</caption>
+                <thead><tr><th scope="col">タグ名</th><th scope="col">種類</th><th scope="col">タグobject</th><th scope="col">参照先</th><th scope="col">人物・日時</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
+                <tbody>
+                  {groups.map(([tag, ...aliases]) => (
+                    <tr key={tag.name} className={tag.name === selectedName ? "is-selected" : undefined}>
+                      <td>
+                        <button className="tag-explorer-select" type="button" onClick={() => setSelectedName(tag.name)} aria-pressed={tag.name === selectedName}><strong>{tag.name}</strong></button>
+                        {aliases.length > 0 && <details className="tag-explorer-aliases">
+                          <summary className="tag-explorer-collapse-label">同一対象 {aliases.length + 1}件</summary>
+                          <ul>
+                            {aliases.map((alias) => (
+                              <li key={alias.name}>
+                                <button className="tag-explorer-select" type="button" onClick={() => setSelectedName(alias.name)} aria-pressed={alias.name === selectedName} aria-label={`${alias.name}の詳細を表示`}>{alias.name}</button>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>}
+                      </td>
+                      <td><span className={`tag-explorer-type tag-explorer-type-${tag.type}`}>{typeLabel(tag.type)}</span></td>
+                      <td><code title={tag.hash}>{shortHash(tag.hash)}</code><CopyButton value={tag.hash} label={`${tag.name} のtag object hashをコピー`} /></td>
+                      <td><code title={tag.peeled_hash || undefined}>{shortHash(tag.peeled_hash)}</code><span className="tag-explorer-target-type">{tag.peeled_type || "対象不明"}</span></td>
+                      <td><TagCreator tag={tag} /></td>
+                      <td><button className="tag-explorer-detail-button" type="button" onClick={() => setSelectedName(tag.name)} aria-label={`${tag.name}の詳細を表示`}>詳細</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div className="tag-explorer-navigation" role="group" aria-label="表示中タグの移動">
             <button type="button" className="tag-explorer-export" onClick={() => navigation.previous && setSelectedName(navigation.previous.name)} disabled={navigation.previous === null} aria-label="前の表示中タグを選択">← 前のタグ</button>
             <span role="status">{navigation.index >= 0 ? `選択 ${navigation.index + 1} / ${navigation.count}` : selectedName ? selectionVisibility === "collapsed" ? "選択中タグは同一対象に集約されています" : "選択中タグは現在の条件外です" : "タグを選択してください"}</span>
@@ -408,7 +455,7 @@ export default function TagExplorer({ path }: { path: string }) {
 
         {detailState === "loading" && <p className="tag-explorer-state" role="status">選択したタグを読み込んでいます…</p>}
         {detailError && <p className="tag-explorer-error" role="alert">{detailError}</p>}
-        {detail && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><time dateTime={detail.creator_date || undefined}>{exactDate(detail.creator_date)}</time></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><code>{detail.hash}</code><CopyButton value={detail.hash} label={`${detail.name} のtag object hashをコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div></section>}
+        {detail && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><code>{detail.hash}</code><CopyButton value={detail.hash} label={`${detail.name} のtag object hashをコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div></section>}
       </div>
     </details>
   );

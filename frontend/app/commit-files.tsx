@@ -1,10 +1,12 @@
 "use client";
 
 import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { validCommitColumns } from "./ui-preference-tools.mjs";
 import { usePreference } from "./ui-preferences";
 import ScrollShadow from "./scroll-shadow";
 import CopyButton from "./copy-button";
+import { buildRepositoryFileHistoryHref } from "./repository-files-tools.mjs";
 import type { Numstat } from "./types";
 import "./commit-files.css";
 import {
@@ -43,6 +45,7 @@ type CommitFilesProps = {
   downloadName: string;
   renderFileSource?: (file: Numstat) => ReactNode;
   fileDiffContext?: { repoPath: string; hash: string };
+  fileHistoryContext?: { repoPath: string; hash: string };
 };
 
 const filters: { id: CommitFileFilter; label: string }[] = [
@@ -113,7 +116,9 @@ function FileVolume({ file }: { file: Numstat }) {
     : <span>計{volume.toLocaleString()}行</span>;
 }
 
-export default function CommitFiles({ files, downloadName, renderFileSource, fileDiffContext }: CommitFilesProps) {
+export default function CommitFiles({ files, downloadName, renderFileSource, fileDiffContext, fileHistoryContext }: CommitFilesProps) {
+  const home = useSearchParams().get("home");
+  const fileHistoryUrl = home === null ? "/project" : `/project?${new URLSearchParams({ home })}`;
   const [columns, setColumns] = usePreference("gitdash.commit-file-columns", [true, true, true], validColumns);
   const titleId = `commit-files-title-${useId().replaceAll(":", "")}`;
   const [query, setQuery] = useState("");
@@ -350,6 +355,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
                     {columns[2] && <td className="commit-files-volume"><FileVolume file={file} /></td>}
                     <td>
                       <FilePath file={file} />
+                      {fileHistoryContext && <a className="subtle-button commit-files-source-button" href={buildRepositoryFileHistoryHref(fileHistoryUrl, fileHistoryContext.repoPath, fileHistoryContext.hash, file.path, true)}>この版までの履歴</a>}
                       {diffCommand !== null && <CopyButton value={diffCommand} label="差分コマンドをコピー" />}
                       {renderFileSource && <button className="subtle-button commit-files-source-button" type="button" aria-expanded={sourceOpen} aria-label={`${file.path} の両版の原文`} onClick={() => setSourceFile(sourceOpen ? null : identity)}>両版の原文</button>}
                     </td>

@@ -112,6 +112,10 @@ test("worktree search keeps same-name branches in their own projects and links t
     { path: "/a", tab: "flow", range: "7d", lane: "branch:feature/shared", home: "git=dirty" },
     { path: "/b", tab: "flow", range: "7d", lane: "branch:feature/shared", home: "git=dirty" },
   ]);
+  assert.deepEqual(matches.map(({ statusHref }) => Object.fromEntries(new URL(statusHref, "http://localhost").searchParams)), [
+    { path: "/a", tab: "flow", range: "7d", home: "git=dirty", gitPath: "/a-task", gitTab: "status" },
+    { path: "/b", tab: "flow", range: "7d", home: "git=dirty", gitPath: "/b", gitTab: "status" },
+  ]);
   assert.deepEqual(search({ favoritesOnly: true }).map(({ path }) => path), ["/a-task"]);
   assert.deepEqual(search({ recentOnly: true }).map(({ path }) => path), ["/b"]);
   assert.deepEqual(search({ query: "alpha   FEATURE/SHARED /a-task" }), [matches[0]]);
@@ -121,4 +125,30 @@ test("worktree search keeps same-name branches in their own projects and links t
   const [detached] = search({ query: "detached #1" });
   assert.equal(detached.branch, null);
   assert.equal(new URL(detached.href, "http://localhost").searchParams.get("lane"), "worktree:/a-detached #1");
+  assert.equal(new URL(detached.statusHref, "http://localhost").searchParams.get("gitPath"), "/a-detached #1");
+});
+
+test("HEAD search returns every matching checkout by full SHA or prefix", () => {
+  const head = "d8a92400112233445566778899aabbccddeeff00";
+  const projects = [
+    { id: "/a", name: "Alpha", main_path: "/a" },
+    { id: "/b", name: "Beta", main_path: "/b" },
+  ];
+  const repos = new Map([
+    ["/a", { path: "/a", common_dir: "/a", branch: "main", head }],
+    ["/b-detached", { path: "/b-detached", common_dir: "/b", detached: true, head }],
+    ["/a-other", { path: "/a-other", common_dir: "/a", branch: "other", head: `1111111${head.slice(0, 33)}` }],
+    ["/a-unobserved", { path: "/a-unobserved", common_dir: "/a", branch: "unobserved", head: null, last_commit: { hash: head } }],
+    ["/b-pending", { path: "/b-pending", common_dir: "/b", branch: "pending", head, pending: true }],
+    ["/b-removed", { path: "/b-removed", common_dir: "/b", branch: "removed", head, worktree_state: "prunable" }],
+  ]);
+  const searchPaths = (query) => findProjectSwitcherWorktrees(projects, repos, {
+    query, favoritesOnly: false, recentOnly: false, favoriteIds: new Set(), recentPaths: [],
+  }, null).map(({ path }) => path);
+
+  assert.deepEqual(searchPaths(head), ["/a", "/b-detached"]);
+  assert.deepEqual(searchPaths(" D8A9240 "), ["/a", "/b-detached"]);
+  assert.deepEqual(searchPaths("beta d8a9240"), ["/b-detached"]);
+  assert.deepEqual(searchPaths("8a9240"), []);
+  assert.deepEqual(searchPaths("d8a"), []);
 });

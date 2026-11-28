@@ -224,8 +224,8 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
     <dialog className="project-switch-dialog" ref={dialog} aria-labelledby="project-switch-title" onCancel={(event) => { event.preventDefault(); closeSwitcher(); }} onClick={(event) => { if (event.target === event.currentTarget) { const rect = event.currentTarget.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeSwitcher(); } }}>
       <div className="project-switch-heading"><div><span className="eyebrow">QUICK SWITCH</span><h2 id="project-switch-title">プロジェクトを切り替え</h2></div><button className="icon-close" type="button" aria-label="プロジェクトの切り替えを閉じる" onClick={closeSwitcher}>×</button></div>
       <div className="project-switch-search">
-        <label><span className="sr-only">プロジェクト・ブランチ・作業ディレクトリを検索</span><input ref={input} type="search" placeholder="プロジェクト名・ブランチ名・パス・リモート" aria-describedby={searchHintId} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} /></label>
-        <p className="project-switch-local-note" id={searchHintId}>作業ディレクトリの検索例 <code>git-manager main</code></p>
+        <label><span className="sr-only">プロジェクト・ブランチ・作業ディレクトリを検索</span><input ref={input} type="search" placeholder="プロジェクト名・ブランチ名・パス・リモート・HEADのSHA" aria-describedby={searchHintId} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} /></label>
+        <p className="project-switch-local-note" id={searchHintId}>作業ディレクトリの検索例 <code>git-manager main</code>。HEADのSHAは先頭4桁から検索できます。</p>
       </div>
       <div className="project-switch-options" role="group" aria-label="プロジェクトの絞り込みと並び順">
         <button className="project-switch-filter" type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly((value) => !value)}>{favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入りのみ"}</button>
@@ -240,11 +240,14 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
       <div className="project-switch-count" role="status">{initialLoading ? "プロジェクトを読み込み中…" : showResults ? `${matches.length} プロジェクト${hasQuery ? ` · ${worktreeMatches.length} 作業ディレクトリ` : ""}${loading ? " · 更新中" : ""}` : ""}</div>
       {showResults && <div className="project-switch-results">
         {matches.map((project) => project.main_path === null ? <div className="project-switch-unavailable" key={project.id} aria-disabled="true">{project.name}<span>作業パス未取得</span></div> : <Link prefetch={false} href={`/project?path=${encodeURIComponent(project.main_path)}&tab=flow&range=7d${homeQuery ? `&home=${encodeURIComponent(homeQuery)}` : ""}`} key={project.id} data-project-switch-result="true" aria-current={project.main_path === currentPath ? "page" : undefined} onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}><span><strong>{project.name}</strong><code>{project.main_path}</code></span><span>{project.main_path === currentPath ? "表示中" : "→"}</span></Link>)}
-        {worktreeMatches.map(({ project, path, branch, href }) => (
-          <Link prefetch={false} href={href} key={path} className="project-switch-worktree" data-project-switch-result="true" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>
-            <span><strong>{branch === null ? "HEAD切り離し（ブランチなし）" : branch}</strong><span>{project.name}</span><code>{path}</code></span>
-            <span aria-hidden="true">→</span>
-          </Link>
+        {worktreeMatches.map(({ project, path, branch, href, statusHref }) => (
+          <div key={path} className="project-switch-worktree">
+            <Link prefetch={false} href={href} className="project-switch-worktree-main" data-project-switch-result="true" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>
+              <span><strong>{branch === null ? "HEAD切り離し（ブランチなし）" : branch}</strong><span>{project.name}</span><code>{path}</code></span>
+              <span aria-hidden="true">→</span>
+            </Link>
+            <Link prefetch={false} href={statusHref} aria-label={`Git状態を開く（${path}）`} data-project-switch-result="true" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>Git状態</Link>
+          </div>
         ))}
         {matches.length === 0 && worktreeMatches.length === 0 && <div className="project-switch-empty">
           {emptyMessage}

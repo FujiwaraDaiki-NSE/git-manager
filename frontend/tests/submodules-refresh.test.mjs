@@ -13,18 +13,20 @@ import * as repositoryFilesTools from "../app/repository-files-tools.mjs";
 test("repo更新で再取得し、取得中の表示保持・失敗表示・成功後の回復を行う", async () => {
   const values = [];
   const requests = [];
-  let cursor = 0, previousDeps, cleanup;
+  const effects = [];
+  let cursor = 0;
   const hooks = {
     useState(initial) {
       const index = cursor++;
       if (!(index in values)) values[index] = initial;
-      return [values[index], (value) => { values[index] = value; }];
+      return [values[index], (value) => { values[index] = typeof value === "function" ? value(values[index]) : value; }];
     },
     useEffect(effect, deps) {
-      if (!previousDeps || deps.some((value, index) => value !== previousDeps[index])) {
-        cleanup?.();
-        previousDeps = deps;
-        cleanup = effect();
+      const index = cursor++;
+      const previous = effects[index];
+      if (!previous || deps.some((value, depIndex) => value !== previous.deps[depIndex])) {
+        previous?.cleanup();
+        effects[index] = { deps, cleanup: effect() };
       }
     },
   };
@@ -41,12 +43,26 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
       if (id === "./project-flow.mjs") return projectFlow;
       if (id === "./repository-files-tools.mjs") return repositoryFilesTools;
       if (id === "./copy-button") return { default: () => null, __esModule: true };
+      if (id === "./repository-file-source") return {
+        default: ({ path, revision, file }) => React.createElement("output", null, `${path}:${revision}:${file}`),
+        __esModule: true,
+      };
       return baseRequire(id);
     },
-    fetch: (_url, options) => new Promise((resolve) => { requests.push({ resolve, signal: options.signal }); }),
+    fetch: (url, options) => new Promise((resolve) => { requests.push({ url: new URL(url, "http://localhost"), resolve, signal: options.signal }); }),
   });
   let element;
   const render = (repo) => { cursor = 0; element = module.exports.default({ repo }); return renderToStaticMarkup(element); };
+  const toggle = (key, open = true) => {
+    const details = [];
+    function visit(node) {
+      if (!React.isValidElement(node)) return;
+      if (node.type === "details") details.push(node);
+      React.Children.forEach(node.props.children, visit);
+    }
+    visit(element);
+    details.find((node) => node.key === key).props.onToggle({ currentTarget: { open } });
+  };
   const respond = async (ok, state = "same") => {
     requests.at(-1).resolve({ ok, status: ok ? 200 : 502, json: async () => ({ submodules: [{
       path: "lib", recorded_commit: "a".repeat(40), checkout_commit: state === "uninitialized" ? null : "a".repeat(40), status: state,
@@ -68,6 +84,13 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   assert.match(before, /未初期化/);
   assert.match(before, /現在のチェックアウト <code>未確定<\/code>/);
   assert.doesNotMatch(before, /取得できませんでした/);
+  assert.doesNotMatch(before, /<output>/);
+  toggle("lib");
+  render(repo);
+  assert.equal(requests.length, 2);
+  toggle("lib", false);
+  toggle(null);
+  assert.match(render(repo), new RegExp(`<output>/repo:${parentHead}:\\.gitmodules</output>`));
   const historyHref = before.match(/href="([^"]+)">親での参照更新履歴<\/a>/)[1].replaceAll("&amp;", "&");
   const history = new URL(historyHref, "http://localhost");
   assert.equal(history.pathname, "/project");
@@ -91,6 +114,17 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   assert.match(render(repo), /親のindex <code>a{40}<\/code>.*現在のチェックアウト <code>a{40}<\/code>/);
   assert.doesNotMatch(render(repo), /未初期化/);
   assert.equal(requests.length, 4);
+  toggle("lib");
+  assert.match(render(repo), /件名を取得中/);
+  assert.equal(requests.length, 5);
+  const subject = requests.at(-1);
+  assert.equal(subject.url.pathname, "/api/repo/submodule-subject");
+  assert.deepEqual(Object.fromEntries(subject.url.searchParams), {
+    path: "/repo", submodule: "lib", recorded_commit: "a".repeat(40),
+  });
+  subject.resolve({ ok: true, json: async () => ({ subject: "recorded subject" }) });
+  await new Promise(setImmediate);
+  assert.match(render(repo), /親のindex <code>a{40}<\/code> <span>recorded subject<\/span>/);
   repo = { ...repo };
   render(repo);
   requests.at(-1).resolve({ ok: true, json: async () => ({ submodules: [] }) });
@@ -99,5 +133,5 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   repo = { ...repo };
   render(repo);
   assert.equal(render(repo), "");
-  cleanup();
+  effects.forEach(({ cleanup }) => cleanup());
 });

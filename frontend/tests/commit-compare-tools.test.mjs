@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   buildComparisonFilesCsv,
   buildComparisonMarkdown,
+  comparisonEmptyMessage,
+  comparisonFileLineChanges,
   comparisonPathChanges,
   comparisonStatChanges,
   comparisonTextLineCounts,
@@ -116,4 +118,32 @@ test("comparison path changes use unique file paths, including rename or copy de
     currentOnly: ["new.txt"], previousOnly: ["source.txt"],
   });
   assert.deepEqual(comparisonPathChanges(current, current), { currentOnly: [], previousOnly: [] });
+});
+
+test("empty comparisons distinguish identical resolved commits from distinct commits", () => {
+  assert.equal(comparisonEmptyMessage({ base: "a", target: "a", stats: { files: 0 } }), "同じコミットを指定しています");
+  assert.equal(comparisonEmptyMessage({ base: "a", target: "b", stats: { files: 0 } }), "異なるコミットですが、比較したファイルに差分はありません");
+  assert.equal(comparisonEmptyMessage({ base: "a", target: "b", stats: { files: 1 } }), null);
+});
+
+test("common paths report changes to either count and retain unmeasured comparisons", () => {
+  const previous = [
+    { path: "matched.txt", additions: 4, deletions: 0, binary: false },
+    { path: "unchanged.txt", additions: 1, deletions: 2, binary: false },
+    { path: "previous.txt", additions: 2, deletions: 0, binary: false },
+    { path: "image.png", additions: 0, deletions: 0, binary: true },
+    { path: "unknown.txt", additions: 3, deletions: "-", binary: false },
+  ];
+  const current = [
+    { path: "matched.txt", old_path: "old.txt", additions: 3, deletions: 1, binary: false },
+    previous[1],
+    { path: "current.txt", additions: 2, deletions: 0, binary: false },
+    previous[3],
+    { path: "unknown.txt", additions: 0, deletions: 1, binary: false },
+  ];
+  assert.deepEqual(comparisonFileLineChanges(previous, current), [
+    { path: "matched.txt", before: { additions: 4, deletions: 0 }, after: { additions: 3, deletions: 1 } },
+    { path: "image.png", before: null, after: null },
+    { path: "unknown.txt", before: null, after: { additions: 0, deletions: 1 } },
+  ]);
 });

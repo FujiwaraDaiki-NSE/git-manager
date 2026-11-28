@@ -11,8 +11,10 @@ import {
   repositoryFileName,
   repositoryFileQuery,
   repositoryFilesQuery,
+  repositoryInventoryEmptyMessage,
   repositoryImagePreviewSrc,
 } from "./repository-files-tools.mjs";
+import BlameExplorer, { type BlameTarget } from "./blame-explorer";
 import CopyButton from "./copy-button";
 import RepositoryTextView from "./repository-text-view";
 import { organizeInventory, inventoryPathList, inventoryCsv, adjacentInventoryFiles } from "./repository-inventory-tools.mjs";
@@ -51,6 +53,14 @@ type RepositoryFilePayload = {
 };
 
 type LoadState = "idle" | "loading" | "ready" | "error";
+
+const fileKindLabels = {
+  all: "すべて",
+  directory: "ディレクトリ",
+  file: "通常ファイル",
+  symlink: "symlink",
+  gitlink: "gitlink",
+};
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
@@ -125,14 +135,15 @@ function breadcrumbParts(directory: string) {
 }
 
 function fullHash(value: string) {
-  return /^[0-9a-f]{40,64}$/iu.test(value);
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value);
 }
 
 export default function RepositoryFiles({ path, remote }: { path: string; remote: string | null }) {
   const [revision, setRevision] = useState("");
   const [directory, setDirectory] = useState("");
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState("all");
+  const [withinDirectory, setWithinDirectory] = useState(false);
+  const [kind, setKind] = useState<keyof typeof fileKindLabels>("all");
   const [order, setOrder] = useState("path");
   const [exportStatus, setExportStatus] = useState("");
   const [inventory, setInventory] = useState<RepositoryFilesInventory | null>(null);
@@ -145,6 +156,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   const [fileError, setFileError] = useState<string | null>(null);
   const [downloadStatus, setDownloadStatus] = useState("");
   const [open, setOpen] = useState(false);
+  const [blameTarget, setBlameTarget] = useState<BlameTarget | null>(null);
   const inventoryControllerRef = useRef<AbortController | null>(null);
   const fileControllerRef = useRef<AbortController | null>(null);
   const inventoryKeyRef = useRef<string | null>(null);
@@ -163,6 +175,8 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     setExportStatus("");
     setDirectory("");
     setQuery("");
+    setWithinDirectory(false);
+    setBlameTarget(null);
     setInventory(null);
     setInventoryState("idle");
     setInventoryError(null);
@@ -193,14 +207,17 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     setDownloadStatus("");
   }, [revision]);
 
-  const visibleEntries = useMemo<RepositoryFileEntry[]>(() => {
+  const matchingEntries = useMemo<RepositoryFileEntry[]>(() => {
     if (!inventory) return [];
-    return organizeInventory(filterRepositoryFileEntries(inventory.entries, directory, query, kind === "directory"), kind, order);
-  }, [directory, inventory, query, kind, order]);
+    return filterRepositoryFileEntries(inventory.entries, directory, query, kind === "directory", withinDirectory);
+  }, [directory, inventory, query, kind, withinDirectory]);
+  const visibleEntries = useMemo<RepositoryFileEntry[]>(() => organizeInventory(matchingEntries, kind, order), [matchingEntries, kind, order]);
   const adjacent = adjacentInventoryFiles(visibleEntries, selectedFile);
 
   const breadcrumbs = useMemo(() => breadcrumbParts(directory), [directory]);
   const searching = query.trim() !== "";
+  const directoryScopeLabel = `${directoryLabel(directory)} 配下`;
+  const emptyKindLabel = kind === "all" || matchingEntries.length === 0 ? null : fileKindLabels[kind];
 
   const loadInventory = () => {
     if (!revision) {
@@ -337,7 +354,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     ? findRepositorySymlinkTarget(inventory.entries, file.path, file.text)
     : null;
 
-  return (
+  return (<>
     <details className="repository-files" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary id="repository-files-title">版を指定してファイルを調べる <span>固定revision・ディレクトリ・バイナリ保存</span></summary>
       <div className="repository-files-body">
@@ -361,11 +378,12 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
           <section className="repository-files-inventory" aria-labelledby="repository-files-inventory-title">
             <div className="repository-files-inventory-heading">
               <div><h4 id="repository-files-inventory-title">取得済みのファイル一覧</h4><p><code>{shortHash(inventory.pinned_hash)}</code> に固定 · {inventory.entries.length.toLocaleString()}件</p></div>
-              <span className="repository-files-count" role="status">{searching ? "取得済み全パスを検索" : `${directoryLabel(directory)}を表示`}</span>
+              <span className="repository-files-count" role="status">{searching ? (withinDirectory ? `${directoryScopeLabel}を検索` : "取得済み全パスを検索") : `${directoryLabel(directory)}を表示`}</span>
             </div>
             <div className="repository-files-tools" role="group" aria-label="取得済みファイルの検索と移動">
-              <label><span>ファイルパス検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="取得済みの全パスを検索" aria-label="取得済みrevisionのファイルパスを検索" /></label>
-              <label><span>ファイル種別</span><select aria-label="版のファイル種別" value={kind} onChange={(event) => setKind(event.target.value)}><option value="all">すべて</option><option value="directory">ディレクトリ</option><option value="file">通常ファイル</option><option value="symlink">symlink</option><option value="gitlink">gitlink</option></select></label>
+              <label><span>ファイルパス検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="取得済みのパスを検索" aria-label="取得済みrevisionのファイルパスを検索" /></label>
+              <label><span>検索範囲</span><select value={withinDirectory ? "directory" : "all"} onChange={(event) => setWithinDirectory(event.target.value === "directory")}><option value="all">取得済み全体</option><option value="directory">{directoryScopeLabel}</option></select></label>
+              <label><span>ファイル種別</span><select aria-label="版のファイル種別" value={kind} onChange={(event) => setKind(event.target.value as keyof typeof fileKindLabels)}>{Object.entries(fileKindLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label><span>並び順</span><select aria-label="版のファイルの並び順" value={order} onChange={(event) => setOrder(event.target.value)}><option value="path">パス昇順</option><option value="path-desc">パス降順</option><option value="kind">種別順</option></select></label>
               <div className="repository-files-breadcrumbs" aria-label="ディレクトリ階層"><button type="button" className={directory === "" ? "is-current" : ""} onClick={() => { setDirectory(""); setQuery(""); }}>ルート</button>{breadcrumbs.map((crumb) => <span key={crumb.path}><span aria-hidden="true">/</span><button type="button" className={directory === crumb.path ? "is-current" : ""} onClick={() => { setDirectory(crumb.path); setQuery(""); }}>{crumb.name}</button></span>)}</div>
             </div>
@@ -376,7 +394,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
               {exportStatus && <span role="status">{exportStatus}</span>}
             </div>
             {inventory.truncated && <p className="repository-files-truncated" role="status">ファイル一覧は{inventory.limit.toLocaleString()}件で切り詰められています。検索対象も取得済みのパスに限られます。</p>}
-            {visibleEntries.length === 0 ? <p className="repository-files-empty" role="status">{searching ? "検索に一致する取得済みパスはありません。" : "このディレクトリにファイルはありません。"}</p> : <div className="repository-files-table-wrap" role="region" aria-label="revisionのファイル一覧" tabIndex={0}><table className="repository-files-table"><thead><tr><th>種別</th><th>パス</th><th>object</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{visibleEntries.map((entry) => <tr key={`${entry.type}:${entry.path}`}><td><span className={`repository-files-kind repository-files-kind-${entry.type === "tree" ? "tree" : "file"}`}>{entryKind(entry)}</span></td><td className="repository-files-path"><code title={entry.path}>{entry.path}</code></td><td>{entry.hash ? <code title={entry.hash}>{shortHash(entry.hash)}</code> : "—"}</td><td><button type="button" className="table-action" onClick={() => loadFile(entry)}>{entry.type === "tree" ? "開く" : "表示"}</button></td></tr>)}</tbody></table></div>}
+            {visibleEntries.length === 0 ? <p className="repository-files-empty" role="status">{repositoryInventoryEmptyMessage(searching, emptyKindLabel, inventory.truncated)}</p> : <div className="repository-files-table-wrap" role="region" aria-label="revisionのファイル一覧" tabIndex={0}><table className="repository-files-table"><thead><tr><th>種別</th><th>パス</th><th>object</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{visibleEntries.map((entry) => <tr key={`${entry.type}:${entry.path}`}><td><span className={`repository-files-kind repository-files-kind-${entry.type === "tree" ? "tree" : "file"}`}>{entryKind(entry)}</span></td><td className="repository-files-path"><code title={entry.path}>{entry.path}</code></td><td>{entry.hash ? <code title={entry.hash}>{shortHash(entry.hash)}</code> : "—"}</td><td><button type="button" className="table-action" onClick={() => loadFile(entry)}>{entry.type === "tree" ? "開く" : "表示"}</button></td></tr>)}</tbody></table></div>}
           </section>
         )}
 
@@ -402,7 +420,17 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
             ) : file.binary ? (
               <div className="repository-files-binary" role="status"><strong>バイナリblob</strong><p>UTF-8テキストとして表示できないため、保存可能な完全blobかどうかだけを明示します。</p>{binaryPreview && <pre aria-label="バイナリblobのbase64プレビュー">{binaryPreview}</pre>}</div>
             ) : file.text !== null ? (
-              <RepositoryTextView key={`${file.pinned_hash}:${file.path}`} text={file.text} remote={remote} revision={file.pinned_hash} path={file.path} />
+              <RepositoryTextView
+                key={`${file.pinned_hash}:${file.path}`}
+                text={file.text}
+                remote={remote}
+                revision={file.pinned_hash}
+                path={file.path}
+                blobSize={file.size}
+                onBlameRange={file.kind === "blob" && fullHash(file.pinned_hash)
+                  ? ({ start, end }) => setBlameTarget({ revision: file.pinned_hash, file: file.path, start, end })
+                  : null}
+              />
             ) : (
               <p className="repository-files-empty" role="status">表示できる本文はありません。</p>
             )}
@@ -413,5 +441,6 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
         )}
       </div>
     </details>
-  );
+    <BlameExplorer key={path} path={path} sourceTarget={blameTarget} />
+  </>);
 }

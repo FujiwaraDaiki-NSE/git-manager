@@ -57,7 +57,7 @@ function assertOptions(options) {
   if (options === null || typeof options !== "object") {
     throw new TypeError("timeline filter options must be provided explicitly");
   }
-  const required = ["query", "projectId", "historyBranch", "status", "kind", "startDate", "endDate", "sort"];
+  const required = ["query", "projectId", "historyBranch", "historyWorktree", "status", "kind", "lifecycleAction", "startDate", "endDate", "sort"];
   if (required.some((key) => options[key] === undefined)) {
     throw new TypeError(`${required.join(", ")} must be provided explicitly; use null or an empty string for no filter`);
   }
@@ -238,14 +238,28 @@ export function filterTimelineHistoryEvents(events, options, projectById) {
   const terms = timelineSearchTerms(options.query);
   const projectId = options.projectId === null ? "" : options.projectId;
   const branch = options.historyBranch;
+  const worktree = options.historyWorktree;
+  const action = options.lifecycleAction;
   return events.filter((event) => (
     matchesProject(typeof event?.project_id === "string" ? event.project_id : null, projectId)
     && (branch === null || (event?.project_id === branch.projectId && event?.branch === branch.branch))
+    && (worktree === null || (event?.project_id === worktree.projectId && event?.worktree === worktree.worktree))
     && matchesStatus(event, options.status)
     && matchesKind(event, options.kind)
+    && (action === null || (event?.kind === TIMELINE_KIND_LIFECYCLE && event?.action === action))
     && matchesSearch(historySearchValues(event, projectById), terms)
     && matchesDate(event, dateWindow)
   ));
+}
+
+export function timelineLifecycleActions(events) {
+  const actions = new Set();
+  for (const event of events) {
+    if (event.kind === TIMELINE_KIND_LIFECYCLE && typeof event.action === "string" && event.action !== "") {
+      actions.add(event.action);
+    }
+  }
+  return [...actions];
 }
 
 /** Sort only the supplied history snapshot; no new events are requested. */

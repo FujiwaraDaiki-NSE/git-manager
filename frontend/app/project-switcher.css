@@ -11,6 +11,9 @@
 .project-switch-local-note { color:var(--muted); font:12px/1.6 var(--sans); }
 .project-switch-storage-issue { border:1px solid var(--rule); padding:10px; margin:8px 0; font:12px/1.6 var(--sans); }
 .project-switch-results a:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; background:var(--hover); }
+.project-switch-worktree { display:flex; align-items:center; }
+.project-switch-worktree-main { flex:1; min-width:0; }
+.project-switch-worktree a:last-child { flex-shrink:0; white-space:nowrap; }
 .project-switch-results .project-switch-worktree code { white-space:normal; overflow-wrap:anywhere; }
 @media(max-width:600px) {
   .project-switch-sort { flex:1 1 100%; }

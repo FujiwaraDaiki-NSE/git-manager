@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   adjacentTags,
-  collapseTagTargets,
   encodeTagCreatorFilter,
   filterTagInvestigation,
+  groupTagTargets,
   hasUnknownTagCreator,
   localTagCreatorCalendarDate,
   TAG_CREATOR_DATE_ALL,
@@ -14,7 +14,6 @@ import {
   tagCreatorIdentities,
   tagInvestigationMarkdown,
   tagSelectionVisibility,
-  tagTargetGroupSize,
   tagsJson,
   UNKNOWN_TAG_CREATOR_FILTER,
   UNKNOWN_TAG_OBJECT_TYPE_FILTER,
@@ -89,12 +88,14 @@ test("visible navigation never wraps and a filtered or collapsed selection stays
   assert.equal(tagSelectionVisibility(tags, visible, null), "none");
 });
 
-test("collapse keeps one representative only for the same exact target object", () => {
-  const collapsed = collapseTagTargets(tags, true);
-  assert.deepEqual(collapsed.map((tag) => tag.name), ["v1", "tree", "blob", "missing-target", "v2"]);
-  assert.equal(tagTargetGroupSize(tags, tags[0]), 2);
-  assert.equal(tagTargetGroupSize(tags, tags[2]), 1);
-  assert.deepEqual(collapseTagTargets(tags, false), tags);
+test("tag groups preserve representative and alias order by exact known target", () => {
+  const otherType = { ...tags[2], peeled_hash: tags[0].peeled_hash };
+  const otherUnknown = { ...tags[4], name: "other-unknown-target" };
+  const ordered = [tags[1], otherType, tags[4], tags[0], otherUnknown, tags[5]];
+  assert.deepEqual(groupTagTargets(ordered, true), [
+    [tags[1], tags[0]], [otherType], [tags[4]], [otherUnknown], [tags[5]],
+  ]);
+  assert.deepEqual(groupTagTargets(ordered, false).flat(), ordered);
 });
 
 test("JSON export contains only visible rows and repository plus active filter metadata", () => {

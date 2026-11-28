@@ -84,6 +84,7 @@ export type CommitDetail = {
   subject: string;
   body: string;
   author: string;
+  author_date: string;
   date: string;
   parents: string[];
   files: Numstat[];

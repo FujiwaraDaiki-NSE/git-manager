@@ -210,28 +210,25 @@ export function tagTargetKey(tag) {
   return `${tag.peeled_type}\u0000${tag.peeled_hash}`;
 }
 
-/** Count rows that point to exactly the same known target object. */
-export function tagTargetGroupSize(tags, tag) {
-  assertTags(tags);
-  if (tag === null || typeof tag !== "object") throw new TypeError("tag must be provided explicitly");
-  const key = tagTargetKey(tag);
-  if (key === null) return 1;
-  return tags.filter((candidate) => tagTargetKey(candidate) === key).length;
-}
-
-/** Keep the first row for each exact target object, preserving visible order. */
-export function collapseTagTargets(tags, collapseTargets) {
+/** Group exact targets in one pass, keeping the first tag as representative. */
+export function groupTagTargets(tags, collapseTargets) {
   assertTags(tags);
   if (typeof collapseTargets !== "boolean") throw new TypeError("collapseTargets must be provided explicitly");
-  if (!collapseTargets) return [...tags];
-  const seen = new Set();
-  return tags.filter((tag) => {
+  if (!collapseTargets) return tags.map((tag) => [tag]);
+  const groups = [];
+  const byTarget = new Map();
+  for (const tag of tags) {
     const key = tagTargetKey(tag);
-    if (key === null) return true;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    const existing = byTarget.get(key);
+    if (existing) {
+      existing.push(tag);
+    } else {
+      const group = [tag];
+      groups.push(group);
+      if (key !== null) byTarget.set(key, group);
+    }
+  }
+  return groups;
 }
 
 /** Explain whether the selected tag is visible, collapsed, or filtered out. */

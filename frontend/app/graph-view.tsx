@@ -23,13 +23,14 @@ export type GraphVirtualNode = {
 };
 
 export type GraphItem = GraphRow | GraphVirtualNode;
+export type GraphSelection = { hash: string; fromArrow: boolean };
 
 export type GraphViewProps = {
   rows: GraphRow[];
   maxLane: number;
   virtualNode?: GraphVirtualNode | null;
   selectedHash?: string | null;
-  onSelect?: (hash: string) => void;
+  onSelect?: (selection: GraphSelection) => void;
   onVirtualSelect?: () => void;
   ariaLabel?: string;
   className?: string;
@@ -622,12 +623,12 @@ export function GraphView({
     });
   }, [firstKey, onSelect, rows, selectedHash]);
 
-  const select = (hash: string) => {
+  const select = (hash: string, fromArrow: boolean) => {
     setActiveKey(hash);
-    onSelect?.(hash);
+    onSelect?.({ hash, fromArrow });
   };
   const selectAndFocus = (row: GraphRow) => {
-    select(row.hash);
+    select(row.hash, false);
     document.getElementById(rowId(row))?.focus();
   };
   const jumpToSha = (row: GraphRow) => {
@@ -653,7 +654,7 @@ export function GraphView({
     const next = items[nextIndex];
     if (!next) return;
     if (isGraphRow(next)) {
-      select(next.hash);
+      select(next.hash, true);
     } else {
       setActiveKey(virtualKey);
     }
@@ -685,7 +686,7 @@ export function GraphView({
             onClick={
               commit
                 ? onSelect
-                  ? () => select(item.hash)
+                  ? () => select(item.hash, false)
                   : undefined
                 : onVirtualSelect
                   ? selectVirtual

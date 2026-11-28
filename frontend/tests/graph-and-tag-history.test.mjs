@@ -23,6 +23,8 @@ function componentHarness(filename, dependencies, fetch, window) {
   const state = [];
   let cursor = 0;
   const hooks = {
+    Fragment: React.Fragment,
+    useId: () => "test",
     useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = initial;
@@ -105,7 +107,7 @@ test("graph navigates to each loaded child, including a merge's second-parent li
     else delete globalThis.document;
   });
 
-  const render = (selectedHash) => graphView({ rows, maxLane: 0, selectedHash, onSelect: (hash) => selected.push(hash) });
+  const render = (selectedHash) => graphView({ rows, maxLane: 0, selectedHash, onSelect: (selection) => selected.push(selection) });
   const childGroup = (hash) => findNode(render(hash), (node) => node.props["aria-label"] === "子コミットへ移動");
   const buttons = React.Children.toArray(childGroup(parent.hash).props.children);
   assert.deepEqual(buttons.map((button) => button.props.children.join("")), [
@@ -113,9 +115,18 @@ test("graph navigates to each loaded child, including a merge's second-parent li
     "子（merge）Merge another branch へ移動",
   ]);
   for (const button of buttons) button.props.onClick();
-  assert.deepEqual(selected, [first.hash, merge.hash]);
+  assert.deepEqual(selected, [first, merge].map(({ hash }) => ({ hash, fromArrow: false })));
   assert.deepEqual(focused, [`graph-row-${first.hash}`, `graph-row-${merge.hash}`]);
   assert.match(renderToStaticMarkup(childGroup(first.hash)), /取得範囲内に子コミットはありません/);
+
+  const rowElement = (item) => {
+    const row = findNode(render(first.hash), (node) => node.props.item === item);
+    return row.type(row.props);
+  };
+  rowElement(first).props.onKeyDown({ key: "ArrowDown", preventDefault() {} });
+  rowElement(merge).props.onKeyDown({ key: "Enter", preventDefault() {} });
+  rowElement(merge).props.onKeyDown({ key: " ", preventDefault() {} });
+  assert.deepEqual(selected.slice(2), [true, false, false].map((fromArrow) => ({ hash: merge.hash, fromArrow })));
 });
 
 test("graph jumps to a unique SHA prefix and waits for a choice on multiple matches", (t) => {
@@ -135,7 +146,7 @@ test("graph jumps to a unique SHA prefix and waits for a choice on multiple matc
     if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
     else delete globalThis.document;
   });
-  const render = () => graphView({ rows, maxLane: 0, onSelect: (hash) => selected.push(hash) });
+  const render = () => graphView({ rows, maxLane: 0, onSelect: ({ hash }) => selected.push(hash) });
   const search = (value) => {
     findNode(render(), (node) => node.props.type === "search").props.onChange({ target: { value } });
     findNode(render(), (node) => node.type === "form").props.onSubmit({ preventDefault() {} });
@@ -237,4 +248,73 @@ test("tag comparison preserves explicit order across searches and uses only comm
   await setImmediate();
   select(next);
   assert.equal(compare(), undefined);
+});
+
+test("tag representatives expose selectable aliases and timestamps identify their source", async () => {
+  const lightweight = {
+    name: "release-a", type: "lightweight", hash: "commit", peeled_type: "commit", peeled_hash: "commit",
+    creator: "Committer <commit@example.test>", creator_date: "2024-05-01T13:10:22-07:00",
+  };
+  const annotated = {
+    ...lightweight, name: "release-b", type: "annotated", hash: "tag",
+    creator: "Tagger <tag@example.test>", creator_date: "2025-03-20T15:48:19-04:00",
+  };
+  const previous = { ...lightweight, name: "before-release", hash: "before", peeled_hash: "before" };
+  const next = { ...lightweight, name: "z-after-release", hash: "after", peeled_hash: "after" };
+  const tagExplorer = componentHarness("tag-explorer.tsx", {
+    "./commit-compare": { default: () => null },
+    "./copy-button": { default: () => null },
+    "./tag-explorer-tools.mjs": tagTools,
+    "./tag-investigation-tools.mjs": tagInvestigation,
+  }, async () => ({ ok: true, json: async () => ({ tags: [lightweight, annotated, previous, next] }) }));
+  const render = () => tagExplorer({ path: "/repos/example" });
+  const aliasDetails = () => findNode(render(), (node) => node.type === "details" && node.props.className === "tag-explorer-aliases");
+  const aliasButton = (tree) => findNode(tree, (node) => node.props["aria-label"] === "release-bの詳細を表示");
+
+  findNode(render(), (node) => node.props.className === "tag-explorer-refresh").props.onClick();
+  await setImmediate();
+  const expandedRows = renderToStaticMarkup(render());
+  assert.match(expandedRows, /参照先のコミッター・日時.*2024-05-01T13:10:22-07:00/u);
+  assert.match(expandedRows, /タグ作成者・日時.*2025-03-20T15:48:19-04:00/u);
+  assert.equal(aliasDetails(), undefined);
+
+  findNode(render(), (node) => node.props.type === "checkbox").props.onChange({ target: { checked: true } });
+  assert.match(renderToStaticMarkup(render()), /3 \/ 条件一致 4 \/ 全体 4 件.*同一対象 2件/u);
+  aliasButton(aliasDetails()).props.onClick();
+  assert.equal(aliasButton(aliasDetails()).props["aria-pressed"], true);
+
+  for (const [label, neighbor] of [["前", previous], ["次", next]]) {
+    const button = findNode(render(), (node) => node.props["aria-label"] === `${label}の表示中タグを選択`);
+    assert.equal(button.props.disabled, false);
+    button.props.onClick();
+    assert.equal(findNode(render(), (node) => node.type === "button" && node.props.children?.props?.children === neighbor.name).props["aria-pressed"], true);
+    aliasButton(aliasDetails()).props.onClick();
+  }
+
+  findNode(render(), (node) => node.props.type === "search").props.onChange({ target: { value: lightweight.name } });
+  assert.equal(aliasDetails(), undefined);
+  assert.match(renderToStaticMarkup(render()), /選択中タグは現在の条件外/u);
+});
+
+test("commit file history keeps the project list return query", () => {
+  const home = "?q=team+repo&agent=waiting";
+  const commitFiles = componentHarness("commit-files.tsx", {
+    "next/navigation": { useSearchParams: () => new URLSearchParams({ home }) },
+    "./ui-preferences": { usePreference: (_, initial) => [initial, () => {}] },
+    "./scroll-shadow": { default: ({ children }) => children },
+    "./copy-button": { default: () => null },
+  });
+  const hash = "a".repeat(40);
+  const path = "docs/file name.md";
+  const tree = commitFiles({
+    files: [{ path, additions: 1, deletions: 0, binary: false }],
+    downloadName: "files.tsv",
+    fileHistoryContext: { repoPath: "/repos/example", hash },
+  });
+  const link = findNode(tree, (node) => node.type === "a" && node.props.children === "この版までの履歴");
+  const url = new URL(link.props.href, "http://localhost");
+  assert.equal(url.pathname, "/project");
+  assert.equal(url.searchParams.get("home"), home);
+  assert.equal(url.searchParams.get("investigationRevision"), hash);
+  assert.equal(url.searchParams.get("investigationFile"), path);
 });

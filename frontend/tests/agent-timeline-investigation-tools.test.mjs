@@ -23,6 +23,7 @@ import {
   timelineDecisionChanges,
   timelineHistoryCsv,
   timelineHistoryDetails,
+  timelineLifecycleActions,
   timelinePreviousStatuses,
   sortTimelineHistory,
 } from "../app/agent-timeline-investigation-tools.mjs";
@@ -52,8 +53,10 @@ const filters = (overrides = {}) => ({
   query: "",
   projectId: "",
   historyBranch: null,
+  historyWorktree: null,
   status: TIMELINE_STATUS_ALL,
   kind: TIMELINE_KIND_ALL,
+  lifecycleAction: null,
   startDate: "",
   endDate: "",
   sort: TIMELINE_SORT_NEWEST,
@@ -118,6 +121,7 @@ test("only input-waiting cards with a blank question show the note alongside the
   assert.match(card("missing"), /確認結果を保存済み[^]*質問の記載なし/);
   assert.match(card("blank"), /質問の記載なし/);
   assert.match(card("asked"), /<strong>確認しますか？<\/strong>/);
+  assert.match(card("asked"), /このブランチの履歴[^]*このworktreeの履歴/);
   assert.doesNotMatch(card("asked"), /質問の記載なし/);
   assert.doesNotMatch(card("testing"), /質問の記載なし/);
   assert.doesNotMatch(html, /現在状態未取得/);
@@ -136,20 +140,21 @@ test("displayed history groups local days across pages and preserves the exporte
     const { filtered } = timelineHistoryDetails(events, filters({ sort, query: "report" }), projectById);
     const html = renderToStaticMarkup(createElement(HistoryList, { events: filtered, projectById, decisionChanges: timelineDecisionChanges(events), previousStatuses: timelinePreviousStatuses(events) }));
     return {
-      dates: Array.from(html.matchAll(/<h4[^>]*><time dateTime="([^"]+)"/g), ([, date]) => date),
+      days: Array.from(html.matchAll(/<details open=""><summary[^>]*><time dateTime="([^"]+)">[^<]+<\/time> <span>· (\d+)件<\/span><\/summary>/g),
+        ([, date, count]) => [date, Number(count)]),
       rows: Array.from(html.matchAll(/>(morning|evening|afternoon) report</g), ([, id]) => id),
       csv: timelineHistoryCsv(filtered).split("\r\n").slice(1, -1).map((row) => row.split('"')[1]),
     };
   };
   const before = render(input, TIMELINE_SORT_NEWEST);
-  assert.deepEqual(before.dates, ["2026-10-02", "2026-10-01"]);
+  assert.deepEqual(before.days, [["2026-10-02", 1], ["2026-10-01", 1]]);
   assert.deepEqual(before.rows, ["morning", "evening"]);
   const newest = render([...input, olderPage], TIMELINE_SORT_NEWEST);
-  assert.deepEqual(newest.dates, before.dates);
+  assert.deepEqual(newest.days, [["2026-10-02", 1], ["2026-10-01", 2]]);
   assert.deepEqual(newest.rows, ["morning", "evening", "afternoon"]);
   assert.deepEqual(newest.csv, newest.rows);
   const oldest = render([...input, olderPage], TIMELINE_SORT_OLDEST);
-  assert.deepEqual(oldest.dates, newest.dates.toReversed());
+  assert.deepEqual(oldest.days, newest.days.toReversed());
   assert.deepEqual(oldest.rows, newest.rows.toReversed());
   assert.deepEqual(oldest.csv, oldest.rows);
 });
@@ -278,6 +283,37 @@ test("branch history matches the exact project and branch across additional page
   assert.deepEqual(timelineHistoryDetails(history, options, map).filtered, [first]);
   assert.deepEqual(timelineHistoryDetails([...history, older], options, map).filtered, [first, older]);
   assert.deepEqual(filterTimelineHistoryEvents(history, filters(), map), history);
+});
+
+test("worktree history matches the exact project and reported path across branches", () => {
+  const worktree = "/workspace/alpha/worktree";
+  const report = event("reported", "2026-10-01T10:00:00+09:00", { worktree, branch: "development" });
+  const detached = { ...report, event_id: "detached", branch: "(detached)" };
+  const input = [
+    report,
+    detached,
+    { ...report, worktree: `${worktree}-other` },
+    { ...report, worktree: null },
+    { ...report, project_id: projectB.id },
+  ];
+  const currentRows = [{ project: projectB, task: input[4] }];
+  const options = filters({ historyWorktree: { projectId: projectA.id, worktree } });
+  const map = new Map([[projectA.id, projectA], [projectB.id, projectB]]);
+  assert.deepEqual(filterTimelineHistoryEvents(input, options, map), [report, detached]);
+  assert.deepEqual(filterTimelineCurrentRows(currentRows, options), currentRows);
+});
+
+test("lifecycle operations come from loaded lifecycle entries and filter history only", () => {
+  const report = event("report", "2026-10-01T10:00:00+09:00", { action: "session_start" });
+  const start = { ...report, event_id: "start", kind: "lifecycle" };
+  const end = { ...start, event_id: "end", action: "session_end" };
+  const input = [report, start, end, { ...start, event_id: "another-start" }, { ...start, action: null },
+    { ...report, action: "status-only" }];
+  const currentRows = [{ project: projectA, task: report }];
+  const options = filters({ lifecycleAction: "session_start" });
+  assert.deepEqual(timelineLifecycleActions(input), ["session_start", "session_end"]);
+  assert.deepEqual(filterTimelineHistoryEvents(input, options, new Map()), [start, input[3]]);
+  assert.deepEqual(filterTimelineCurrentRows(currentRows, options), currentRows);
 });
 
 test("kind and local calendar filters include boundaries and reject invalid ranges", () => {

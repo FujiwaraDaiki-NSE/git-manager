@@ -9,7 +9,6 @@ import PatchView from "./patch-view";
 import StashExplorer from "./stash-explorer";
 import TagExplorer from "./tag-explorer";
 import RepositoryFiles from "./repository-files";
-import BlameExplorer from "./blame-explorer";
 import ContentSearch from "./content-search";
 import IgnoreInspector from "./ignore-inspector";
 import FileAttributes from "./file-attributes";
@@ -799,23 +798,27 @@ function CommitDetail({
     setState("loading");
     setDetail(null);
     setError(null);
-    const timer = window.setTimeout(() => {
-      void fetchCommitDetail(path, hash, controller.signal)
-        .then((value) => { if (controller.signal.aborted) return; setDetail(value); setState("ready"); })
-        .catch((reason: unknown) => {
-          if (controller.signal.aborted) return;
-          setError(reason instanceof Error ? reason.message : "コミット詳細を取得できませんでした。");
-          setState("error");
-        });
-    }, 150);
-    return () => { window.clearTimeout(timer); controller.abort(); };
+    void fetchCommitDetail(path, hash, controller.signal)
+      .then((value) => { if (controller.signal.aborted) return; setDetail(value); setState("ready"); })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(reason instanceof Error ? reason.message : "コミット詳細を取得できませんでした。");
+        setState("error");
+      });
+    return () => controller.abort();
   }, [hash, path, retryToken]);
   const header = commitHeader(event, detail);
   return (
     <div className="selection-content">
       <div className="selection-kicker">Git コミット</div>
       <h3>{header.subject ?? "コミット詳細"}</h3>
-      <div className="selection-commit-meta"><code>{hash ?? "未取得"}</code>{hash && <CopyButton value={hash} label="コミットIDをコピー" />}<span>{header.author ?? "author 未取得"}</span><time dateTime={header.date ?? undefined}>{exactDate(header.date)}</time></div>
+      <div className="selection-commit-meta">
+        <code>{hash ?? "未取得"}</code>
+        {hash && <CopyButton value={hash} label="コミットIDをコピー" />}
+        <span>{header.author ?? "author 未取得"}</span>
+        {detail && detail.author_date !== detail.date && <span>作成日時 <time dateTime={detail.author_date}>{exactDate(detail.author_date)}</time></span>}
+        <span>コミット日時 <time dateTime={header.date ?? undefined}>{exactDate(header.date)}</time></span>
+      </div>
       {typeof hash === "string" && isContainmentHash(hash) && <CommitContainment path={path} initialRevision={hash} />}
       {state === "loading" && <div className="selection-loading" role="status">完全なコミット詳細を取得中…</div>}
       {state === "error" && <div className="selection-error" role="alert">{error}<button className="subtle-button" type="button" onClick={() => setRetryToken((value) => value + 1)}>再試行</button></div>}
@@ -824,8 +827,14 @@ function CommitDetail({
           <summary>コミット本文</summary>
           <p>{detail.body}</p>
         </details>}
-        <CommitFiles key={detail.hash} files={detail.files} downloadName={`${detail.hash}-files.tsv`} fileDiffContext={detail.patch_truncated && path ? { repoPath: path, hash: detail.hash } : undefined} />
-        <PatchView key={detail.hash} patch={detail.patch} />
+        <CommitFiles
+          key={detail.hash}
+          files={detail.files}
+          downloadName={`${detail.hash}-files.tsv`}
+          fileHistoryContext={{ repoPath: path, hash: detail.hash }}
+          fileDiffContext={detail.patch_truncated && path ? { repoPath: path, hash: detail.hash } : undefined}
+        />
+        <PatchView key={`patch:${detail.hash}`} patch={detail.patch} />
         {detail.patch_truncated && <p className="inline-note" role="status">差分が大きいため、一部を省略しています。全体は <code>git show {hash}</code> で確認できます。</p>}
       </>}
       {lane?.path && <button className="secondary-action" type="button" onClick={() => onOpenGit(lane)}>このレーンの Git 詳細</button>}
@@ -1258,7 +1267,7 @@ export default function ProjectControl() {
           {urlState.tab === "flow" && <><BranchTimeline onOpenGit={openGit} onRangeChange={(range) => updateUrl({ range, at: 100 })} onSelect={selectEvent} onSelectLane={selectLane} onShowMergedChange={setShowMerged} onTimelineChange={(value) => updateUrl({ at: value }, "replace")} project={project} range={urlState.range} renderSections={(notes) => <BranchFlowSections key={project.main_path} project={project} section={urlState.flowSection} onSectionChange={(flowSection) => updateUrl({ flowSection })} relationRef={urlState.relationRef} selectedLane={selectedLane} selectedRowId={urlState.branchRow} onSelect={selectEvent}>{notes}</BranchFlowSections>} selectedKey={selectedHash} selectedLane={selectedLane} selectedRowId={urlState.branchRow} showMerged={urlState.merged} timeline={urlState.at} /></>}
           {urlState.tab === "lanes" && <><WorktreeOverlaps path={project.main_path} agentTasks={project.agent_tasks} onOpenWorktree={openWorktreeGit} /><WorkLanes authorFilter={laneAuthorFilter} onAuthorFilter={(value) => updateUrl({ laneAuthorFilter: value })} upstreamFilter={laneUpstreamFilter} onUpstreamFilter={(value) => updateUrl({ laneUpstreamFilter: value === "all" ? null : value })} agentFilter={laneAgentFilter} onAgentFilter={(value) => updateUrl({ laneAgentFilter: value === "all" ? null : value })} onResetFilters={() => updateUrl({ laneQuery: null, laneFilter: null, laneAuthorFilter: null, laneUpstreamFilter: null, laneAgentFilter: null })} searchQuery={laneQuery} onSearch={setLaneQuery} filter={laneFilter} onFilter={setLaneFilter} order={laneOrder} onOrder={setLaneOrder} onOpenGit={openGit} onSelectLane={selectLane} onShowMergedChange={setShowMerged} project={project} selectedLane={selectedLane} showMerged={urlState.merged} /></>}
           {urlState.tab === "activity" && <><div className="activity-toolbar-spacer" /> <ActivityView searchQuery={activityQuery} onSearch={setActivityQuery} order={activityOrder} onOrder={setActivityOrder} filter={activityFilter} onFilter={(filter) => updateUrl({ activityFilter: filter === "all" ? null : filter, event: null })} onSelect={selectEvent} project={project} /></>}
-          {urlState.tab === "files" && <section className="info-section" aria-labelledby="project-files-title"><div className="section-heading-row"><div><h3 id="project-files-title">ファイルを調べる</h3><p className="section-copy">指定した版の内容や変更元を確認し、無視ルール・改行・Git属性の扱いを調べられます。</p></div></div><ConflictInspector key={`conflicts:${project.main_path}`} path={project.main_path} /><TreeSizes key={`sizes:${project.main_path}`} path={project.main_path} /><ContentSearch key={`content:${project.main_path}`} path={project.main_path} /><RepositoryFiles key={`files:${project.main_path}`} path={project.main_path} remote={project.remote} /><BlameExplorer key={`blame:${project.main_path}`} path={project.main_path} /><IgnoreInspector key={`ignore:${project.main_path}`} path={project.main_path} /><FileAttributes key={`attributes:${project.main_path}`} path={project.main_path} /></section>}
+          {urlState.tab === "files" && <section className="info-section" aria-labelledby="project-files-title"><div className="section-heading-row"><div><h3 id="project-files-title">ファイルを調べる</h3><p className="section-copy">指定した版の内容や変更元を確認し、無視ルール・改行・Git属性の扱いを調べられます。</p></div></div><ConflictInspector key={`conflicts:${project.main_path}`} path={project.main_path} /><TreeSizes key={`sizes:${project.main_path}`} path={project.main_path} /><ContentSearch key={`content:${project.main_path}`} path={project.main_path} /><RepositoryFiles key={`files:${project.main_path}`} path={project.main_path} remote={project.remote} /><IgnoreInspector key={`ignore:${project.main_path}`} path={project.main_path} /><FileAttributes key={`attributes:${project.main_path}`} path={project.main_path} /></section>}
           {urlState.tab === "info" && <ProjectInfo project={project} onOpenGit={openGit} onSelectLane={selectLane} />}
         </section>
         {(selectedEvent || selectedLane) && <PaneSeparator width={detailWidth} onChange={setDetailWidth} minimum={320} label="選択詳細の幅" />}

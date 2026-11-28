@@ -13,8 +13,10 @@ export type TimelineFilterOptions = {
   query: string | null;
   projectId: string | null;
   historyBranch: { projectId: string; branch: string } | null;
+  historyWorktree: { projectId: string; worktree: string } | null;
   status: string | null;
   kind: "all" | "status" | "lifecycle" | null;
+  lifecycleAction: string | null;
   startDate: string | null;
   endDate: string | null;
   sort: "newest" | "oldest";
@@ -53,6 +55,7 @@ export function localTimelineCalendarDate(value: string | null | undefined): str
 export function timelineDateWindow(startDate: string | null, endDate: string | null): TimelineDateWindow;
 export function filterTimelineCurrentRows(rows: TimelineCurrentRow[], options: TimelineFilterOptions): TimelineCurrentRow[];
 export function filterTimelineHistoryEvents(events: AgentEvent[], options: TimelineFilterOptions, projectById: Map<string, ProjectSummary>): AgentEvent[];
+export function timelineLifecycleActions(events: AgentEvent[]): string[];
 export function sortTimelineHistory(events: AgentEvent[], sort: "newest" | "oldest"): AgentEvent[];
 export function timelineDecisionChanges(events: AgentEvent[]): Map<string, TimelineDecisionChange[]>;
 export function timelinePreviousStatuses(events: AgentEvent[]): Map<string, string>;

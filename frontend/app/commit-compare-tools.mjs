@@ -116,6 +116,14 @@ export const COMPARISON_STAT_LABELS = /** @type {const} */ ({
   files: "ファイル", additions: "追加行（既知）", deletions: "削除行（既知）", binary: "バイナリ", renamed: "名前変更・コピー",
 });
 
+/** @param {{base: string, target: string, stats: {files: number}}} result */
+export function comparisonEmptyMessage({ base, target, stats }) {
+  if (stats.files !== 0) return null;
+  return base === target
+    ? "同じコミットを指定しています"
+    : "異なるコミットですが、比較したファイルに差分はありません";
+}
+
 /** @param {import("./types").Numstat[]} files */
 export function comparisonTextLineCounts(files) {
   const measured = files.filter((file) => commitFileChangeVolume(file) !== null);
@@ -131,6 +139,25 @@ export function comparisonPathChanges(previous, current) {
     currentOnly: [...currentPaths].filter((path) => !previousPaths.has(path)),
     previousOnly: [...previousPaths].filter((path) => !currentPaths.has(path)),
   };
+}
+
+/** @param {import("./types").Numstat} file */
+function comparisonFileLineCounts(file) {
+  if (commitFileChangeVolume(file) === null) return null;
+  return { additions: file.additions, deletions: file.deletions };
+}
+
+/** @param {import("./types").Numstat[]} previous @param {import("./types").Numstat[]} current */
+export function comparisonFileLineChanges(previous, current) {
+  const previousByPath = new Map(previous.map((file) => [file.path, file]));
+  return current.flatMap((file) => {
+    const previousFile = previousByPath.get(file.path);
+    if (previousFile === undefined) return [];
+    const before = comparisonFileLineCounts(previousFile);
+    const after = comparisonFileLineCounts(file);
+    if (before !== null && after !== null && before.additions === after.additions && before.deletions === after.deletions) return [];
+    return [{ path: file.path, before, after }];
+  });
 }
 
 /** @typedef {Record<keyof typeof COMPARISON_STAT_LABELS, number|null>} ComparisonStats */

@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { MAX_BLAME_LINES } from "../app/blame-explorer-tools.mjs";
 import {
   REPOSITORY_TEXT_MAX_PREVIEW_BYTES,
   boundedRepositoryText,
   findRepositoryTextMatches,
   indexRepositoryTextMatches,
   parseRepositoryLineNumber,
+  repositoryTextBlameRangeError,
   repositoryTextLineAtOffset,
   repositoryTextRange,
   splitRepositoryText,
@@ -19,6 +21,26 @@ test("text previews stay within the explicit UTF-8 byte cap", () => {
   assert.ok(new TextEncoder().encode(bounded).byteLength <= REPOSITORY_TEXT_MAX_PREVIEW_BYTES);
   assert.equal(bounded.at(-1), "あ");
   assert.throws(() => boundedRepositoryText("value"), /maxBytes/);
+});
+
+test("a source range can request blame when its line numbers match Git and fit the limit", () => {
+  const lines = splitRepositoryText("first\r\nsecond\rthird\n");
+  assert.equal(repositoryTextBlameRangeError(lines, { start: 1, end: 1 }, 21), null);
+  assert.match(repositoryTextBlameRangeError(lines, { start: 3, end: 3 }, 21), /Gitの行番号が一致しない/);
+
+  const longFile = splitRepositoryText("line\n".repeat(MAX_BLAME_LINES + 1));
+  const blobSize = 5 * longFile.length;
+  assert.equal(repositoryTextBlameRangeError(longFile, { start: 2, end: MAX_BLAME_LINES + 1 }, blobSize), null);
+  assert.match(repositoryTextBlameRangeError(longFile, { start: 1, end: MAX_BLAME_LINES + 1 }, blobSize), /1000行まで/);
+});
+
+test("blame checks the reported blob size even before selecting a preview range", () => {
+  const lines = splitRepositoryText("preview\n");
+  const range = { start: 1, end: 1 };
+  const limit = 2 * 1024 * 1024;
+  assert.equal(repositoryTextBlameRangeError(lines, range, limit), null);
+  assert.match(repositoryTextBlameRangeError(lines, range, limit + 1), /2 MiBを超える/);
+  assert.match(repositoryTextBlameRangeError(lines, null, limit + 1), /2 MiBを超える/);
 });
 
 test("line splitting keeps CRLF and exact raw offsets for range copying", () => {

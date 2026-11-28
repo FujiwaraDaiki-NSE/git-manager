@@ -1,0 +1,50 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-11-29</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>行帰属への直結・タグ別名・worktree履歴・SHA逆引き・コミット日時の読み分け・サブモジュール件名 — 2026-11-29</h1>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みです。今朝の再ビルド直後は、backend Python が CPU 約112% となる約3分間の起動refresh窓があり、design_db /api/project 0.3〜7.7秒・git-manager 0.07〜5.0秒でした（並行して Codex レビューが動作中）。その後は design_db 0.3〜0.4秒・git-manager 0.07〜0.18秒に戻りました。前回より窓が長く、次回の確認事項として残します。開始時30点 + 検証済み加点71点 = 101点 → 100点（上限）。加点基準による評価であり、客観的な品質保証ではありません。</p>
+
+<h2>高速化（+5 × 2）</h2>
+<table><tr><th>内容</th><th>実測</th></tr>
+<tr><td>タグの「同一対象をまとめる」で、代表行ごとに全タグを数え直さず1回の走査でグループ化</td><td>langchain の実タグ918件（代表849行・合計918件で前後一致）。Node 中央値 32.7〜34.4ms → 0.108ms（101回×2）。本番画面ではオン操作の同期反映が中央値 11.2ms</td></tr>
+<tr><td>コミット詳細の取得前にあった固定150ms待機を、クリック・Enter で確定したときは省く（矢印キー移動時は待機を維持）</td><td>Codex の本番ビルド A/B: クリック→要求開始 154 → 4ms、→変更ファイル表示 190 → 38ms。本番画面: クリック→<code>/api/repo/commit</code> 発行 中央値 3.4ms、矢印キー3回では待機後に1件だけ発行</td></tr>
+</table>
+
+<h2>機能追加（+5 × 10）</h2>
+<table><tr><th>内容</th><th>実画面での確認</th></tr>
+<tr><td>版のファイル検索に「開いているディレクトリ配下」の範囲</td><td>git-manager 41fdc51 <code>frontend</code> で <code>graph</code>: 全体では <code>backend/tests/test_graph.py</code> が出て、配下では消える</td></tr>
+<tr><td>原文で指定した行範囲から「この範囲の変更元」（行帰属を自動取得）</td><td>README.md 1〜10行 → 完全SHA 41fdc512…・README.md・1〜10 で10行の帰属。2MiB超のblobでは理由付きで無効</td></tr>
+<tr><td>判断カードから「このworktreeの履歴」</td><td>design_db feat/dictionary-p10c: 取得済み900件中17件（APIの project_id＋worktree 完全一致件数と一致）</td></tr>
+<tr><td>履歴種別「ライフサイクル」で操作（セッション開始など）を絞り込み</td><td>design_db: ライフサイクル 596件 → セッション開始 134件（APIと一致）、現在の注意・状態 138件は不変</td></tr>
+<tr><td>Ctrl K の作業ディレクトリ結果から「Git状態」を直接開く</td><td><code>git-manager agent-timeline</code> → <code>git-manager.worktree/codex/agent-timeline</code> の状態タブ</td></tr>
+<tr><td>Ctrl K で HEAD の SHA（先頭4桁以上）から作業場所を逆引き</td><td><code>dc50fcd69</code> → design_db の feat/dictionary-calc-rule-data と feat/dictionary-model（両worktreeの実HEADと一致）</td></tr>
+<tr><td>変更ファイル行から「この版までの履歴」</td><td>2dfeedf の <code>backend/app/file_history.py</code> → ファイル履歴に完全SHAとパスが入る（home クエリも保持）</td></tr>
+<tr><td>サブモジュールの記録SHAにコミット件名</td><td>OCR_PaddleOCR PaddleOCR: 52bc8f0e… fix slanext export bug (#14519)</td></tr>
+<tr><td>状態画面で親HEADの <code>.gitmodules</code> 原文</td><td>親 f8c78ca4… の <code>path = PaddleOCR</code> / <code>url = git@github.com:PaddlePaddle/PaddleOCR.git</code></td></tr>
+<tr><td>2地点比較の再比較で「共通ファイルの行数比較」</td><td>b0f08e9 → 5ecc7da → 41fdc51: <code>frontend/app/project-control.tsx</code> 前回 追加4・削除0 → 今回 追加5・削除1</td></tr>
+</table>
+
+<h2>UIをリッチに（+2 × 3）</h2>
+<table><tr><th>内容</th><th>実画面での確認</th></tr>
+<tr><td>代表タグの「同一対象 N件」を展開して別名から詳細を選択（別名選択中も前後移動可）</td><td>langchain-ai21==0.1.5「同一対象 12件」→ langchain-anthropic==0.1.12 の詳細、前後ボタン有効</td></tr>
+<tr><td>agent履歴を日付ごとに折りたたみ</td><td>「2026-11-28 · 17件」を閉じると行が消え見出しは残る、開くと元の順で戻る</td></tr>
+<tr><td>コミット詳細で作成日時とコミット日時を読み分け</td><td>2dfeedf: 作成日時 17:39:13 / コミット日時 17:39:36（git show と一致）</td></tr>
+</table>
+
+<h2>バグ修正（+1 × 3）</h2>
+<table><tr><th>内容</th><th>実画面での確認</th></tr>
+<tr><td>種別で0件になると「このディレクトリにファイルはありません」と誤表示</td><td>41fdc51 ルートで gitlink → 「この階層にgitlinkはありません。」</td></tr>
+<tr><td>コマンドガイドで <code>git status</code> と入力すると0件</td><td><code>status</code>・<code>git status</code> とも「変更の全体像」1件</td></tr>
+<tr><td>コミット詳細の <code>git show</code> コマンドに対象リポジトリがなく、別のリポジトリで実行すると失敗</td><td><code>git -C '/home/solution2024/git-manager' … show 2dfeedf…</code> を OCR_PaddleOCR で実行して表示できる</td></tr>
+</table>
+
+<h2>文言修正（+1 × 2）</h2>
+<table><tr><th>内容</th><th>実画面での確認</th></tr>
+<tr><td>タグの日時を「参照先のコミッター・日時」「タグ作成者・日時」と明示</td><td>langchain-ai21==0.1.4（軽量）/ langchain-tests==0.3.14（注釈付き）</td></tr>
+<tr><td>2地点比較の0ファイルに理由</td><td>4f5e8ca → 904f4d7「異なるコミットですが…差分はありません」、同一指定「同じコミットを指定しています」</td></tr>
+</table>
+
+<h2>加点していないもの</h2>
+<ul>
+<li>レビュー起点の自己修正（矢印選択後の確定で再取得しない、2MiB超blobの行帰属を無効化、履歴リンクのhome保持、タグ別名選択時の前後移動）。</li>
+<li>却下したレビュー指摘: <code>log.showSignature</code> 有効時の解析（本ホスト・コンテナとも未設定）、サブモジュール件名取得時の全体再走査（実データ1件）、512文字超パス、<code>backend/uv.lock</code>（ユーザーの未追跡ファイル）。</li>
+</ul>
+<p>テスト: frontend 593件成功・tsc OK、backend 489件成功。</p>

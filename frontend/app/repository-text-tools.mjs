@@ -2,9 +2,12 @@ import {
   boundedRepositoryText as boundedRepositoryFileText,
   REPOSITORY_FILES_MAX_PREVIEW_BYTES,
 } from "./repository-files-tools.mjs";
+import { MAX_BLAME_LINES } from "./blame-explorer-tools.mjs";
 
 export const REPOSITORY_TEXT_MAX_PREVIEW_BYTES = REPOSITORY_FILES_MAX_PREVIEW_BYTES;
 export const REPOSITORY_TEXT_PAGE_LINES = 300;
+// Keep in sync with backend/app/blame.py MAX_BLOB_BYTES.
+const MAX_BLAME_BLOB_BYTES = 2 * 1024 * 1024;
 
 function requiredString(value, name) {
   if (typeof value !== "string") throw new TypeError(`${name} must be provided explicitly`);
@@ -90,6 +93,18 @@ export function repositoryTextRange(text, start, end) {
     end: range.end,
     text: text.slice(first.start, last.rawEnd),
   };
+}
+
+/** @param {ReturnType<typeof splitRepositoryText>} lines @param {{start: number, end: number} | null} range @param {number | null} blobSize */
+export function repositoryTextBlameRangeError(lines, range, blobSize) {
+  if (blobSize !== null && blobSize > MAX_BLAME_BLOB_BYTES) return "ファイルが2 MiBを超えるため、変更元を取得できません。";
+  if (range === null) return null;
+  if (range.end - range.start + 1 > MAX_BLAME_LINES) return `変更元を一度に取得できるのは${MAX_BLAME_LINES}行までです。`;
+  // The preview treats bare CR as a line ending, while Git counts only LF.
+  if (lines.slice(0, range.end).some((line) => line.ending === "\r")) {
+    return "この範囲は原文とGitの行番号が一致しないため、変更元を取得できません。";
+  }
+  return null;
 }
 
 /** Find every non-overlapping literal occurrence, preserving UTF-16 source offsets. */

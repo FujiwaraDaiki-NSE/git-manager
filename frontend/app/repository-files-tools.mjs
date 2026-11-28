@@ -128,12 +128,30 @@ export function searchRepositoryFileEntries(entries, query, directoriesOnly) {
 }
 
 /** Keep a local directory view tied to the same retrieved inventory. */
-export function filterRepositoryFileEntries(entries, directory, query, directoriesOnly) {
+export function filterRepositoryFileEntries(entries, directory, query, directoriesOnly, withinDirectory) {
   requiredString(query, "query");
+  if (typeof withinDirectory !== "boolean") throw new TypeError("withinDirectory must be provided explicitly");
   const current = normalizedDirectory(directory);
-  return query.trim() === ""
-    ? listRepositoryDirectoryEntries(entries, current)
-    : searchRepositoryFileEntries(entries, query, directoriesOnly);
+  if (query.trim() === "") return listRepositoryDirectoryEntries(entries, current);
+  const matches = searchRepositoryFileEntries(entries, query, directoriesOnly);
+  return withinDirectory && current !== ""
+    ? matches.filter((entry) => entry.path.startsWith(`${current}/`))
+    : matches;
+}
+
+/**
+ * @param {boolean} searching
+ * @param {string | null} kindLabel
+ * @param {boolean} truncated
+ */
+export function repositoryInventoryEmptyMessage(searching, kindLabel, truncated) {
+  if (searching) return "検索に一致する取得済みパスはありません。";
+  if (truncated) return kindLabel === null
+    ? "この階層に取得済みのファイルはありません。"
+    : `この階層に取得済みの${kindLabel}はありません。`;
+  return kindLabel === null
+    ? "このディレクトリにファイルはありません。"
+    : `この階層に${kindLabel}はありません。`;
 }
 
 /** Limit text by encoded UTF-8 bytes so the preview cap is meaningful for CJK text too. */

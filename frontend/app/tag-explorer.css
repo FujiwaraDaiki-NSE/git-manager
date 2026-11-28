@@ -286,7 +286,11 @@
 }
 
 .tag-explorer-select strong { overflow-wrap: anywhere; font-weight: 700; }
-.tag-explorer-collapse-label { display: block; margin-top: 4px; color: var(--c-tag, var(--control-blue)); font: 10px var(--control-mono); }
+.tag-explorer-collapse-label { margin-top: 4px; color: var(--c-tag, var(--control-blue)); cursor: pointer; font: 10px var(--control-mono); }
+.tag-explorer-aliases ul { display: grid; gap: 4px; margin: 4px 0 0; padding: 0 0 0 12px; list-style: none; }
+.tag-explorer-aliases button { overflow-wrap: anywhere; }
+.tag-explorer-aliases button[aria-pressed="true"] { border-color: var(--control-blue); background: var(--control-blue-soft); }
+.tag-explorer-creator { display: grid; }
 .tag-explorer-type { display: inline-flex; padding: 3px 7px; border-radius: 999px; font: 10px var(--control-mono); white-space: nowrap; }
 .tag-explorer-type-lightweight { background: var(--control-panel-soft); color: var(--control-muted); }
 .tag-explorer-type-annotated { background: color-mix(in srgb, var(--c-tag, var(--control-blue)) 14%, var(--control-panel)); color: var(--c-tag, var(--control-blue)); }
@@ -379,5 +383,3 @@
 @media (prefers-reduced-motion: reduce) {
   .tag-explorer * { scroll-behavior: auto; }
 }
-
-.tag-explorer-table td:nth-child(5) > span, .tag-explorer-table td:nth-child(5) > time { display: block; }

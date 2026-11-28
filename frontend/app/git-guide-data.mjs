@@ -51,7 +51,7 @@ export function guideDescription(item, historyCounts) {
 
 export function guideMatches(item, query, group, historyCounts) {
   return (group === "すべて" || item.group === group) &&
-    `${item.title} ${guideCommandText(item, historyCounts)} ${guideDescription(item, historyCounts)}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+    `${item.title} ${guideCommand(null, guideCommandText(item, historyCounts))} ${guideDescription(item, historyCounts)}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 }
 
 export function quoteGuidePath(path) {
