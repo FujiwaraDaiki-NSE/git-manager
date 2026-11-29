@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import CommitCompare from "./commit-compare";
+import { comparisonReproductionCommand } from "./commit-compare-tools.mjs";
 import CopyButton from "./copy-button";
 import type { CommitDetail } from "./types";
 import {
@@ -295,6 +296,9 @@ export default function TagExplorer({ path }: { path: string }) {
   const comparisonBase = inventory?.tags.find((tag) => tag.name === comparisonBaseName);
   const canSetBase = isCommitTag(selectedTag) && selectedTag.name !== comparisonBaseName;
   const canCompare = canSetBase && isCommitTag(comparisonBase);
+  const rangeLogCommand = canCompare
+    ? comparisonReproductionCommand(path, `git log --oneline ${comparisonBase.peeled_hash}..${selectedTag.peeled_hash}`)
+    : null;
 
   useEffect(() => {
     setDownloadStatus("idle");
@@ -439,6 +443,10 @@ export default function TagExplorer({ path }: { path: string }) {
               </>}
               {canSetBase && <button type="button" className="tag-explorer-export" onClick={() => setComparisonBaseName(selectedTag.name)} aria-label={`${selectedTag.name} を比較元にする`}>比較元にする</button>}
             </div>
+            {rangeLogCommand !== null && <div className="commit-compare-command">
+              <div><span>タグ間のコミット一覧</span><code>{rangeLogCommand}</code></div>
+              <CopyButton value={rangeLogCommand} label="タグ間のコミット一覧コマンドをコピー" />
+            </div>}
             {canCompare && <CommitCompare
               key={JSON.stringify([path, comparisonBase.name, comparisonBase.peeled_hash, selectedTag.name, selectedTag.peeled_hash])}
               path={path}

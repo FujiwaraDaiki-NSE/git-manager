@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
 import * as status from "../app/submodule-status.mjs";
 import * as projectFlow from "../app/project-flow.mjs";
@@ -14,6 +15,7 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   const values = [];
   const requests = [];
   const effects = [];
+  let toggleChanges;
   let cursor = 0;
   const hooks = {
     useState(initial) {
@@ -39,6 +41,15 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
     window: { location: { href: "http://localhost/project?path=%2Frepo&tab=flow&gitPath=%2Frepo&gitTab=status&home=q%3Dgit&range=24h&investigation=compare&investigationBase=main" } },
     require(id) {
       if (id === "react") return hooks;
+      if (id === "react/jsx-runtime") return {
+        ...jsxRuntime,
+        jsxs(type, props, key) {
+          if (type === "details" && props.children[0]?.props.children === "記録コミットの変更概要") {
+            toggleChanges = (open) => props.onToggle({ currentTarget: { open } });
+          }
+          return jsxRuntime.jsxs(type, props, key);
+        },
+      };
       if (id === "./submodule-status.mjs") return status;
       if (id === "./project-flow.mjs") return projectFlow;
       if (id === "./repository-files-tools.mjs") return repositoryFilesTools;
@@ -125,6 +136,18 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   subject.resolve({ ok: true, json: async () => ({ subject: "recorded subject" }) });
   await new Promise(setImmediate);
   assert.match(render(repo), /親のindex <code>a{40}<\/code> <span>recorded subject<\/span>/);
+  assert.equal(requests.length, 5);
+  toggleChanges(true);
+  assert.match(render(repo), /変更ファイルを取得中/);
+  assert.equal(requests.length, 6);
+  const files = requests.at(-1);
+  assert.equal(files.url.pathname, "/api/repo/submodule-files");
+  assert.deepEqual(Object.fromEntries(files.url.searchParams), Object.fromEntries(subject.url.searchParams));
+  files.resolve({ ok: true, json: async () => ({ files: [
+    { path: "app/file.py", additions: 5, deletions: 1, binary: false },
+  ] }) });
+  await new Promise(setImmediate);
+  assert.match(render(repo), /<code>app\/file\.py<\/code> 追加 5行・削除 1行/);
   repo = { ...repo };
   render(repo);
   requests.at(-1).resolve({ ok: true, json: async () => ({ submodules: [] }) });

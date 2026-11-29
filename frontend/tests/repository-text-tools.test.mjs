@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MAX_BLAME_LINES } from "../app/blame-explorer-tools.mjs";
 import {
+  REPOSITORY_TEXT_MAX_HIGHLIGHTS,
   REPOSITORY_TEXT_MAX_PREVIEW_BYTES,
   boundedRepositoryText,
   findRepositoryTextMatches,
@@ -81,19 +82,40 @@ test("literal search escapes regex syntax and supports optional case sensitivity
   assert.throws(() => findRepositoryTextMatches(text, "a+b"), /caseSensitive/);
 });
 
-test("search indexing preserves match order and splits highlights around line endings", () => {
+test("search indexing clips multiline highlights to displayed rows and preserves match order", () => {
   const text = "ab\r\ncd ab\r\ncd";
   const lines = splitRepositoryText(text);
-  const spanning = indexRepositoryTextMatches(lines, findRepositoryTextMatches(text, "b\r\nc", true));
-  assert.deepEqual(spanning.firstLines, [1, 2]);
-  assert.deepEqual([...spanning.matchesByLine], [
-    [1, [{ offset: 1, length: 1, id: "match-0-1" }]],
+  const spanning = indexRepositoryTextMatches(lines, findRepositoryTextMatches(text, "b\r\nc", true), 1, 3, 1);
+  assert.deepEqual([...spanning], [
     [2, [{ offset: 0, length: 1, id: "match-0-1" }, { offset: 4, length: 1, id: "match-1-8" }]],
     [3, [{ offset: 0, length: 1, id: "match-1-8" }]],
   ]);
-  const endings = indexRepositoryTextMatches(lines, findRepositoryTextMatches(text, "\r\n", true));
-  assert.deepEqual(endings.firstLines, [1, 2]);
-  assert.equal(endings.matchesByLine.size, 0);
+  const endings = indexRepositoryTextMatches(lines, findRepositoryTextMatches(text, "\r\n", true), 0, lines.length, 0);
+  assert.equal(endings.size, 0);
+});
+
+test("text search maps matches beyond the initial UTF-8 preview to their source lines", () => {
+  const row = "あ".repeat(80) + "\r\n";
+  const text = `needle\r\n${row.repeat(600)}needle\n`;
+  const lines = splitRepositoryText(text);
+  const matches = findRepositoryTextMatches(text, "needle", true);
+  const matchesByLine = indexRepositoryTextMatches(lines, matches, 600, lines.length, 1);
+
+  assert.ok(new TextEncoder().encode(text.slice(0, matches[1].offset)).byteLength > REPOSITORY_TEXT_MAX_PREVIEW_BYTES);
+  assert.deepEqual(matches.map((match) => repositoryTextLineAtOffset(lines, match.offset)), [1, 602]);
+  assert.equal(matchesByLine.size, 1);
+  assert.deepEqual(matchesByLine.get(602), [{ offset: 0, length: 6, id: `match-1-${matches[1].offset}` }]);
+});
+
+test("dense text search retains every result and reserves a highlight for the active match", () => {
+  const text = "a".repeat(1024 * 1024);
+  const lines = splitRepositoryText(text);
+  const matches = findRepositoryTextMatches(text, "a", true);
+  assert.equal(matches.length, text.length);
+  const active = matches.length - 1;
+  const highlights = indexRepositoryTextMatches(lines, matches, 0, 1, active).get(1);
+  assert.equal(highlights.length, REPOSITORY_TEXT_MAX_HIGHLIGHTS);
+  assert.deepEqual(highlights.at(-1), { offset: active, length: 1, id: `match-${active}-${active}` });
 });
 
 test("whitespace visibility changes only the visual string", () => {

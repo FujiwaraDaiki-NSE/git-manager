@@ -6,6 +6,7 @@ import { MAX_BLAME_LINES } from "./blame-explorer-tools.mjs";
 
 export const REPOSITORY_TEXT_MAX_PREVIEW_BYTES = REPOSITORY_FILES_MAX_PREVIEW_BYTES;
 export const REPOSITORY_TEXT_PAGE_LINES = 300;
+export const REPOSITORY_TEXT_MAX_HIGHLIGHTS = 512;
 // Keep in sync with backend/app/blame.py MAX_BLOB_BYTES.
 const MAX_BLAME_BLOB_BYTES = 2 * 1024 * 1024;
 
@@ -133,31 +134,57 @@ export function repositoryTextLineAtOffset(lines, offset) {
   if (!Array.isArray(lines)) throw new TypeError("lines must be provided explicitly");
   if (!Number.isInteger(offset) || offset < 0) throw new TypeError("offset must be a non-negative integer");
   if (lines.length === 0) return null;
-  for (const line of lines) {
-    if (offset < line.rawEnd) return line.number;
+  let low = 0;
+  let high = lines.length - 1;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (offset < lines[middle].rawEnd) high = middle;
+    else low = middle + 1;
   }
-  return lines[lines.length - 1].number;
+  return lines[low].number;
 }
 
-/** Index a search result once for highlighting and for navigation to its first line. */
-export function indexRepositoryTextMatches(lines, matches) {
+/** Build only the highlight segments needed for the displayed rows, prioritizing the active match. */
+export function indexRepositoryTextMatches(lines, matches, visibleStart, visibleEnd, activeMatchIndex) {
   const matchesByLine = new Map();
-  const firstLines = matches.map((match, index) => {
-    const firstLine = repositoryTextLineAtOffset(lines, match.offset);
-    const lastLine = repositoryTextLineAtOffset(lines, match.end - 1);
-    if (firstLine === null || lastLine === null) return null;
+  if (visibleStart >= visibleEnd || matches.length === 0) return matchesByLine;
+  const startOffset = lines[visibleStart].start;
+  const endOffset = lines[visibleEnd - 1].rawEnd;
+  let remaining = REPOSITORY_TEXT_MAX_HIGHLIGHTS;
+  const addMatch = (match, index) => {
+    const firstLine = repositoryTextLineAtOffset(lines, Math.max(startOffset, match.offset));
+    const lastLine = repositoryTextLineAtOffset(lines, Math.min(endOffset, match.end) - 1);
     const id = `match-${index}-${match.offset}`;
-    for (let lineNumber = firstLine; lineNumber <= lastLine; lineNumber += 1) {
+    for (let lineNumber = firstLine; lineNumber <= lastLine && remaining > 0; lineNumber += 1) {
       const line = lines[lineNumber - 1];
       const start = Math.max(line.start, match.offset);
       const end = Math.min(line.end, match.end);
       if (start >= end) continue;
       if (!matchesByLine.has(lineNumber)) matchesByLine.set(lineNumber, []);
       matchesByLine.get(lineNumber).push({ offset: start - line.start, length: end - start, id });
+      remaining -= 1;
     }
-    return firstLine;
-  });
-  return { firstLines, matchesByLine };
+  };
+
+  const activeMatch = matches[activeMatchIndex];
+  if (activeMatch !== undefined && activeMatch.end > startOffset && activeMatch.offset < endOffset) {
+    addMatch(activeMatch, activeMatchIndex);
+  }
+
+  let low = 0;
+  let high = matches.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (matches[middle].end <= startOffset) low = middle + 1;
+    else high = middle;
+  }
+  for (let index = low; index < matches.length && remaining > 0; index += 1) {
+    const match = matches[index];
+    if (match.offset >= endOffset) break;
+    if (index !== activeMatchIndex) addMatch(match, index);
+  }
+  for (const segments of matchesByLine.values()) segments.sort((left, right) => left.offset - right.offset);
+  return matchesByLine;
 }
 
 /** Convert only the visual representation; callers must keep the original text for copying. */

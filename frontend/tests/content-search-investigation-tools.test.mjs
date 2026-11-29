@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { contentSearchContext } from '../app/content-search-tools.mjs';
 import {
+  contentSearchContextBlocks,
   contentSearchExtension,
   contentSearchExtensions,
   contentSearchExtraConditionsMarkdown,
@@ -70,6 +71,21 @@ test('context radius produces exact raw copied context without display line numb
   assert.equal(contentSearchRawContext(contentSearchContext(text, 2, 1)), 'before\r\n\tNeedle\r\nafter\r');
   assert.equal(contentSearchContext(text, 1, 20).lines.length, 4);
   assert.throws(() => contentSearchRawContext({ lines: [] }), TypeError);
+});
+
+test('file context merges overlapping windows and clips to the available source', () => {
+  const text = Array.from({ length: 11 }, (_, index) => `line ${index + 1}\n`).join('');
+  const matches = [12, 4, 2, 10, 4, 20].map((line) => ({ path: 'a.txt', line, text: `line ${line}` }));
+  matches.push({ path: 'b.txt', line: 6, text: 'other file' });
+
+  const blocks = contentSearchContextBlocks(text, matches, 'a.txt', 1);
+  assert.deepEqual(blocks.map(({ start, end }) => [start, end]), [[1, 5], [9, 11]]);
+  assert.deepEqual(blocks.flatMap((block) => block.lines.map((line) => line.line)), [1, 2, 3, 4, 5, 9, 10, 11]);
+  assert.deepEqual(blocks.flatMap((block) => block.lines.filter((line) => line.highlight).map((line) => line.line)), [2, 4, 10]);
+  assert.equal(contentSearchRawContext(blocks[0]), 'line 1\nline 2\nline 3\nline 4\nline 5');
+
+  const matchesOnly = contentSearchContextBlocks(text, matches, 'a.txt', 0);
+  assert.deepEqual(matchesOnly.map(({ start, end }) => [start, end]), [[2, 2], [4, 4], [10, 10]]);
 });
 
 test('extra Markdown conditions retain active filters and local review scope', () => {

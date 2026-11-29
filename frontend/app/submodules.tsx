@@ -8,8 +8,10 @@ import { buildRepositoryFileHistoryHref } from "./repository-files-tools.mjs";
 import { submoduleCommands, submoduleLabels } from "./submodule-status.mjs";
 
 type Entry = { path: string; recorded_commit: string | null; checkout_commit: string | null; status: keyof typeof submoduleLabels };
+type RecordedCommitProps = { path: string; submodule: string; recordedCommit: string };
+type RecordedFile = { path: string; old_path?: string; additions: number | "-"; deletions: number | "-"; binary: boolean };
 
-function RecordedSubject({ path, submodule, recordedCommit }: { path: string; submodule: string; recordedCommit: string }) {
+function RecordedSubject({ path, submodule, recordedCommit }: RecordedCommitProps) {
   const [result, setResult] = useState<{ subject: string | null } | "failed" | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -27,6 +29,38 @@ function RecordedSubject({ path, submodule, recordedCommit }: { path: string; su
   if (result === "failed") return <span role="alert">件名を取得できませんでした。</span>;
   if (result.subject === null) return <span>記録コミットの件名を参照できません。</span>;
   return <span>{result.subject === "" ? "件名なし" : result.subject}</span>;
+}
+
+function RecordedFiles({ path, submodule, recordedCommit }: RecordedCommitProps) {
+  const [result, setResult] = useState<{ files: RecordedFile[] | null } | "loading" | "failed">("loading");
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ path, submodule, recorded_commit: recordedCommit });
+    fetch(`/api/repo/submodule-files?${query}`, { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        const data: { files: RecordedFile[] | null } = await response.json();
+        if (!controller.signal.aborted) setResult(data);
+      }).catch(() => { if (!controller.signal.aborted) setResult("failed"); });
+    return () => controller.abort();
+  }, [path, submodule, recordedCommit]);
+
+  if (result === "loading") return <p role="status">変更ファイルを取得中…</p>;
+  if (result === "failed") return <p role="alert">変更ファイルを取得できませんでした。</p>;
+  if (result.files === null) return <p>記録コミットの変更ファイルを参照できません。</p>;
+  if (result.files.length === 0) return <p>変更ファイルはありません。</p>;
+  return <ul>{result.files.map((file) => <li key={file.path}>
+    <code>{file.old_path === undefined ? file.path : `${file.old_path} → ${file.path}`}</code>
+    {" "}{file.binary ? "バイナリ" : `追加 ${file.additions}行・削除 ${file.deletions}行`}
+  </li>)}</ul>;
+}
+
+function RecordedChanges(props: RecordedCommitProps) {
+  const [open, setOpen] = useState(false);
+  return <details className="statusblock" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>記録コミットの変更概要</summary>
+    {open && <RecordedFiles {...props} />}
+  </details>;
 }
 
 export default function Submodules({ repo }: { repo: Repo }) {
@@ -77,24 +111,30 @@ export default function Submodules({ repo }: { repo: Repo }) {
     {status === "loading" && hasEntries && <p role="status">更新中（前回の結果を表示）</p>}
     {status !== "failed" && hasEntries && <>
       <p>コマンドは親リポジトリの作業パスで実行してください。記録コミットはindex（次のコミットに含める状態）の値です。</p>
-      {visibleEntries.map((entry) => <details key={entry.path} className="statusblock" open={openRows[entry.path] === true} onToggle={(event) => {
-        const open = event.currentTarget.open;
-        setOpenRows((rows) => ({ ...rows, [entry.path]: open }));
-      }}>
-        <summary><strong><code>{entry.path}</code></strong> <span>{submoduleLabels[entry.status]}</span></summary>
-        <p>親のindex <code>{entry.recorded_commit === null ? "競合のため未確定" : entry.recorded_commit}</code>
-          {openRows[entry.path] === true && entry.recorded_commit !== null
-            && (entry.status === "same" || entry.status === "different") && <>
-            {" "}<RecordedSubject key={entry.recorded_commit} path={path} submodule={entry.path} recordedCommit={entry.recorded_commit} />
-          </>}
-        </p>
-        <p>現在のチェックアウト <code>{entry.checkout_commit === null ? "未確定" : entry.checkout_commit}</code></p>
-        {historySourceUrl !== null && hasHead && <a className="subtle-button" href={buildRepositoryFileHistoryHref(historySourceUrl, path, head, entry.path, false)}>親での参照更新履歴</a>}
-        {entry.status === "same" && <p>親リポジトリの記録コミットと一致しています。</p>}
-        {submoduleCommands(entry.status, entry.path, path, entry.recorded_commit, entry.checkout_commit).map(({ meaning, command }) => <div key={command}>
-          <p>{meaning}</p><code>{command}</code> <CopyButton value={command} label={`${entry.path}: ${command} をコピー`} />
-        </div>)}
-      </details>)}
+      {visibleEntries.map((entry) => {
+        const recorded = openRows[entry.path] === true && entry.recorded_commit !== null
+          && (entry.status === "same" || entry.status === "different")
+          ? { path, submodule: entry.path, recordedCommit: entry.recorded_commit }
+          : null;
+        return <details key={entry.path} className="statusblock" open={openRows[entry.path] === true} onToggle={(event) => {
+          const open = event.currentTarget.open;
+          setOpenRows((rows) => ({ ...rows, [entry.path]: open }));
+        }}>
+          <summary><strong><code>{entry.path}</code></strong> <span>{submoduleLabels[entry.status]}</span></summary>
+          <p>親のindex <code>{entry.recorded_commit === null ? "競合のため未確定" : entry.recorded_commit}</code>
+            {recorded !== null && <>
+              {" "}<RecordedSubject key={recorded.recordedCommit} {...recorded} />
+            </>}
+          </p>
+          <p>現在のチェックアウト <code>{entry.checkout_commit === null ? "未確定" : entry.checkout_commit}</code></p>
+          {recorded !== null && <RecordedChanges key={recorded.recordedCommit} {...recorded} />}
+          {historySourceUrl !== null && hasHead && <a className="subtle-button" href={buildRepositoryFileHistoryHref(historySourceUrl, path, head, entry.path, false)}>親での参照更新履歴</a>}
+          {entry.status === "same" && <p>親リポジトリの記録コミットと一致しています。</p>}
+          {submoduleCommands(entry.status, entry.path, path, entry.recorded_commit, entry.checkout_commit).map(({ meaning, command }) => <div key={command}>
+            <p>{meaning}</p><code>{command}</code> <CopyButton value={command} label={`${entry.path}: ${command} をコピー`} />
+          </div>)}
+        </details>;
+      })}
     </>}
   </section>;
 }

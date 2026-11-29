@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { remoteLabel } from '../app/remote-label.mjs';
 import { upstreamLabel } from '../app/upstream-label.mjs';
 import { agentStateLabel } from '../app/agent-overview.mjs';
-import { sideBySideRows } from '../app/side-by-side.mjs';
+import { pairedLineChanges, sideBySideRows } from '../app/side-by-side.mjs';
 import { parsePatch } from '../app/parse-patch.mjs';
 import { validCodeSize, validPaneWidth, clampPaneWidth, validCommitColumns, scrollEdges } from '../app/ui-preference-tools.mjs';
 test('local remotes retain exact paths including slash and .git', () => {
@@ -29,6 +29,29 @@ test('side comparison pairs unequal replacement blocks and retains hunk boundari
  assert.equal(pairs[3].left,null);
  assert.equal(pairs[3].right.line.newLine,3);
  assert.equal(pairs[4].shared.line.text,'\\ No newline at end of file');
+});
+test('side comparison trims common ends without including prefixes or splitting Unicode', () => {
+ const changedText = (before, after) => {
+  const lines = [
+   { text: '-' + before, kind: 'deletion', prefixLength: 1 },
+   { text: '+' + after, kind: 'addition', prefixLength: 1 },
+  ];
+  return pairedLineChanges(...lines).map((range, index) =>
+   range === null ? null : lines[index].text.slice(range.start, range.end));
+ };
+ assert.deepEqual(changedText('wrap(旧😀, value)', 'wrap(新😁, value)'), ['旧😀', '新😁']);
+ assert.deepEqual(changedText('wrap(😀, value)', 'wrap(😁, value)'), ['😀', '😁']);
+ assert.deepEqual(changedText('aba', 'ababa'), [null, 'ba']);
+ assert.deepEqual(changedText('same', 'same'), [null, null]);
+ assert.deepEqual(pairedLineChanges(null, { text: '+new', kind: 'addition', prefixLength: 1 }), [null, null]);
+});
+test('side comparison keeps replacements apart when context rows are hidden', () => {
+ const rows = parsePatch('@@ -1,2 +1,2 @@\n-old\n same\n+new')[0].lines
+  .map((line, lineIndex) => ({ line, lineIndex }))
+  .filter(({ line }) => line.kind !== 'context');
+ const pairs = sideBySideRows(rows);
+ assert.equal(pairs[1].right, null);
+ assert.equal(pairs[2].left, null);
 });
 test('persisted display preferences accept only complete supported values; pane width is bounded', () => {
  assert.ok(validCodeSize('medium')); assert.ok(!validCodeSize('huge'));

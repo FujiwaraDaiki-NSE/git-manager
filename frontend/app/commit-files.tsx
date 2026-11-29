@@ -158,6 +158,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
     [searchedFiles, extension, filter],
   );
   const selectedFiles = useMemo(() => files.filter((file) => selected.has(commitFileIdentity(file))), [files, selected]);
+  const selectedSummary = useMemo(() => summarizeCommitFiles(selectedFiles), [selectedFiles]);
   const pageCount = Math.max(1, Math.ceil(visibleFiles.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const start = (currentPage - 1) * pageSize;
@@ -328,7 +329,10 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
         </details>
       )}
       <div className="commit-files-tools commit-files-selection">
-        <span role="status">{selectedFiles.length} 件選択中</span>
+        <span role="status">
+          {selectedSummary.files} 件選択中
+          {selectedSummary.files > 0 && <>（追加 {selectedSummary.additions} 行{selectedSummary.unknownAdditions && "・不明あり"}、削除 {selectedSummary.deletions} 行{selectedSummary.unknownDeletions && "・不明あり"}{selectedSummary.binary > 0 && `、バイナリ ${selectedSummary.binary} 件`}）</>}
+        </span>
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => exportFiles(selectedFiles, downloadName.replace(/\.tsv$/u, "-selected.tsv"))}>選択したファイルをTSVで保存</button>
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => setSelected(new Set())}>選択を解除</button>
         {hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}

@@ -4,13 +4,12 @@ import { useEffect, useId, useMemo, useRef, useState, type MutableRefObject, typ
 import CopyButton from "./copy-button";
 import { buildRepositoryGitHubRangeHref } from "./repository-files-tools.mjs";
 import {
-  boundedRepositoryText,
   findRepositoryTextMatches,
   indexRepositoryTextMatches,
   parseRepositoryLineNumber,
   repositoryTextBlameRangeError,
+  repositoryTextLineAtOffset,
   repositoryTextRange,
-  REPOSITORY_TEXT_MAX_PREVIEW_BYTES,
   REPOSITORY_TEXT_PAGE_LINES,
   splitRepositoryText,
   visibleRepositoryWhitespace,
@@ -19,6 +18,13 @@ import "./repository-text-view.css";
 
 type RepositoryTextLine = ReturnType<typeof splitRepositoryText>[number];
 type RepositoryTextLineMatch = { offset: number; length: number; id: string };
+
+const firstPage = { start: 0, end: REPOSITORY_TEXT_PAGE_LINES };
+
+function pageForLine(line: number) {
+  const start = Math.floor((line - 1) / REPOSITORY_TEXT_PAGE_LINES) * REPOSITORY_TEXT_PAGE_LINES;
+  return { start, end: start + REPOSITORY_TEXT_PAGE_LINES };
+}
 
 function displayText(value: string, showWhitespace: boolean, keyPrefix: string): ReactNode {
   if (!showWhitespace || (!value.includes(" ") && !value.includes("\t"))) return visibleRepositoryWhitespace(value, showWhitespace);
@@ -51,7 +57,7 @@ function renderLineContent(
   matches: RepositoryTextLineMatch[],
   activeMatchId: string | null,
   showWhitespace: boolean,
-  activeMarkRef: MutableRefObject<HTMLElement | null>,
+  activeMarkRef: MutableRefObject<HTMLElement | null> | null,
 ) {
   if (matches.length === 0) return displayText(line.text, showWhitespace, `line-${line.number}`);
   const pieces: ReactNode[] = [];
@@ -68,7 +74,7 @@ function renderLineContent(
         aria-current={active ? "true" : undefined}
         data-match-id={match.id}
         key={`${match.id}-${line.number}-${index}`}
-        ref={active ? (node) => { activeMarkRef.current = node; } : undefined}
+        ref={active && activeMarkRef ? (node) => { activeMarkRef.current = node; } : undefined}
       >
         {displayText(value, showWhitespace, `line-${line.number}-match-${index}`)}
       </mark>,
@@ -79,89 +85,81 @@ function renderLineContent(
   return pieces;
 }
 
-export default function RepositoryTextView({ text, remote, revision, path, blobSize, onBlameRange }: {
+export default function RepositoryTextView({ text, truncated, remote, revision, path, blobSize, onBlameRange }: {
   text: string;
+  truncated: boolean;
   remote: string | null;
   revision: string;
   path: string;
   blobSize: number | null;
   onBlameRange: ((range: { start: number; end: number }) => void) | null;
 }) {
-  const previewText = useMemo(() => boundedRepositoryText(text, REPOSITORY_TEXT_MAX_PREVIEW_BYTES), [text]);
-  const lines = useMemo(() => splitRepositoryText(previewText), [previewText]);
+  const lines = useMemo(() => splitRepositoryText(text), [text]);
+  const searchedBytes = useMemo(() => truncated ? new TextEncoder().encode(text).byteLength : null, [text, truncated]);
   const [searchQuery, setSearchQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
-  const [activeMatchIndex, setActiveMatchIndex] = useState(-1);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [showWhitespace, setShowWhitespace] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [lineQuery, setLineQuery] = useState("");
   const [rangeStart, setRangeStart] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
-  const [lineLimit, setLineLimit] = useState(REPOSITORY_TEXT_PAGE_LINES);
-  const [pendingLine, setPendingLine] = useState<number | null>(null);
+  const [lineWindow, setLineWindow] = useState(firstPage);
+  const [pendingNavigation, setPendingNavigation] = useState<{ line: number; kind: "search" | "line" } | null>(null);
   const codeId = `repository-text-code-${useId().replaceAll(":", "")}`;
   const searchRef = useRef<HTMLInputElement>(null);
   const lineRefs = useRef(new Map<number, HTMLDivElement>());
   const activeMarkRef = useRef<HTMLElement | null>(null);
 
-  const matches = useMemo(() => findRepositoryTextMatches(previewText, searchQuery, caseSensitive), [caseSensitive, previewText, searchQuery]);
-  const { firstLines, matchesByLine } = useMemo(() => indexRepositoryTextMatches(lines, matches), [lines, matches]);
+  const matches = useMemo(() => findRepositoryTextMatches(text, searchQuery, caseSensitive), [caseSensitive, text, searchQuery]);
   const lineNumber = lines.length;
-  const visibleLineCount = Math.min(lineLimit, lineNumber);
-  const visibleLines = lines.slice(0, visibleLineCount);
+  const visibleStart = lineWindow.start;
+  const visibleEnd = Math.min(lineWindow.end, lineNumber);
+  const matchesByLine = useMemo(
+    () => indexRepositoryTextMatches(lines, matches, visibleStart, visibleEnd, activeMatchIndex),
+    [lines, matches, visibleStart, visibleEnd, activeMatchIndex],
+  );
+  const visibleLines = lines.slice(visibleStart, visibleEnd);
   const activeMatch = matches[activeMatchIndex];
   const activeMatchId = activeMatch === undefined ? null : `match-${activeMatchIndex}-${activeMatch.offset}`;
-  const activeMatchLine = activeMatch === undefined ? null : firstLines[activeMatchIndex];
+  const activeMatchLine = activeMatch === undefined ? null : repositoryTextLineAtOffset(lines, activeMatch.offset);
   const goToLineNumber = useMemo(() => parseRepositoryLineNumber(lineQuery, lineNumber), [lineNumber, lineQuery]);
-  const range = useMemo(() => repositoryTextRange(previewText, rangeStart, rangeEnd), [previewText, rangeEnd, rangeStart]);
+  const range = useMemo(() => rangeStart !== "" && rangeEnd !== "" ? repositoryTextRange(text, rangeStart, rangeEnd) : null, [text, rangeEnd, rangeStart]);
   const blameRangeError = onBlameRange ? repositoryTextBlameRangeError(lines, range, blobSize) : null;
   const githubRangeHref = buildRepositoryGitHubRangeHref(remote, revision, path, range);
   const resultsId = `${codeId}-results`;
 
   useEffect(() => {
-    setActiveMatchIndex(matches.length > 0 ? 0 : -1);
-  }, [matches]);
-
-  useEffect(() => {
-    setLineLimit(REPOSITORY_TEXT_PAGE_LINES);
-    setLineQuery("");
-    setRangeStart("");
-    setRangeEnd("");
-    setPendingLine(null);
-  }, [previewText]);
-
-  useEffect(() => {
     if (activeMatchLine === null) return;
-    setLineLimit((current) => Math.max(current, Math.min(lineNumber, Math.ceil(activeMatchLine / REPOSITORY_TEXT_PAGE_LINES) * REPOSITORY_TEXT_PAGE_LINES)));
-  }, [activeMatchLine, lineNumber]);
+    setPendingNavigation({ line: activeMatchLine, kind: "search" });
+  }, [activeMatch, activeMatchLine]);
 
   useEffect(() => {
-    if (pendingLine === null) return;
-    const row = lineRefs.current.get(pendingLine);
-    if (!row) return;
-    row.scrollIntoView({ block: "nearest", inline: "nearest" });
-    row.focus({ preventScroll: true });
-    setPendingLine(null);
-  }, [pendingLine, visibleLineCount]);
-
-  useEffect(() => {
-    if (pendingLine !== null || activeMatch === undefined) return;
-    activeMarkRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeMatch, pendingLine, visibleLineCount]);
+    if (pendingNavigation === null) return;
+    const row = lineRefs.current.get(pendingNavigation.line);
+    if (!row) {
+      setLineWindow(pageForLine(pendingNavigation.line));
+      return;
+    }
+    const target = pendingNavigation.kind === "search" ? activeMarkRef.current ?? row : row;
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (pendingNavigation.kind === "line") row.focus({ preventScroll: true });
+    setPendingNavigation(null);
+  }, [pendingNavigation, visibleStart, visibleEnd]);
 
   const navigateMatch = (direction: 1 | -1) => {
     if (matches.length === 0) return;
-    const next = activeMatchIndex < 0
-      ? (direction === 1 ? 0 : matches.length - 1)
-      : (activeMatchIndex + direction + matches.length) % matches.length;
+    const next = (activeMatchIndex + direction + matches.length) % matches.length;
+    if (next === activeMatchIndex && activeMatchLine !== null) {
+      setPendingNavigation({ line: activeMatchLine, kind: "search" });
+    }
     setActiveMatchIndex(next);
     searchRef.current?.focus();
   };
 
   const navigateLine = () => {
     if (goToLineNumber === null) return;
-    setLineLimit((current) => Math.max(current, Math.min(lineNumber, Math.ceil(goToLineNumber / REPOSITORY_TEXT_PAGE_LINES) * REPOSITORY_TEXT_PAGE_LINES)));
-    setPendingLine(goToLineNumber);
+    setPendingNavigation({ line: goToLineNumber, kind: "line" });
   };
 
   if (lines.length === 0) return <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト"><p className="repository-text-empty">表示できる本文はありません。</p></section>;
@@ -169,16 +167,23 @@ export default function RepositoryTextView({ text, remote, revision, path, blobS
   return (
     <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト">
       <div className="repository-text-search" role="search" aria-label="本文を検索">
-        <label><span>本文検索</span><input ref={searchRef} type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => {
+        <label><span>本文検索</span><input ref={searchRef} type="search" value={searchQuery} onChange={(event) => {
+          setSearchQuery(event.target.value);
+          setActiveMatchIndex(0);
+        }} onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.key !== "Enter") return;
           event.preventDefault();
           navigateMatch(event.shiftKey ? -1 : 1);
         }} placeholder="文字列をそのまま検索" aria-controls={resultsId} /></label>
         <button type="button" aria-label="前の本文検索結果へ" disabled={matches.length === 0} onClick={() => navigateMatch(-1)}>前へ</button>
         <button type="button" aria-label="次の本文検索結果へ" disabled={matches.length === 0} onClick={() => navigateMatch(1)}>次へ</button>
-        <button type="button" aria-pressed={caseSensitive} onClick={() => setCaseSensitive((value) => !value)}>大文字・小文字を区別</button>
+        <button type="button" aria-pressed={caseSensitive} onClick={() => {
+          setCaseSensitive((value) => !value);
+          setActiveMatchIndex(0);
+        }}>大文字・小文字を区別</button>
         <span className="repository-text-search-status" role="status" aria-live="polite">{searchQuery === "" ? "本文を検索できます" : matches.length === 0 ? "一致する文字列はありません" : `${activeMatchIndex + 1} / ${matches.length} 件`}</span>
       </div>
+      {searchedBytes !== null && <p className="repository-text-truncated" role="status">取得上限により、本文検索は先頭の取得済み {searchedBytes.toLocaleString()} バイトが対象です。</p>}
 
       <div className="repository-text-controls" role="toolbar" aria-label="本文の表示とコピー">
         <div className="repository-text-line-jump">
@@ -201,7 +206,7 @@ export default function RepositoryTextView({ text, remote, revision, path, blobS
         <div className="repository-text-display-controls">
           <button type="button" aria-pressed={showWhitespace} onClick={() => setShowWhitespace((value) => !value)}>{showWhitespace ? "空白記号を隠す" : "空白を可視化"}</button>
           <button type="button" aria-pressed={wrap} onClick={() => setWrap((value) => !value)}>{wrap ? "折り返しを解除" : "長い行を折り返す"}</button>
-          <CopyButton value={previewText} label="表示中の本文をコピー" />
+          <CopyButton value={text.slice(lines[visibleStart].start, lines[visibleEnd - 1].rawEnd)} label="表示中の本文をコピー" />
         </div>
       </div>
 
@@ -216,18 +221,18 @@ export default function RepositoryTextView({ text, remote, revision, path, blobS
             tabIndex={-1}
           >
             <span className="repository-text-number" aria-label={`${line.number}行目`}>{line.number}</span>
-            <span className="repository-text-content">{renderLineContent(line, matchesForLine, activeMatchId, showWhitespace, activeMarkRef)}</span>
+            <span className="repository-text-content">{renderLineContent(line, matchesForLine, activeMatchId, showWhitespace, line.number === activeMatchLine ? activeMarkRef : null)}</span>
           </div>;
         })}
       </div>
 
-      {visibleLineCount < lines.length && <div className="repository-text-pagination">
-        <span role="status">{visibleLineCount.toLocaleString()} / {lines.length.toLocaleString()} 行を表示</span>
-        <button type="button" onClick={() => setLineLimit((current) => Math.min(lines.length, current + REPOSITORY_TEXT_PAGE_LINES))}>次の{Math.min(REPOSITORY_TEXT_PAGE_LINES, lines.length - visibleLineCount)}行を表示</button>
-        <button type="button" onClick={() => setLineLimit(lines.length)}>すべて表示</button>
+      {lineNumber > REPOSITORY_TEXT_PAGE_LINES && <div className="repository-text-pagination">
+        <span role="status">{(visibleStart + 1).toLocaleString()}〜{visibleEnd.toLocaleString()} / {lineNumber.toLocaleString()} 行を表示</span>
+        {visibleStart > 0 && <button type="button" onClick={() => setLineWindow(pageForLine(visibleStart))}>前のページ</button>}
+        {visibleEnd < lineNumber && <button type="button" onClick={() => setLineWindow((current) => ({ start: current.start, end: current.end + REPOSITORY_TEXT_PAGE_LINES }))}>次の{Math.min(REPOSITORY_TEXT_PAGE_LINES, lineNumber - visibleEnd)}行を表示</button>}
+        {(visibleStart > 0 || visibleEnd < lineNumber) && <button type="button" onClick={() => setLineWindow({ start: 0, end: lineNumber })}>すべて表示</button>}
+        {(visibleStart > 0 || visibleEnd > REPOSITORY_TEXT_PAGE_LINES) && <button type="button" onClick={() => setLineWindow(firstPage)}>先頭{REPOSITORY_TEXT_PAGE_LINES}行だけ表示</button>}
       </div>}
-      {visibleLineCount === lines.length && lines.length > REPOSITORY_TEXT_PAGE_LINES && <div className="repository-text-pagination"><span role="status">全{lines.length.toLocaleString()}行を表示</span><button type="button" onClick={() => setLineLimit(REPOSITORY_TEXT_PAGE_LINES)}>先頭{REPOSITORY_TEXT_PAGE_LINES}行だけ表示</button></div>}
-      {previewText !== text && <p className="repository-text-truncated" role="status">表示は先頭64 KiBまでです。表示中の範囲をコピーできます。</p>}
     </section>
   );
 }

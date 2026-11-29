@@ -81,17 +81,20 @@ function normalizedTerms(query) {
  * @param {Array<{ref: string, type: string, object_hash?: string, peeled_commit?: string}>} refs
  * @param {string} query
  * @param {string} type
+ * @param {string | null} tipCommit
  */
-export function filterContainmentRefs(refs, query, type) {
+export function filterContainmentRefs(refs, query, type, tipCommit) {
   if (!Array.isArray(refs)) throw new TypeError("refs must be an array");
   if (query === undefined || type === undefined) {
     throw new TypeError("query and type must be provided explicitly");
   }
   normalizeContainmentType(type);
+  if (tipCommit !== null && !isContainmentHash(tipCommit)) throw new TypeError("tipCommit must be a complete hash or null");
   const terms = normalizedTerms(query);
   return refs.filter((item) => {
     if (!isRecord(item) || typeof item.ref !== "string" || typeof item.type !== "string") return false;
     if (type !== "all" && item.type !== type) return false;
+    if (tipCommit !== null && item.peeled_commit !== tipCommit) return false;
     const text = [item.ref, containmentRefDisplayName(item.ref), item.type].join("\n").toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   });
@@ -214,13 +217,14 @@ function validateContainmentSnapshot(snapshot) {
 /**
  * @param {ContainmentRef[]} refs
  * @param {ContainmentSnapshot} snapshot
- * @param {{path: string, query: string, type: string, remote: string | null, order: string, grouped: boolean}} view
+ * @param {{path: string, query: string, type: string, remote: string | null, tipOnly: boolean, order: string, grouped: boolean}} view
  */
 export function buildContainmentJson(refs, snapshot, view) {
   if (!Array.isArray(refs)) throw new TypeError("refs must be an array");
   validateContainmentSnapshot(snapshot);
   if (!isRecord(view) || typeof view.path !== "string" || view.path.length === 0 || typeof view.query !== "string"
-    || typeof view.grouped !== "boolean" || (view.remote !== null && (typeof view.remote !== "string" || view.remote.length === 0))) {
+    || typeof view.tipOnly !== "boolean" || typeof view.grouped !== "boolean"
+    || (view.remote !== null && (typeof view.remote !== "string" || view.remote.length === 0))) {
     throw new TypeError("complete view conditions are required");
   }
   normalizeContainmentType(view.type);
@@ -234,7 +238,7 @@ export function buildContainmentJson(refs, snapshot, view) {
     truncated: snapshot.truncated,
     record_limit: snapshot.record_limit,
     byte_limit: snapshot.byte_limit,
-    filters: { query: view.query, type: view.type, remote: view.remote },
+    filters: { query: view.query, type: view.type, remote: view.remote, tip_only: view.tipOnly },
     order: view.order,
     grouped: view.grouped,
     refs: refs.map(({ ref, type, object_hash, peeled_commit }) => ({ ref, type, object_hash, peeled_commit })),

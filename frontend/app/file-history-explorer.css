@@ -251,12 +251,21 @@
   align-items: center;
 }
 
-.file-history-commit-actions {
+.file-history-commit-actions,
+.file-history-commit-scope {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.file-history-commit-actions {
+  justify-content: flex-end;
+}
+
+.file-history-commit-scope .subtle-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
 }
 
 .file-history-commit-heading > div {

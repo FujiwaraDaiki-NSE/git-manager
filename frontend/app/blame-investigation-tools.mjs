@@ -136,6 +136,27 @@ export function orderBlameLines(lines, order) {
   }).map(({ line }) => line);
 }
 
+/**
+ * Group neighboring rows in current-line order by uninterrupted commit attribution.
+ * @template {{ final_line: number, commit: string }} Line
+ * @param {Line[]} lines
+ * @returns {Line[][]}
+ */
+export function groupBlameLines(lines) {
+  assertLines(lines);
+  const groups = [];
+  for (const line of lines) {
+    const group = groups.at(-1);
+    const previous = group?.at(-1);
+    if (previous && previous.commit === line.commit && previous.final_line + 1 === line.final_line) {
+      group.push(line);
+    } else {
+      groups.push([line]);
+    }
+  }
+  return groups;
+}
+
 /** Return each distinct commit in the current visible order. */
 export function visibleBlameCommitHashes(lines) {
   assertLines(lines);

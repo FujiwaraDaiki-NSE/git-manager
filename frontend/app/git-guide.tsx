@@ -72,6 +72,10 @@ export default function GitGuide({ path }: { path: string | null }) {
   }, [favorites, favoritesReady, favoritesStorageIssue]);
 
   const visible = useMemo(() => gitGuide.filter((item) => guideMatches(item, query, group, historyCounts)).filter((item) => !favoriteOnly || favorites.has(item.id)), [favoriteOnly, favorites, group, historyCounts, query]);
+  const favoriteCount = favorites.size;
+  const emptyMessage = !favoriteOnly ? "一致するコマンドがありません。"
+    : favoriteCount === 0 ? "お気に入りのコマンドがありません。お気に入りのみの絞り込みを解除してください。"
+    : "現在の条件に一致するお気に入りはありません。";
   const selectedItems = useMemo(() => gitGuide.filter((item) => selected.has(item.id)), [selected]);
   const selectedCommands = useMemo(() => guideCommands(path, selectedItems, historyCounts), [historyCounts, path, selectedItems]);
   const selectedBatch = selectedCommands.join("\n");
@@ -189,7 +193,7 @@ export default function GitGuide({ path }: { path: string | null }) {
           <span className="command-guide-group">{item.group}</span><h3>{item.title}</h3><code>{command}</code><p>{guideDescription(item, historyCounts)}</p><CopyButton value={command} label={`${item.title}のコマンドをコピー`} />
         </article>;
       })}</div>
-      {visible.length === 0 && <p>{favoriteOnly ? "お気に入りのコマンドがありません。お気に入りのみの絞り込みを解除してください。" : "一致するコマンドがありません。"} <button type="button" onClick={() => { setQuery(""); setGroup("すべて"); setFavoriteOnly(false); }}>条件をリセット</button></p>}
+      {visible.length === 0 && <p>{emptyMessage} <button type="button" onClick={() => { setQuery(""); setGroup("すべて"); setFavoriteOnly(false); }}>条件をリセット</button></p>}
     </div>
   </details>;
 }

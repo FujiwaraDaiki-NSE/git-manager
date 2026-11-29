@@ -110,7 +110,7 @@ test('whitespace markers preserve raw text, line prefixes and active search high
   ].join('\n');
   const [ordinary, combined] = parsePatch(patch);
   const render = (line, showWhitespace, matches = []) => renderToStaticMarkup(PatchText({
-    line, showWhitespace, matches, activeMatchId: matches[0]?.id ?? null,
+    line, showWhitespace, matches, activeMatchId: matches[0]?.id ?? null, changeRange: null,
   }));
   assert.equal(render(ordinary.lines[2], false), '-\r');
   assert.match(render(ordinary.lines[2], true), /data-symbol="∅"/);
@@ -125,6 +125,20 @@ test('whitespace markers preserve raw text, line prefixes and active search high
   assert.match(render(combined.lines[2], true), /^ \+ <span[^>]+data-symbol="→"/);
   assert.match(render(combined.lines[3], true), /^ {3}<span[^>]+data-symbol="∅"/);
   assert.equal(render(combined.lines[1], true), combined.lines[1].text);
+});
+
+test('inline changes coexist with active search matches and whitespace markers', () => {
+  const { PatchText } = loadPatchView(React);
+  const [section] = parsePatch('@@ -1 +1 @@\n-left old value\n+left \tfresh value');
+  const [before, line] = section.lines.slice(1);
+  const [, changeRange] = sideBySideTools.pairedLineChanges(before, line);
+  const matches = patchTools.findPatchMatches([section], 'fresh value', {});
+  const markup = renderToStaticMarkup(PatchText({
+    line, matches, activeMatchId: matches[0].id, showWhitespace: true, changeRange,
+  }));
+  assert.match(markup, /patch-inline-change"><span[^>]+data-symbol="→">\t<\/span><\/span>/);
+  assert.match(markup, /aria-current="true"><span class="patch-inline-change">fresh<\/span> value<\/mark>/);
+  assert.equal(markup.replace(/<[^>]+>/g, ''), line.text);
 });
 
 test('hunk navigation reveals later rows and focuses headings in both layouts', () => {

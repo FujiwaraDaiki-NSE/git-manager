@@ -8,7 +8,7 @@ import { ACKNOWLEDGEMENTS_STORAGE_KEY, isAcknowledged, parseAcknowledgements, re
 import type { Acknowledgements } from "./agent-acknowledgements.mjs";
 import DesktopNotifications from "./desktop-notifications";
 import Link from "next/link";
-import { useRepoStream } from "./repo-stream";
+import { readAgentEvents, useRepoStream } from "./repo-stream";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   agentReportKey,
@@ -25,6 +25,7 @@ import {
   createTimelineProjectLabel,
   currentAgentTasks,
   hasNoCurrentReports,
+  mergeAgentEvents,
   timelineDecisionCopy,
   timelineProjectId,
   timelineWorktreeLocation,
@@ -54,6 +55,15 @@ type TimelineProject = ProjectSummary | ProjectResponse;
 type HistoryBranch = NonNullable<TimelineFilterOptions["historyBranch"]>;
 type HistoryWorktree = NonNullable<TimelineFilterOptions["historyWorktree"]>;
 type HistoryLocation = HistoryBranch | HistoryWorktree;
+type HistoryPageRequest = { before: number | null };
+type ScopedHistory = {
+  location: HistoryLocation;
+  events: AgentEvent[];
+  loaded: boolean;
+  next: HistoryPageRequest | null;
+  request: HistoryPageRequest | null;
+  error: string | null;
+};
 type CurrentRow = { project: TimelineProject; task: AgentTask };
 type TimelineSnapshot = {
   events: AgentEvent[];
@@ -63,6 +73,13 @@ type TimelineSnapshot = {
   projectsLoading: boolean;
   projectsError: string | null;
 };
+
+const HISTORY_PAGE_SIZE = 100;
+
+function latestHistorySequence(events: AgentEvent[]) {
+  return events.reduce((latest, event) =>
+    typeof event.sequence === "number" ? Math.max(latest, event.sequence) : latest, 0);
+}
 
 type AgentTimelineProps = {
   agentEvents: AgentEvent[];
@@ -329,12 +346,12 @@ export default function AgentTimelineSidebar({
     projectsError,
   };
   const [frozenSnapshot, setFrozenSnapshot] = useState(liveSnapshot);
+  const [frozenHistorySequence, setFrozenHistorySequence] = useState(0);
   const [newDecisionCount, setNewDecisionCount] = useState(0);
   useEffect(() => {
     if (!isPaused) return;
     const seenIds = new Set(frozenSnapshot.events.map((event) => event.event_id));
-    const latestSequence = frozenSnapshot.events.reduce((latest, event) =>
-      typeof event.sequence === "number" ? Math.max(latest, event.sequence) : latest, 0);
+    const latestSequence = latestHistorySequence(frozenSnapshot.events);
     return subscribeAgentEvents((event) => {
       if (seenIds.has(event.event_id)) return;
       // An idempotent resend can refer to an older event outside the loaded pages.
@@ -399,7 +416,44 @@ export default function AgentTimelineSidebar({
   };
   const [query, setQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
-  const [historyLocation, setHistoryLocation] = useState<HistoryLocation | null>(null);
+  const [scopedHistory, setScopedHistory] = useState<ScopedHistory | null>(null);
+  const historyLocation = scopedHistory?.location ?? null;
+  const pageRequest = scopedHistory?.request ?? null;
+  useEffect(() => {
+    if (historyLocation === null || pageRequest === null) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ project_id: historyLocation.projectId, limit: String(HISTORY_PAGE_SIZE + 1) });
+    if ("branch" in historyLocation) query.set("branch", historyLocation.branch);
+    else query.set("worktree", historyLocation.worktree);
+    if (pageRequest.before !== null) query.set("before_sequence", String(pageRequest.before));
+    void readAgentEvents(`/api/agent-events?${query}`, controller.signal).then((rows) => {
+      if (controller.signal.aborted) return;
+      // The endpoint returns the latest requested rows in ascending sequence order.
+      const hasMore = rows.length > HISTORY_PAGE_SIZE;
+      const page = hasMore ? rows.slice(1) : rows;
+      setScopedHistory((current) => current?.request === pageRequest ? {
+        ...current,
+        events: mergeAgentEvents(current.events, page),
+        loaded: true,
+        next: hasMore ? { before: page[0].sequence as number } : null,
+        request: null,
+      } : current);
+    }).catch((reason: unknown) => {
+      if (controller.signal.aborted) return;
+      setScopedHistory((current) => current?.request === pageRequest ? {
+        ...current,
+        request: null,
+        error: reason instanceof Error ? reason.message : String(reason),
+      } : current);
+    });
+    return () => controller.abort();
+  }, [historyLocation, pageRequest]);
+  const loadScopedPage = () => {
+    setScopedHistory((current) => {
+      if (current === null || current.request !== null || current.next === null) return current;
+      return { ...current, request: { ...current.next }, error: null };
+    });
+  };
   const [statusFilter, setStatusFilter] = useState<string>(TIMELINE_STATUS_ALL);
   const [kindFilter, setKindFilter] = useState<"all" | "status" | "lifecycle">(TIMELINE_KIND_ALL);
   const [lifecycleAction, setLifecycleAction] = useState<string | null>(null);
@@ -411,15 +465,40 @@ export default function AgentTimelineSidebar({
 
   const displaySnapshot = isPaused ? frozenSnapshot : liveSnapshot;
   const projects = displaySnapshot.projects;
-  const events = displaySnapshot.events;
-  const lifecycleActions = useMemo(() => timelineLifecycleActions(events), [events]);
+  const allEvents = useMemo(() => {
+    if (scopedHistory === null) return displaySnapshot.events;
+    const scopedEvents = isPaused
+      ? scopedHistory.events.filter((event) => (event.sequence as number) <= frozenHistorySequence)
+      : scopedHistory.events;
+    return mergeAgentEvents(scopedEvents, displaySnapshot.events);
+  }, [displaySnapshot.events, frozenHistorySequence, isPaused, scopedHistory]);
+  const decisionChanges = useMemo(() => timelineDecisionChanges(allEvents), [allEvents]);
+  const previousStatuses = useMemo(() => timelinePreviousStatuses(allEvents), [allEvents]);
+  const events = useMemo(() => historyLocation === null ? allEvents : allEvents.filter((event) =>
+    event.project_id === historyLocation.projectId
+    && ("branch" in historyLocation ? event.branch === historyLocation.branch : event.worktree === historyLocation.worktree)
+  ), [allEvents, historyLocation]);
+  const initialHistoryLoading = scopedHistory === null ? displaySnapshot.loading
+    : pageRequest !== null && !scopedHistory.loaded;
+  const initialHistoryError = scopedHistory === null ? displaySnapshot.error
+    : !scopedHistory.loaded ? scopedHistory.error : null;
+  const olderHistoryError = scopedHistory === null ? historyError
+    : scopedHistory.loaded ? scopedHistory.error : null;
+  const olderHistoryLoading = scopedHistory === null ? historyLoading : pageRequest !== null;
+  const canLoadOlderHistory = scopedHistory === null ? historyHasMore
+    : scopedHistory.loaded && scopedHistory.next !== null;
+  const lifecycleActions = useMemo(() => {
+    const actions = timelineLifecycleActions(events);
+    if (lifecycleAction !== null && !actions.includes(lifecycleAction)) actions.push(lifecycleAction);
+    return actions;
+  }, [events, lifecycleAction]);
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
   const { projectLabels, labelProject } = useMemo(() => {
     const names = new Map(projects.map((project) => [project.id, projectLabel(project, project.id)]));
     if (scopedProjectId !== null && !names.has(scopedProjectId)) {
       names.set(scopedProjectId, projectLabel(null, scopedProjectId));
     }
-    for (const event of events) {
+    for (const event of displaySnapshot.events) {
       const id = event.project_id;
       if (typeof id === "string" && id.length > 0 && !names.has(id)) names.set(id, projectLabel(null, id));
     }
@@ -428,7 +507,7 @@ export default function AgentTimelineSidebar({
       projectLabels: new Map([...names].map(([id, name]) => [id, label(id, name)])),
       labelProject: (project: TimelineProject) => label(project.id, projectLabel(project, project.id)),
     };
-  }, [events, projects, scopedProjectId]);
+  }, [displaySnapshot.events, projects, scopedProjectId]);
 
   const currentRows = useMemo(
     () => sortCurrentRows(currentAgentTasks(projects) as CurrentRow[], false),
@@ -458,7 +537,10 @@ export default function AgentTimelineSidebar({
     [filteredCurrentRows, acknowledgements, now],
   );
   const openHistory = (location: HistoryLocation | null) => {
-    setHistoryLocation(location);
+    const firstPage = { before: isPaused ? frozenHistorySequence + 1 : null };
+    setScopedHistory(location === null ? null : {
+      location, events: [], loaded: false, next: firstPage, request: firstPage, error: null,
+    });
     window.requestAnimationFrame(() => { document.getElementById("agent-timeline-history-title")?.focus(); });
   };
   const renderCurrentRows = (rows: CurrentRow[], oldDecision = false) => (
@@ -477,8 +559,6 @@ export default function AgentTimelineSidebar({
     [events, filterOptions, projectById],
   );
   const history = scoped && scopedProjectId === null ? [] : historyDetails.filtered;
-  const decisionChanges = useMemo(() => timelineDecisionChanges(events), [events]);
-  const previousStatuses = useMemo(() => timelinePreviousStatuses(events), [events]);
   const currentLoading = displaySnapshot.projectsLoading && projects.length === 0;
   const currentEmptyMessage = scoped && scopedProjectId === null
     ? null
@@ -502,6 +582,7 @@ export default function AgentTimelineSidebar({
     }
     setNewDecisionCount(0);
     setFrozenSnapshot(liveSnapshot);
+    setFrozenHistorySequence(Math.max(latestHistorySequence(agentEvents), latestHistorySequence(events)));
     setIsPaused(true);
   };
 
@@ -509,7 +590,7 @@ export default function AgentTimelineSidebar({
     if (scoped) toggleProjectScope();
     setQuery("");
     setProjectFilter("");
-    setHistoryLocation(null);
+    setScopedHistory(null);
     setStatusFilter(TIMELINE_STATUS_ALL);
     setKindFilter(TIMELINE_KIND_ALL);
     setLifecycleAction(null);
@@ -557,7 +638,7 @@ export default function AgentTimelineSidebar({
             <button type="button" className="agent-timeline-clear" onClick={clearFilters} disabled={!hasFilters}>条件を解除</button>
           </div>
           {scoped && <p className="agent-timeline-caption">プロジェクト選択は「このプロジェクトのみ」に連動しています。手動で選ぶ場合は上のボタンを解除してください。</p>}
-          <p className="agent-timeline-coverage" role="status">{filteredSummary}。条件はこの画面で取得済みのスナップショットだけに適用します。</p>
+          <p className="agent-timeline-coverage" role="status">{filteredSummary}。検索や日付などの絞り込みは取得済みの履歴に適用します。</p>
         </details>
 
         <section className="agent-timeline-current" aria-labelledby="agent-timeline-current-title">
@@ -592,13 +673,14 @@ export default function AgentTimelineSidebar({
           {historyLocation !== null && <button type="button" className="agent-timeline-pause" onClick={() => openHistory(null)}>{"branch" in historyLocation ? "ブランチ条件を解除" : "worktree条件を解除"}</button>}
           <p className="agent-timeline-caption">取得済みイベントだけを表示します。ライフサイクルは状態報告と区別しています。</p>
           {historyDetails.dateWindow.error && <p className="agent-timeline-empty agent-timeline-error" role="alert">{historyDetails.dateWindow.error}</p>}
-          {history.length === 0 && displaySnapshot.loading && events.length === 0 && <p className="agent-timeline-empty" role="status">履歴を取得中…</p>}
-          {history.length === 0 && !displaySnapshot.loading && displaySnapshot.error && <p className="agent-timeline-empty agent-timeline-error" role="alert">履歴を取得できませんでした。</p>}
-          {history.length === 0 && !displaySnapshot.loading && !displaySnapshot.error && !historyDetails.dateWindow.error && events.length === 0 && <p className="agent-timeline-empty" role="status">保存されたagentイベントはありません。</p>}
-          {history.length === 0 && !displaySnapshot.loading && !displaySnapshot.error && !historyDetails.dateWindow.error && events.length > 0 && <p className="agent-timeline-empty" role="status">条件に一致する取得済み履歴はありません。</p>}
+          {history.length === 0 && initialHistoryLoading && events.length === 0 && <p className="agent-timeline-empty" role="status">履歴を取得中…</p>}
+          {(scopedHistory !== null || history.length === 0) && !initialHistoryLoading && initialHistoryError && <p className="agent-timeline-empty agent-timeline-error" role="alert">履歴を取得できませんでした。</p>}
+          {scopedHistory !== null && initialHistoryError && <button type="button" onClick={loadScopedPage}>再取得</button>}
+          {history.length === 0 && !initialHistoryLoading && !initialHistoryError && !historyDetails.dateWindow.error && events.length === 0 && <p className="agent-timeline-empty" role="status">{historyLocation === null ? "保存されたagentイベントはありません。" : "この対象のagentイベントはありません。"}</p>}
+          {history.length === 0 && !initialHistoryLoading && !initialHistoryError && !historyDetails.dateWindow.error && events.length > 0 && <p className="agent-timeline-empty" role="status">条件に一致する取得済み履歴はありません。</p>}
           {history.length > 0 && <HistoryList events={history} projectById={projectById} repos={reposLoading ? null : repos} decisionChanges={decisionChanges} previousStatuses={previousStatuses} />}
-          {historyError && <p className="agent-timeline-empty agent-timeline-error" role="alert">古い履歴を取得できませんでした。{historyError}</p>}
-          {historyHasMore && <button type="button" disabled={historyLoading || isPaused} onClick={loadOlderEvents}>{historyLoading ? "履歴を取得中…" : "さらに読み込む"}</button>}
+          {olderHistoryError && <p className="agent-timeline-empty agent-timeline-error" role="alert">古い履歴を取得できませんでした。{olderHistoryError}</p>}
+          {canLoadOlderHistory && <button type="button" disabled={olderHistoryLoading || isPaused} onClick={scopedHistory === null ? loadOlderEvents : loadScopedPage}>{olderHistoryLoading ? "履歴を取得中…" : "さらに読み込む"}</button>}
           <div className="agent-timeline-history-actions">
             <button type="button" className="agent-timeline-export" disabled={history.length === 0} onClick={() => downloadTimelineCsv(history, setExportStatus)} aria-label="絞り込み済み履歴をCSV保存">絞り込み済み履歴をCSV保存</button>
             <span className="agent-timeline-export-status" role={exportStatus === "CSVを保存できませんでした。" ? "alert" : "status"} aria-live="polite">{exportStatus}</span>

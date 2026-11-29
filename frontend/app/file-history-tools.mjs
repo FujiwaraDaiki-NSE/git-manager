@@ -1,3 +1,5 @@
+import { splitPatchByFile } from "./patch-tools.mjs";
+
 export const UNKNOWN_FILE_HISTORY_AUTHOR_FILTER = "__gitdash_file_history_unknown_author__";
 export const FILE_HISTORY_AUTHOR_FILTER_PREFIX = "__gitdash_file_history_author__:";
 
@@ -5,6 +7,36 @@ export const FILE_HISTORY_AUTHOR_FILTER_PREFIX = "__gitdash_file_history_author_
 export function deletedFileSource(record) {
   if (record.status !== "D" || record.parents.length !== 1 || !record.path) return null;
   return { revision: record.parents[0], file: record.path };
+}
+
+// Match Git's path quoting with core.quotepath=false, as used by the commit API.
+function quotePatchPath(path) {
+  const escapes = { "\\": "\\\\", '"': '\\"', "\x07": "\\a", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\v": "\\v", "\f": "\\f", "\r": "\\r" };
+  const escaped = path.replace(/[\x00-\x1f\x7f"\\]/g, (character) =>
+    escapes[character] ?? `\\${character.charCodeAt(0).toString(8).padStart(3, "0")}`);
+  return escaped === path ? path : `"${escaped}"`;
+}
+
+/** @param {string} patch @param {{path: string | null, old_path: string | null, status: string | null}} record */
+export function fileHistoryPatch(patch, record) {
+  const { path, old_path, status } = record;
+  if (path === null) return null;
+
+  const before = old_path === null ? path : old_path;
+  const gitHeader = `diff --git ${quotePatchPath(`a/${before}`)} ${quotePatchPath(`b/${path}`)}`;
+  const quotedPath = quotePatchPath(path);
+  for (const section of splitPatchByFile(patch)) {
+    const headerEnd = section.indexOf("\n");
+    if (headerEnd === -1) continue;
+    const header = section.slice(0, headerEnd);
+    if (header === gitHeader || header === `diff --cc ${quotedPath}` || header === `diff --combined ${quotedPath}`) return section;
+    // A path-limited log can report added/deleted where the full patch reports a rename.
+    if (old_path === null && header.startsWith("diff --git ") && (
+      status === "D" ? section.includes(`\nrename from ${quotedPath}\n`)
+        : section.includes(`\nrename to ${quotedPath}\n`) || section.includes(`\ncopy to ${quotedPath}\n`)
+    )) return section;
+  }
+  return null;
 }
 
 function knownAuthor(value) {

@@ -7,6 +7,7 @@ import {
   blameRawLineContent,
   blameRawLineContentIsNonContiguous,
   filterBlameInvestigationLines,
+  groupBlameLines,
   orderBlameLines,
   parseBlameCalendarDate,
   resolveBlameDateRange,
@@ -66,6 +67,14 @@ test("line ordering exposes all explicit modes and remains stable for equal keys
   assert.deepEqual(orderBlameLines(lines, "newest").map((line) => line.final_line), [3, 2, 4, 1]);
   assert.deepEqual(orderBlameLines(lines, "oldest").map((line) => line.final_line), [1, 4, 3, 2]);
   assert.throws(() => orderBlameLines(lines, "unknown"), /並び順/);
+});
+
+test("blame groups require both the same SHA and consecutive current lines", () => {
+  const input = [...lines, { ...lines[0], final_line: 5 }, { ...lines[0], final_line: 7 }];
+  const ordered = orderBlameLines(input, "current-ascending");
+  const groups = groupBlameLines(ordered);
+  assert.deepEqual(groups.map((group) => group.map((line) => line.final_line)), [[1], [2, 3], [4], [5], [7]]);
+  assert.deepEqual(groups.flat(), ordered);
 });
 
 test("visible commit navigation and contribution summary use displayed rows", () => {

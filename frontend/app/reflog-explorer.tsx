@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CommitFiles from "./commit-files";
 import CopyButton from "./copy-button";
 import PatchView from "./patch-view";
-import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
 import {
   isReflogCommitHash,
   isValidReflogRef,
@@ -24,6 +23,7 @@ import {
   hasUnknownReflogOperation,
   latestReflogOperations,
   reflogActors,
+  reflogDirectCompareUrl,
   reflogFilteredJson,
   reflogInvestigationMarkdown,
   reflogOperationKind,
@@ -210,10 +210,12 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
     [filtered, latestOnly],
   );
   const visible = useMemo(() => sortReflog(reduced, order) as ReflogRecord[], [order, reduced]);
-  const selectedRecord = useMemo(
-    () => selectedRecordId === null ? null : inventory?.records.find((record) => record.recordId === selectedRecordId) ?? null,
-    [inventory?.records, selectedRecordId],
-  );
+  const { selectedRecord, olderRecord } = useMemo(() => {
+    if (inventory === null || selectedRecordId === null) return { selectedRecord: null, olderRecord: null };
+    // Git returns one ref's records newest first, so the next row records the preceding position.
+    const { index, next } = adjacentReflogRecords(inventory.records, selectedRecordId);
+    return { selectedRecord: index < 0 ? null : inventory.records[index], olderRecord: next };
+  }, [inventory, selectedRecordId]);
   const navigation = useMemo(() => adjacentReflogRecords(visible, selectedRecordId), [selectedRecordId, visible]);
   const actors = useMemo(() => reflogActors(inventory?.records ?? []), [inventory?.records]);
   const operationKinds = useMemo(() => reflogOperationKinds(inventory?.records ?? []), [inventory?.records]);
@@ -335,12 +337,12 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
   const canRun = isValidReflogRef(ref) && state !== "loading";
   const baseRecord = inventory?.records.find((record) => record.recordId === baseRecordId);
   const targetRecord = inventory?.records.find((record) => record.recordId === targetRecordId);
-  let compareHref = null;
-  if (typeof window !== "undefined" && baseRecord && targetRecord) {
-    const url = new URL(window.location.href);
-    url.hash = "commit-compare";
-    compareHref = buildInvestigationShareUrl(url.href, "compare", { base: baseRecord.hash, target: targetRecord.hash, mode: "direct" });
-  }
+  const compareHref = typeof window !== "undefined" && baseRecord && targetRecord
+    ? reflogDirectCompareUrl(window.location.href, baseRecord.hash, targetRecord.hash)
+    : null;
+  const olderCompareHref = typeof window !== "undefined" && olderRecord && selectedRecord
+    ? reflogDirectCompareUrl(window.location.href, olderRecord.hash, selectedRecord.hash)
+    : null;
 
   function comparisonActions(record: ReflogRecord) {
     if (!isReflogCommitHash(record.hash)) return null;
@@ -468,6 +470,13 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
                   <div><h4 id="reflog-explorer-operation-title">選択した操作</h4><p><code>{selectedRecord.selector || "selector未取得"}</code></p></div>
                   <div className="reflog-explorer-operation-actions"><CopyButton value={reflogInvestigationMarkdown(selectedRecord, path, inventory.ref)} label="選択した操作のMarkdownレポートをコピー" />{isReflogCommitHash(selectedRecord.hash) && <CopyButton value={selectedRecord.hash} label="コミットIDをコピー" />}</div>
                 </div>
+                {olderCompareHref !== null ? (
+                  <a className="table-action" href={olderCompareHref}>ひとつ前の記録との差分を開く</a>
+                ) : (
+                  <p className="reflog-explorer-note">{olderRecord === null
+                    ? inventory.truncated ? "ひとつ前の記録は取得範囲外です。" : "取得済みの履歴にひとつ前の記録はありません。"
+                    : "比較に必要なコミットIDを取得できませんでした。"}</p>
+                )}
                 <dl className="reflog-explorer-operation-meta"><div><dt>操作種別</dt><dd>{reflogOperationKind(selectedRecord) ?? "操作種別未取得"}</dd></div><div><dt>日時</dt><dd>{exactDate(selectedRecord.date)}</dd></div><div><dt>actor</dt><dd>{selectedRecord.actor || "actor未取得"}</dd></div><div><dt>message</dt><dd>{messageValue(selectedRecord)}</dd></div></dl>
               </section>
             )}

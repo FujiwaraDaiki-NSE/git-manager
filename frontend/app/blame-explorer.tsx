@@ -26,6 +26,7 @@ import {
   blameRawLineContent,
   blameRawLineContentIsNonContiguous,
   filterBlameInvestigationLines,
+  groupBlameLines,
   orderBlameLines,
   visibleBlameCommitHashes,
 } from "./blame-investigation-tools.mjs";
@@ -222,6 +223,36 @@ function BlameOriginalSource({ path, line, onClose }: { path: string; line: Blam
   </dialog>;
 }
 
+function BlameRows({ lines, onCommit, onSource }: {
+  lines: BlameLine[];
+  onCommit: (commit: string) => void;
+  onSource: (line: BlameLine, trigger: HTMLButtonElement) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const first = lines[0];
+  const last = lines[lines.length - 1];
+  const grouped = lines.length > 1;
+  return <>
+    {grouped && <tr>
+      <td className="blame-line"><strong>{first.final_line}–{last.final_line}</strong></td>
+      <td className="blame-commit-cell"><code title={first.commit}>{shortHash(first.commit)}</code><span title={first.summary}>{first.summary || "件名未取得"}</span></td>
+      <td colSpan={5}><button type="button" className="table-action" aria-expanded={expanded} aria-label={`行 ${first.final_line}〜${last.final_line} を${expanded ? "折りたたむ" : "展開"}`} onClick={() => setExpanded((value) => !value)}>{expanded ? "折りたたむ" : `${lines.length}行を展開`}</button></td>
+    </tr>}
+    {(!grouped || expanded) && lines.map((line) => <tr key={line.final_line}>
+      <td className="blame-line"><strong>{line.final_line}</strong><small>原文 {line.original_line}</small></td>
+      <td className="blame-commit-cell"><code title={line.commit}>{shortHash(line.commit)}</code><span title={line.summary}>{line.summary || "件名未取得"}</span><CopyButton value={line.commit} label={`${shortHash(line.commit)} をコピー`} /></td>
+      <td><span>{line.author || "作成者未取得"}</span><small>{line.email || "メール未取得"}</small></td>
+      <td><time>{blameTime(line.time)}</time></td>
+      <td className="blame-content"><code>{line.content}</code></td>
+      <td className="blame-path" title={line.path}>{line.path}</td>
+      <td><div className="blame-row-actions">
+        <button type="button" className="table-action" onClick={() => onCommit(line.commit)} aria-label={`${shortHash(line.commit)} のコミット詳細を表示`}>コミットを表示</button>
+        <button type="button" className="table-action" aria-haspopup="dialog" onClick={(event) => onSource(line, event.currentTarget)}>当時の原文</button>
+      </div></td>
+    </tr>)}
+  </>;
+}
+
 export default function BlameExplorer({ path, sourceTarget }: { path: string; sourceTarget: BlameTarget | null }) {
   const [revision, setRevision] = useState("");
   const [file, setFile] = useState("");
@@ -286,6 +317,9 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
     }
   }, [authorFilter, commitFilter, dateFrom, dateTo, lineOrder, lines, query, subsetEnd, subsetStart]);
   const filtered = filteredState.lines;
+  const rowGroups = useMemo(() => lineOrder === BLAME_LINE_ORDER_CURRENT
+    ? groupBlameLines(filtered)
+    : filtered.map((line) => [line]), [filtered, lineOrder]);
   const filterError = filteredState.error;
   const visibleCommitHashes = useMemo(() => visibleBlameCommitHashes(filtered) as string[], [filtered]);
   const contributionSummary = useMemo(() => blameCommitSummary(filtered) as Array<{ commit: string; lineCount: number; percent: number }>, [filtered]);
@@ -407,12 +441,17 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
         <div className="blame-coverage" role="status"><span>{filtered.length} / {lines.length} 行を表示</span>{range && <span>取得範囲 行 {range.start}–{range.end}</span>}{pinnedHash && <span className="blame-pinned"><code title={pinnedHash}>{shortHash(pinnedHash)}</code><CopyButton value={pinnedHash} label="固定したコミットIDをコピー" /></span>}{exportStatus && <span>{exportStatus}</span>}</div>
         {rawContentIsNonContiguous && filtered.length > 0 && <p className="blame-note blame-inline-note" role="status">表示中の行は連続していないため、行内容のコピーには表示順の行間だけ改行を入れます。途中の非表示行は含まれません。</p>}
         {filtered.length > 0 && <section className="blame-summary" aria-labelledby="blame-summary-title"><div className="blame-summary-heading"><h4 id="blame-summary-title">表示中のコミット別寄与</h4><span>{filtered.length}行を集計</span></div><ul className="blame-summary-list">{contributionSummary.map((summary) => <li key={summary.commit} className="blame-summary-item"><code title={summary.commit}>{shortHash(summary.commit)}</code><span>{summary.lineCount}行（{summary.percent.toFixed(1)}%）</span><button type="button" className="table-action" disabled={commitFilter === summary.commit} onClick={() => setCommitFilter(summary.commit)} aria-label={`${shortHash(summary.commit)} の行だけに絞り込む`}>{commitFilter === summary.commit ? "選択中" : "このコミットだけ表示"}</button></li>)}</ul></section>}
-        {filterError ? <p className="blame-empty" role="status">絞り込み条件が正しくなると、取得済み行を表示します。</p> : filtered.length === 0 ? <p className="blame-empty" role="status">{lines.length === 0 ? "一致する行はありません。" : "条件に一致する取得済み行はありません。"}</p> : <div className="blame-table-wrap" role="region" aria-label="行ごとの変更元" tabIndex={0}><table className="blame-table"><thead><tr><th>行</th><th>変更元</th><th>作成者</th><th>日時</th><th>内容</th><th>パス</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{filtered.map((line) => <tr key={`${line.final_line}:${line.commit}`}><td className="blame-line"><strong>{line.final_line}</strong><small>原文 {line.original_line}</small></td><td className="blame-commit-cell"><code title={line.commit}>{shortHash(line.commit)}</code><span title={line.summary}>{line.summary || "件名未取得"}</span><CopyButton value={line.commit} label={`${shortHash(line.commit)} をコピー`} /></td><td><span>{line.author || "作成者未取得"}</span><small>{line.email || "メール未取得"}</small></td><td><time>{blameTime(line.time)}</time></td><td className="blame-content"><code>{line.content}</code></td><td className="blame-path" title={line.path}>{line.path}</td><td>
-          <div className="blame-row-actions">
-            <button type="button" className="table-action" onClick={() => setSelectedHash(line.commit)} aria-label={`${shortHash(line.commit)} のコミット詳細を表示`}>コミットを表示</button>
-            <button type="button" className="table-action" aria-haspopup="dialog" onClick={(event) => setOriginalSource({ path, line, trigger: event.currentTarget })}>当時の原文</button>
-          </div>
-        </td></tr>)}</tbody></table></div>}
+        {filterError ? <p className="blame-empty" role="status">絞り込み条件が正しくなると、取得済み行を表示します。</p> : filtered.length === 0 ? <p className="blame-empty" role="status">{lines.length === 0 ? "一致する行はありません。" : "条件に一致する取得済み行はありません。"}</p> : <div className="blame-table-wrap" role="region" aria-label="行ごとの変更元" tabIndex={0}>
+          <table className="blame-table">
+            <thead><tr><th>行</th><th>変更元</th><th>作成者</th><th>日時</th><th>内容</th><th>パス</th><th><span className="sr-only">操作</span></th></tr></thead>
+            <tbody>{rowGroups.map((group) => <BlameRows
+              key={`${group[0].final_line}:${group[group.length - 1].final_line}:${group[0].commit}`}
+              lines={group}
+              onCommit={setSelectedHash}
+              onSource={(line, trigger) => setOriginalSource({ path, line, trigger })}
+            />)}</tbody>
+          </table>
+        </div>}
         {originalSource?.path === path && <BlameOriginalSource path={path} line={originalSource.line} onClose={() => {
           setOriginalSource(null);
           originalSource.trigger.focus({ preventScroll: true });

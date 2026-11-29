@@ -3,19 +3,22 @@ import { AGENT_DECISION_STATUSES, agentReportFreshness } from "./agent-timeline-
 import { agentTaskState, projectLatestTime, sortProjects } from "./agent-overview.mjs";
 import { githubRepositoryKey } from "./remote-label.mjs";
 
+/** @typedef {Pick<import("./types").ProjectSummary, "id" | "git" | "git_status_available" | "git_status_failed" | "worktree_count"> & { main_path: string }} HomeCloneSummary */
+
 /** @param {import("./types").ProjectSummary[]} projects */
 export function githubCloneGroupsByProject(projects) {
-  /** @type {Map<string, { id: string, main_path: string }[]>} */
+  /** @type {Map<string, HomeCloneSummary[]>} */
   const groups = new Map();
-  for (const { id, main_path, remote, remote_status } of projects) {
+  for (const { id, main_path, remote, remote_status, git, git_status_available, git_status_failed, worktree_count } of projects) {
     if (main_path === null || remote_status !== "configured") continue;
     const key = githubRepositoryKey(remote);
     if (key === null) continue;
-    const clone = { id, main_path };
+    const clone = { id, main_path, git, git_status_available, git_status_failed, worktree_count };
     const group = groups.get(key);
     if (group) group.push(clone);
     else groups.set(key, [clone]);
   }
+  /** @type {Map<string, HomeCloneSummary[]>} */
   const byProject = new Map();
   for (const group of groups.values()) {
     if (group.length < 2) continue;

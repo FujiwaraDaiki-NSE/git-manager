@@ -186,6 +186,7 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
   const [query, setQuery] = useState(defaults.query);
   const [type, setType] = useState<FilterType>(defaults.type as FilterType);
   const [remote, setRemote] = useState<string | null>(null);
+  const [tipOnly, setTipOnly] = useState(false);
   const [order, setOrder] = useState<RefOrder>("git");
   const [grouped, setGrouped] = useState(false);
   const [inventory, setInventory] = useState<ContainmentInventory | null>(null);
@@ -206,6 +207,7 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
     setQuery(defaults.query);
     setType(defaults.type as FilterType);
     setRemote(null);
+    setTipOnly(false);
     setOrder("git");
     setGrouped(false);
     setInventory(null);
@@ -215,10 +217,11 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
     setExportStatus("");
   }, [defaults]);
 
-  const filtered = useMemo(
-    () => inventory === null ? [] : sortContainmentRefs(filterContainmentRemoteRefs(filterContainmentRefs(inventory.refs, query, type) as ContainmentRef[], remote), order),
-    [inventory, order, query, remote, type],
-  );
+  const filtered = useMemo(() => {
+    if (inventory === null) return [];
+    const refs = filterContainmentRefs(inventory.refs, query, type, tipOnly ? inventory.pinned_hash : null) as ContainmentRef[];
+    return sortContainmentRefs(filterContainmentRemoteRefs(refs, remote), order);
+  }, [inventory, order, query, remote, tipOnly, type]);
   const groups = useMemo(() => groupContainmentRefs(filtered), [filtered]);
   const displayed = useMemo(() => grouped ? groups.flatMap((group) => group.refs) : filtered, [filtered, grouped, groups]);
   const remoteNamespaces = useMemo(
@@ -317,13 +320,13 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
   const exportJson = useCallback(() => {
     if (inventory === null || displayed.length === 0) return;
     try {
-      const content = buildContainmentJson(displayed, inventory, { path, query, type, remote, order, grouped });
+      const content = buildContainmentJson(displayed, inventory, { path, query, type, remote, tipOnly, order, grouped });
       downloadFile(content, "gitdash-commit-containment.json", "application/json;charset=utf-8");
       setExportStatus(`${displayed.length}件の一致する参照と調査条件のJSON保存を開始しました。`);
     } catch {
       setExportStatus("JSONを保存できませんでした。");
     }
-  }, [displayed, grouped, inventory, order, path, query, remote, type]);
+  }, [displayed, grouped, inventory, order, path, query, remote, tipOnly, type]);
 
   const retry = useCallback(() => {
     if (state === "loading") return;
@@ -382,7 +385,8 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
               <label><span>remote名前空間</span><select aria-label="remote名前空間で絞り込み" value={remote === null ? "" : remote} onChange={(event) => setRemote(event.target.value === "" ? null : event.target.value)}><option value="">絞り込まない</option>{remoteNamespaces.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
               <label><span>参照の並び順</span><select aria-label="参照の並び順" value={order} onChange={(event) => setOrder(event.target.value as RefOrder)}><option value="git">Gitの順序</option><option value="name">参照名順</option><option value="type">種類・参照名順</option></select></label>
               <label className="commit-containment-group-toggle"><input type="checkbox" checked={grouped} onChange={(event) => setGrouped(event.target.checked)} />同じ固定先コミットでまとめる</label>
-              <button className="subtle-button" type="button" onClick={() => { setQuery(""); setType("all"); setRemote(null); setExportStatus(""); }} disabled={!query && type === "all" && remote === null}>条件をリセット</button>
+              <label className="commit-containment-group-toggle"><input type="checkbox" checked={tipOnly} onChange={(event) => { setTipOnly(event.target.checked); setExportStatus(""); }} />先端一致のみ</label>
+              <button className="subtle-button" type="button" onClick={() => { setQuery(""); setType("all"); setRemote(null); setTipOnly(false); setExportStatus(""); }} disabled={!query && type === "all" && remote === null && !tipOnly}>条件をリセット</button>
               <button className="subtle-button" type="button" onClick={exportCsv} disabled={filtered.length === 0}>一致する参照をCSV保存</button>
               <button className="subtle-button" type="button" onClick={exportJson} disabled={filtered.length === 0}>一致する参照と調査条件をJSON保存</button>
               <button className="subtle-button" type="button" onClick={() => void run()} disabled={!canRun}>一覧を更新</button>

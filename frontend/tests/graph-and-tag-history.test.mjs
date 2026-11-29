@@ -28,7 +28,7 @@ function componentHarness(filename, dependencies, fetch, window) {
     useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = initial;
-      return [state[index], (value) => { state[index] = value; }];
+      return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
     },
     useEffect() {},
     useMemo: (compute) => compute(),
@@ -60,6 +60,51 @@ function findNode(tree, predicate) {
   visit(tree);
   return found;
 }
+
+test("worktree row actions share the HEAD comparison selection across filters", () => {
+  const worktree = (path, branch, head) => ({ path, branch, head, state: "ok", is_main: branch === "main" });
+  const main = worktree("/repo", "main", "a".repeat(40));
+  const feature = worktree("/worktrees/feature", "feature", "b".repeat(40));
+  const unborn = worktree("/worktrees/unborn", "unborn", "0".repeat(40));
+  const window = { location: { href: "http://localhost/project?path=%2Frepo&tab=info&range=30d" } };
+  const explorer = componentHarness("worktree-explorer.tsx", { "./copy-button": { default: () => null } }, undefined, window);
+  const project = { name: "repo", main_path: main.path, lanes: [], worktrees: [main, feature, unborn] };
+  const render = () => explorer({ project });
+  const action = (row, label) => {
+    const card = findNode(render(), (node) => node.type === "article" && node.key.startsWith(`${row.path}:`));
+    return findNode(card, (node) => node.type === "button" && node.props.children === label);
+  };
+  const compare = () => {
+    const view = findNode(render(), (node) => node.type.name === "WorktreeHeadComparison");
+    return view.type(view.props);
+  };
+  const compareAction = () => findNode(compare(), (node) => node.props.children === "HEADの差分を開く");
+  const dropdown = (label) => {
+    const field = findNode(compare(), (node) => node.type === "label" && node.props.children[0] === label);
+    return findNode(field, (node) => node.type === "select");
+  };
+
+  assert.equal(action(unborn, "比較元にする").props.disabled, true);
+  assert.equal(action(unborn, "比較先にする").props.disabled, true);
+  action(feature, "比較元にする").props.onClick();
+  assert.equal(action(feature, "比較元にする").props["aria-pressed"], true);
+  assert.equal(dropdown("比較元").props.value, feature.path);
+  assert.equal(compareAction().props.disabled, true);
+
+  findNode(render(), (node) => node.props.type === "search").props.onChange({ target: { value: "main" } });
+  assert.equal(action(feature, "比較元にする"), undefined);
+  action(main, "比較先にする").props.onClick();
+  assert.equal(dropdown("比較先").props.value, main.path);
+  const url = new URL(compareAction().props.href, window.location.href);
+  assert.equal(url.hash, "#commit-compare");
+  assert.deepEqual(investigationPresets.parseInvestigationUrl(url.search).values, {
+    base: feature.head, target: main.head, mode: "direct",
+  });
+
+  dropdown("比較元").props.onChange({ target: { value: main.path } });
+  assert.equal(action(main, "比較元にする").props["aria-pressed"], true);
+  assert.equal(compareAction().props.disabled, true);
+});
 
 test("graph marks the visible first-parent history in place and extends it when more rows arrive", () => {
   const graphView = componentHarness("graph-view.tsx", { "./branch-relation.mjs": branchRelation });
@@ -177,25 +222,30 @@ test("reflog comparison uses the explicitly chosen rows across filters and clear
     "./commit-files": { default: () => null },
     "./copy-button": { default: () => null },
     "./patch-view": { default: () => null },
-    "./investigation-presets-tools.mjs": investigationPresets,
     "./reflog-explorer-tools.mjs": reflogTools,
     "./reflog-investigation-tools.mjs": reflogInvestigation,
-  }, async () => ({ ok: true, json: async () => ({ ref: "HEAD", records: [target, base], available: true, truncated: false }) }), { location: current });
+  }, async () => ({ ok: true, json: async () => ({ ref: "HEAD", records: [target, base], available: true, truncated: true }) }), { location: current });
   const find = (predicate) => findNode(reflogExplorer({ path }), predicate);
   const change = (label, value) => find((node) => node.props["aria-label"] === label).props.onChange({ target: { value } });
   const button = (label) => find((node) => node.type === "button" && node.props.children === label);
   const link = () => find((node) => node.type === "a" && node.props.children === "直接比較を開く");
+  const olderLink = () => find((node) => node.type === "a" && node.props.children === "ひとつ前の記録との差分を開く");
   change("reflogを調べるref", "HEAD");
   button("このrefを調査").props.onClick();
   await setImmediate();
 
   change("reflogを検索", base.hash);
   button("比較元").props.onClick();
+  button("操作を表示").props.onClick();
+  assert.equal(olderLink(), undefined);
+  assert.ok(find((node) => node.type === "p" && node.props.children === "ひとつ前の記録は取得範囲外です。"));
   assert.equal(button("比較先").props.disabled, true);
   assert.equal(link(), undefined);
   change("reflogを検索", target.hash);
   button("カード").props.onClick();
   button("比較先").props.onClick();
+  button("操作を表示").props.onClick();
+  assert.equal(olderLink().props.href, link().props.href);
 
   const url = new URL(link().props.href, "http://localhost");
   assert.equal(url.pathname, "/project");
@@ -209,23 +259,27 @@ test("reflog comparison uses the explicitly chosen rows across filters and clear
   });
   change("reflogを調べるref", "refs/heads/main");
   assert.equal(link(), undefined);
+  assert.equal(olderLink(), undefined);
 });
 
 test("tag comparison preserves explicit order across searches and uses only commit target hashes", async () => {
   const Compare = () => null;
+  const Copy = () => null;
   const old = { name: "v0.6.130", type: "annotated", hash: "a".repeat(40), peeled_hash: "b".repeat(40), peeled_type: "commit" };
   const next = { name: "v0.6.131", type: "lightweight", hash: "c".repeat(40), peeled_hash: "c".repeat(40), peeled_type: "commit" };
   const blob = { ...old, name: "blob", peeled_type: "blob" };
   const tagExplorer = componentHarness("tag-explorer.tsx", {
     "./commit-compare": { default: Compare },
-    "./copy-button": { default: () => null },
+    "./copy-button": { default: Copy },
     "./tag-explorer-tools.mjs": tagTools,
     "./tag-investigation-tools.mjs": tagInvestigation,
   }, async () => ({ ok: true, json: async () => ({ tags: [old, next, blob] }) }));
-  const render = () => tagExplorer({ path: "/repos/thinkplatform-lib" });
+  const path = "/repos/thinkplatform lib";
+  const render = () => tagExplorer({ path });
   const refresh = () => findNode(render(), (node) => node.props.className === "tag-explorer-refresh").props.onClick();
   const select = (tag) => findNode(render(), (node) => node.props["aria-label"] === `${tag.name}の詳細を表示`).props.onClick();
   const compare = () => findNode(render(), (node) => node.type === Compare);
+  const copyRangeLog = () => findNode(render(), (node) => node.type === Copy && node.props.label === "タグ間のコミット一覧コマンドをコピー");
   const setBase = (tag) => findNode(render(), (node) => node.props["aria-label"] === `${tag.name} を比較元にする`);
 
   refresh();
@@ -236,6 +290,7 @@ test("tag comparison preserves explicit order across searches and uses only comm
   select(blob);
   assert.equal(setBase(blob), undefined);
   assert.equal(compare(), undefined);
+  assert.equal(copyRangeLog(), undefined);
 
   findNode(render(), (node) => node.props.type === "search").props.onChange({ target: { value: next.name } });
   select(next);
@@ -243,11 +298,15 @@ test("tag comparison preserves explicit order across searches and uses only comm
     base: old.peeled_hash, target: next.peeled_hash, baseLabel: `${old.name} → ${next.name}`,
     directLabel: "このタグまで比較", supportsMergeBase: false,
   });
+  const command = `git -C '${path}' log --oneline ${old.peeled_hash}..${next.peeled_hash}`;
+  assert.equal(copyRangeLog().props.value, command);
+  assert.ok(findNode(render(), (node) => node.type === "code" && node.props.children === command));
 
   refresh();
   await setImmediate();
   select(next);
   assert.equal(compare(), undefined);
+  assert.equal(copyRangeLog(), undefined);
 });
 
 test("tag representatives expose selectable aliases and timestamps identify their source", async () => {
@@ -317,4 +376,29 @@ test("commit file history keeps the project list return query", () => {
   assert.equal(url.searchParams.get("home"), home);
   assert.equal(url.searchParams.get("investigationRevision"), hash);
   assert.equal(url.searchParams.get("investigationFile"), path);
+});
+
+test("commit file selection totals include hidden selections and exclude binary line counts", () => {
+  const commitFiles = componentHarness("commit-files.tsx", {
+    "next/navigation": { useSearchParams: () => new URLSearchParams() },
+    "./ui-preferences": { usePreference: (_, initial) => [initial, () => {}] },
+    "./scroll-shadow": { default: ({ children }) => children },
+    "./copy-button": { default: () => null },
+  });
+  const files = [
+    { path: "app.tsx", additions: 41, deletions: 25, binary: false },
+    { path: "app.css", additions: 7, deletions: 1, binary: false },
+    { path: "image.png", additions: "-", deletions: "-", binary: true },
+  ];
+  const render = () => commitFiles({ files, downloadName: "files.tsv" });
+  const selectable = (path) => findNode(render(), (node) => node.props["aria-label"] === path + " を選択");
+  selectable("app.tsx").props.onChange();
+  selectable("app.css").props.onChange();
+  assert.match(renderToStaticMarkup(render()), /2 件選択中（追加 48 行、削除 26 行）/u);
+
+  selectable("image.png").props.onChange();
+  findNode(render(), (node) => node.props["aria-label"] === "コミットの変更パスを検索").props.onChange({ target: { value: ".tsx" } });
+  assert.equal(selectable("app.css"), undefined);
+  assert.equal(selectable("image.png"), undefined);
+  assert.match(renderToStaticMarkup(render()), /3 件選択中（追加 48 行・不明あり、削除 26 行・不明あり、バイナリ 1 件）/u);
 });

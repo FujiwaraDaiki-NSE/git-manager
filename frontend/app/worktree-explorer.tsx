@@ -101,10 +101,18 @@ function upstreamOptionLabel(key: WorktreeUpstreamFilter) {
   return key.slice("upstream:".length);
 }
 
-function WorktreeHeadComparison({ inventory }: { inventory: WorktreeInventoryRow[] }) {
-  const [basePath, setBasePath] = useState("");
-  const [targetPath, setTargetPath] = useState("");
-  const options = inventory.filter((row) => hasComparableWorktreeHead(row.worktree.head));
+function canCompareWorktreeHead({ worktree }: WorktreeInventoryRow) {
+  return worktree.path.length > 0 && hasComparableWorktreeHead(worktree.head);
+}
+
+function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, setTargetPath }: {
+  inventory: WorktreeInventoryRow[];
+  basePath: string;
+  targetPath: string;
+  setBasePath: (path: string) => void;
+  setTargetPath: (path: string) => void;
+}) {
+  const options = inventory.filter(canCompareWorktreeHead);
   const base = options.find((row) => row.worktree.path === basePath)?.worktree.head;
   const target = options.find((row) => row.worktree.path === targetPath)?.worktree.head;
   let href = null;
@@ -196,6 +204,13 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const [minBehindInput, setMinBehindInput] = useState("");
   const [order, setOrder] = useState<WorktreeOrder>("status");
   const [density, setDensity] = useState<WorktreeDensity>("comfortable");
+  const [comparison, setComparison] = useState({ projectPath: project.main_path, basePath: "", targetPath: "" });
+  if (comparison.projectPath !== project.main_path) {
+    setComparison({ projectPath: project.main_path, basePath: "", targetPath: "" });
+  }
+  const { basePath, targetPath } = comparison;
+  const setBasePath = (path: string) => setComparison((current) => ({ ...current, basePath: path }));
+  const setTargetPath = (path: string) => setComparison((current) => ({ ...current, targetPath: path }));
 
   const inventory = useMemo<WorktreeInventoryRow[]>(() => buildWorktreeInventory(project), [project]);
   const summary = useMemo(() => summarizeWorktreeInventory(inventory), [inventory]);
@@ -402,7 +417,13 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
             <span>{group.paths.join(" · ")}</span>
           </div>)}
         </div> : <p>表示中のworktreeに同じHEADはありません。</p>}
-        <WorktreeHeadComparison key={project.main_path} inventory={inventory} />
+        <WorktreeHeadComparison
+          inventory={inventory}
+          basePath={basePath}
+          targetPath={targetPath}
+          setBasePath={setBasePath}
+          setTargetPath={setTargetPath}
+        />
       </section>
 
       <div className="worktree-explorer-list" aria-live="polite">
@@ -415,6 +436,10 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           const cd = worktreeCdCommand(row.worktree);
           const lane = row.lane;
           const agent = worktreeAgentReport(row);
+          const path = row.worktree.path;
+          const canSelectHead = canCompareWorktreeHead(row);
+          const isBase = canSelectHead && basePath === path;
+          const isTarget = canSelectHead && targetPath === path;
           return (
             <article className={`worktree-explorer-card state-${state} health-${health} sync-${sync}`} key={`${row.worktree.path}:${index}`}>
               <div className="worktree-explorer-card-marker" aria-hidden="true" />
@@ -443,6 +468,8 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
                 </div>
               </div>
               <div className="worktree-explorer-card-actions">
+                <button className={isBase ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isBase} onClick={() => setBasePath(path)}>比較元にする</button>
+                <button className={isTarget ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isTarget} onClick={() => setTargetPath(path)}>比較先にする</button>
                 {row.worktree.path.length > 0 && <CopyButton value={row.worktree.path} label="パスをコピー" />}
                 {cd ? <CopyButton value={cd} label="cd をコピー" /> : state === "prunable" && (
                   <button className="worktree-explorer-action" type="button" disabled>cd をコピー</button>

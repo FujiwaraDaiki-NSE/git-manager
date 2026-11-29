@@ -34,6 +34,17 @@ export type RepoStreamState = {
 type AgentEventsResponse = { events: AgentEvent[] };
 type ProjectsResponse = { projects: ProjectSummary[] };
 
+export async function readAgentEvents(url: string, signal: AbortSignal) {
+  const response = await fetch(url, { cache: "no-store", signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const value = await response.json() as AgentEventsResponse;
+  if (!Array.isArray(value.events) || !value.events.every((event) =>
+    event && typeof event.event_id === "string" && Number.isSafeInteger(event.sequence))) {
+    throw new Error("agentイベントの形式が不正です");
+  }
+  return value.events;
+}
+
 function parseAgentEvent(payload: unknown): AgentEvent | null {
   if (!payload || typeof payload !== "object") return null;
   const envelope = payload as Partial<AgentEventEnvelope> & { snapshot?: AgentEvent };
@@ -127,16 +138,6 @@ function useRepoStreamState(): RepoStreamState {
       setAgentEvents((previous) => mergeAgentEvents(previous, events));
       setProjectSummaries((previous) => applyBufferedAgentEvents(previous, events));
     };
-    const readEvents = async (url: string, controller: AbortController) => {
-      const response = await fetch(url, { cache: "no-store", signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const value = await response.json() as AgentEventsResponse;
-      if (!Array.isArray(value.events) || !value.events.every((event) =>
-        event && typeof event.event_id === "string" && Number.isSafeInteger(event.sequence))) {
-        throw new Error("agentイベントの形式が不正です");
-      }
-      return value.events;
-    };
     const loadProjects = () => {
       if (disposed) return;
       if (projectTimer !== null) { clearTimeout(projectTimer); projectTimer = null; }
@@ -188,7 +189,7 @@ function useRepoStreamState(): RepoStreamState {
       replayPending = true;
       const initial = !initialized;
       const url = initial ? `/api/agent-events?limit=${pageSize}` : `/api/agent-events?after_sequence=${cursor}`;
-      void readEvents(url, controller).then((events) => {
+      void readAgentEvents(url, controller.signal).then((events) => {
         if (disposed || controller.signal.aborted) return;
         remember(events);
         // Advance only after a complete replay: live events must not skip an offline gap.
@@ -213,7 +214,7 @@ function useRepoStreamState(): RepoStreamState {
       olderController = controller;
       setHistoryLoading(true);
       setHistoryError(null);
-      void readEvents(`/api/agent-events?before_sequence=${oldest}&limit=${pageSize}`, controller).then((events) => {
+      void readAgentEvents(`/api/agent-events?before_sequence=${oldest}&limit=${pageSize}`, controller.signal).then((events) => {
         if (disposed || controller.signal.aborted) return;
         setAgentEvents((previous) => mergeAgentEvents(previous, events));
         if (events.length > 0) oldest = Math.min(...events.map((event) => event.sequence as number));

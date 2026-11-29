@@ -7,10 +7,12 @@
  */
 
 import {
+  isReflogCommitHash,
   isValidReflogRef,
   localReflogCalendarDate,
   reflogDateRangeError,
 } from "./reflog-explorer-tools.mjs";
+import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
 
 export const UNKNOWN_REFLOG_ACTOR_FILTER = "__gitdash_unknown_reflog_actor__";
 export const REFLOG_ACTOR_FILTER_PREFIX = "__gitdash_reflog_actor__:";
@@ -264,6 +266,14 @@ export function adjacentReflogRecords(records, selectedRecordId) {
     previous: index > 0 ? records[index - 1] : null,
     next: index >= 0 && index + 1 < records.length ? records[index + 1] : null,
   };
+}
+
+/** @param {string} href @param {string} base @param {string} target */
+export function reflogDirectCompareUrl(href, base, target) {
+  if (!isReflogCommitHash(base) || !isReflogCommitHash(target)) return null;
+  const url = new URL(href);
+  url.hash = "commit-compare";
+  return buildInvestigationShareUrl(url.href, "compare", { base, target, mode: "direct" });
 }
 
 function markdownValue(value) {

@@ -107,7 +107,7 @@ function eolLabel(value: string | null | undefined) {
   if (value === null || value === undefined || value === "") return "未取得";
   if (value === "-text") return "-text（バイナリ扱い）";
   if (value === "?") return "?（Gitの値）";
-  if (value === "none") return "none";
+  if (value === "none") return "改行コードなし";
   return value;
 }
 

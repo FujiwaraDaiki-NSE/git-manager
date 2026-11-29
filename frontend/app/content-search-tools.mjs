@@ -270,18 +270,17 @@ export function contentSearchFileQuery(path, revision, file) {
   return new URLSearchParams({ path, revision, file }).toString();
 }
 
-/**
- * Return a small line-numbered window around one server-reported match.
- * The caller supplies the text fetched at the same pinned hash.
- */
-export function contentSearchContext(text, highlightLine, radius) {
+/** Split preview text without treating the trailing newline as another line. */
+export function contentSearchPreviewLines(text) {
   requiredString(text, "text");
+  return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+}
+
+/** Return a line-numbered window around one match at the pinned hash. */
+export function contentSearchContext(text, highlightLine, radius) {
   if (!Number.isInteger(highlightLine) || highlightLine < 1) throw new TypeError("highlightLine must be a positive integer");
   if (!Number.isInteger(radius) || radius < 0) throw new TypeError("radius must be a non-negative integer");
-  // A trailing newline terminates the last line; it does not create a new
-  // numbered line in the preview.  Preserve intentional blank lines before
-  // that terminator.
-  const source = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+  const source = contentSearchPreviewLines(text);
   const start = Math.max(1, highlightLine - radius);
   const end = Math.min(source.length, highlightLine + radius);
   return {

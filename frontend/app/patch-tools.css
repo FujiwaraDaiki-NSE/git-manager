@@ -274,6 +274,16 @@
   user-select: none;
 }
 
+.patch-inline-change {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.patch-match .patch-inline-change {
+  background: transparent;
+}
+
 .patch-match {
   border-radius: 2px;
   padding: 1px 0;

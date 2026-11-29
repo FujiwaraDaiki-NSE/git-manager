@@ -172,8 +172,10 @@ export function filterTreeSizeEntries(entries, {
   });
 }
 
+const pathCollator = new Intl.Collator(undefined, { numeric: true });
+
 function comparePath(left, right) {
-  return left.path.localeCompare(right.path, undefined, { numeric: true });
+  return pathCollator.compare(left.path, right.path);
 }
 
 /** Sort with unknown sizes last in either direction, then stable path order. */
@@ -218,7 +220,7 @@ export function aggregateTreeSizeDirectories(entries, directory) {
     else aggregate.totalBytes += entry.size;
     aggregates.set(child, aggregate);
   }
-  return [...aggregates.values()].sort((left, right) => left.path.localeCompare(right.path, undefined, { numeric: true }));
+  return [...aggregates.values()].sort(comparePath);
 }
 
 export function aggregateTreeSizeEntries(entries) {

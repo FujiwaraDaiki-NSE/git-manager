@@ -6,6 +6,7 @@ import {
   fileHistoryAuthors,
   fileHistoryCsv,
   fileHistoryHashList,
+  fileHistoryPatch,
   fileHistoryQuery,
   filterFileHistory,
   hasUnknownFileHistoryAuthor,
@@ -17,6 +18,19 @@ const records = [
   { hash: "b".repeat(40), subject: "Rename", author: "Ren", date: "2026-09-30T10:00:00Z", status: "R100", path: "src/new.ts", old_path: "src/old.ts" },
   { hash: "c".repeat(40), subject: null, author: null, date: null, status: "D", path: "gone.txt", old_path: null },
 ];
+
+test("file history extracts the exact patch section for the historical path and rename pair", () => {
+  const similar = "diff --git a/src/a.ts.bak b/src/a.ts.bak\nnew file mode 100644\n";
+  const edit = "diff --git a/src/a.ts b/src/a.ts\nindex 123..456 100644\n";
+  const rename = 'diff --git "a/src/old\\t名.ts" "b/src/new\\n名.ts"\nsimilarity index 100%\nrename from "src/old\\t名.ts"\nrename to "src/new\\n名.ts"\n';
+  const patch = similar + edit + rename;
+  assert.equal(fileHistoryPatch(patch, records[0]), edit);
+  assert.equal(fileHistoryPatch(patch, { status: "R100", path: "src/new\n名.ts", old_path: "src/old\t名.ts" }), rename);
+  assert.equal(fileHistoryPatch(patch, { status: "A", path: "src/new\n名.ts", old_path: null }), rename);
+  assert.equal(fileHistoryPatch(patch, { status: "D", path: "src/old\t名.ts", old_path: null }), rename);
+  assert.equal(fileHistoryPatch(patch, { status: "R100", path: "src/new\n名.ts", old_path: "different.ts" }), null);
+  assert.equal(fileHistoryPatch(similar + "diff --git a/src/a.ts b/src/a.ts", records[0]), null);
+});
 
 test("deleted file source uses the historical path and the sole parent", () => {
   const parent = "d".repeat(40);

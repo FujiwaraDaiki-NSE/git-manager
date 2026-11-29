@@ -40,6 +40,7 @@ import {
   sortHomeProjects,
   unknownAgentSummaryKeys,
 } from "./home-overview.mjs";
+import type { HomeCloneSummary } from "./home-overview.mjs";
 import { agentReportKey, agentStateLabel, agentTaskState, deferProjectOrder, projectLatestTime, sortProjects, topAgentTasks } from "./agent-overview.mjs";
 import { useProjectsLiveUpdates, useRepoStream } from "./repo-stream";
 import type { AgentRunState, ProjectSummary } from "./types";
@@ -131,7 +132,7 @@ function ProjectCard({
 }: {
   acknowledgements: Acknowledgements | null;
   project: ProjectSummary;
-  cloneGroup: { id: string; main_path: string }[] | undefined;
+  cloneGroup: HomeCloneSummary[] | undefined;
   gitStatusFailures: GitStatusFailure[] | null;
   favorite: boolean;
   density: CardDensity;
@@ -206,8 +207,15 @@ function ProjectCard({
       {cloneGroup && <details className="project-card-extra">
         <summary>他のクローン {cloneGroup.length - 1}件</summary>
         <ul className="project-card-clones">
-          {cloneGroup.filter(({ id }) => id !== project.id).map(({ id, main_path }) => (
-            <li key={id}><Link href={projectHref(main_path, homeQuery)} prefetch={false}><code>{main_path}</code></Link></li>
+          {cloneGroup.filter((clone) => clone.id !== project.id).map((clone) => (
+            <li key={clone.id}>
+              <Link href={projectHref(clone.main_path, homeQuery)} prefetch={false}><code>{clone.main_path}</code></Link>
+              {" · "}<span title="未コミットの変更がある作業ディレクトリ数">変更あり {clone.git_status_available ? `${clone.git.dirty}件` : "未取得"}</span>
+              {" · "}<span>追加worktree {clone.worktree_count}件</span>
+              {clone.git_status_failed > 0 && (
+                <> · <span>Git状態の取得失敗 {clone.git_status_failed}件{clone.git_status_available ? "（件数は取得できた範囲）" : ""}</span></>
+              )}
+            </li>
           ))}
         </ul>
       </details>}

@@ -68,6 +68,22 @@
 .investigation-presets input[type="text"] { font-family: var(--mono); }
 .investigation-presets input[type="file"] { max-width: min(100%, 260px); font-family: var(--sans); }
 
+.investigation-presets-preview {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 8px;
+  margin: 0;
+  color: var(--control-muted, var(--muted));
+  font: 10px/1.5 var(--sans);
+}
+
+.investigation-presets-preview dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
 .investigation-presets button {
   min-height: 31px;
   border: 1px solid var(--control-border, var(--rule));

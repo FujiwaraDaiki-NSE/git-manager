@@ -320,6 +320,13 @@
   white-space: pre;
 }
 
+.content-search-context-gap {
+  padding: 3px 13px;
+  background: var(--paper);
+  color: var(--muted-on-paper);
+  border-block: 1px solid var(--rule);
+}
+
 .content-search-context-line.is-match {
   border-left-color: var(--accent);
   background: var(--selected);

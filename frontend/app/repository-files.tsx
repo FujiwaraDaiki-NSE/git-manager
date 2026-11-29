@@ -151,6 +151,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [file, setFile] = useState<RepositoryFilePayload | null>(null);
+  const [imageAtActualSize, setImageAtActualSize] = useState(false);
   const [failedImageHashes, setFailedImageHashes] = useState<Set<string>>(() => new Set());
   const [fileState, setFileState] = useState<LoadState>("idle");
   const [fileError, setFileError] = useState<string | null>(null);
@@ -261,17 +262,21 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     });
   };
 
+  const openDirectory = (directoryPath: string) => {
+    fileControllerRef.current?.abort();
+    fileControllerRef.current = null;
+    fileKeyRef.current = null;
+    setDirectory(directoryPath);
+    setQuery("");
+    setSelectedFile(null);
+    setFile(null);
+    setFileState("idle");
+    setFileError(null);
+  };
+
   const loadFile = (entry: RepositoryFileEntry) => {
     if (entry.type === "tree") {
-      fileControllerRef.current?.abort();
-      fileControllerRef.current = null;
-      fileKeyRef.current = null;
-      setDirectory(entry.path);
-      setQuery("");
-      setSelectedFile(null);
-      setFile(null);
-      setFileState("idle");
-      setFileError(null);
+      openDirectory(entry.path);
       return;
     }
     if (!inventory) return;
@@ -284,6 +289,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     setFileState("loading");
     setFileError(null);
     setFile(null);
+    setImageAtActualSize(false);
     setDownloadStatus("");
     const params = repositoryFileQuery(path, inventory.pinned_hash, entry.path);
     void fetch(`/api/repo/file?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
@@ -394,7 +400,30 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
               {exportStatus && <span role="status">{exportStatus}</span>}
             </div>
             {inventory.truncated && <p className="repository-files-truncated" role="status">ファイル一覧は{inventory.limit.toLocaleString()}件で切り詰められています。検索対象も取得済みのパスに限られます。</p>}
-            {visibleEntries.length === 0 ? <p className="repository-files-empty" role="status">{repositoryInventoryEmptyMessage(searching, emptyKindLabel, inventory.truncated)}</p> : <div className="repository-files-table-wrap" role="region" aria-label="revisionのファイル一覧" tabIndex={0}><table className="repository-files-table"><thead><tr><th>種別</th><th>パス</th><th>object</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{visibleEntries.map((entry) => <tr key={`${entry.type}:${entry.path}`}><td><span className={`repository-files-kind repository-files-kind-${entry.type === "tree" ? "tree" : "file"}`}>{entryKind(entry)}</span></td><td className="repository-files-path"><code title={entry.path}>{entry.path}</code></td><td>{entry.hash ? <code title={entry.hash}>{shortHash(entry.hash)}</code> : "—"}</td><td><button type="button" className="table-action" onClick={() => loadFile(entry)}>{entry.type === "tree" ? "開く" : "表示"}</button></td></tr>)}</tbody></table></div>}
+            {visibleEntries.length === 0 ? (
+              <p className="repository-files-empty" role="status">{repositoryInventoryEmptyMessage(searching, emptyKindLabel, inventory.truncated)}</p>
+            ) : (
+              <div className="repository-files-table-wrap" role="region" aria-label="revisionのファイル一覧" tabIndex={0}>
+                <table className="repository-files-table">
+                  <thead><tr><th>種別</th><th>パス</th><th>object</th><th><span className="sr-only">操作</span></th></tr></thead>
+                  <tbody>{visibleEntries.map((entry) => (
+                    <tr key={`${entry.type}:${entry.path}`}>
+                      <td><span className={`repository-files-kind repository-files-kind-${entry.type === "tree" ? "tree" : "file"}`}>{entryKind(entry)}</span></td>
+                      <td className="repository-files-path"><code title={entry.path}>{entry.path}</code></td>
+                      <td>{entry.hash ? <code title={entry.hash}>{shortHash(entry.hash)}</code> : "—"}</td>
+                      <td>
+                        <div className="repository-files-row-actions">
+                          <button type="button" className="table-action" onClick={() => loadFile(entry)}>{entry.type === "tree" ? "開く" : "表示"}</button>
+                          {searching && entry.type !== "tree" && (
+                            <button type="button" className="table-action" onClick={() => openDirectory(entry.path.substring(0, entry.path.lastIndexOf("/")))}>親ディレクトリを開く</button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
           </section>
         )}
 
@@ -416,13 +445,27 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
             {file.kind === "gitlink" ? (
               <p className="repository-files-note" role="note">gitlinkはサブモジュールの参照です。別リポジトリの内容は読み取りません。</p>
             ) : imageSrc && !failedImageHashes.has(file.hash) ? (
-              <img key={file.hash} className="repository-files-image" src={imageSrc} alt={`${file.path} の画像プレビュー`} onError={() => setFailedImageHashes((hashes) => new Set(hashes).add(file.hash))} />
+              <>
+                <div className="repository-files-image-controls" role="group" aria-label="画像の表示サイズ">
+                  <button type="button" className="subtle-button" aria-pressed={!imageAtActualSize} onClick={() => setImageAtActualSize(false)}>幅に合わせる</button>
+                  <button type="button" className="subtle-button" aria-pressed={imageAtActualSize} onClick={() => setImageAtActualSize(true)}>原寸</button>
+                </div>
+                <div
+                  className={`repository-files-image-frame${imageAtActualSize ? " is-actual-size" : ""}`}
+                  role={imageAtActualSize ? "region" : undefined}
+                  aria-label={imageAtActualSize ? "原寸画像のスクロール領域" : undefined}
+                  tabIndex={imageAtActualSize ? 0 : undefined}
+                >
+                  <img key={file.hash} className="repository-files-image" src={imageSrc} alt={`${file.path} の画像プレビュー`} onError={() => setFailedImageHashes((hashes) => new Set(hashes).add(file.hash))} />
+                </div>
+              </>
             ) : file.binary ? (
               <div className="repository-files-binary" role="status"><strong>バイナリblob</strong><p>UTF-8テキストとして表示できないため、保存可能な完全blobかどうかだけを明示します。</p>{binaryPreview && <pre aria-label="バイナリblobのbase64プレビュー">{binaryPreview}</pre>}</div>
             ) : file.text !== null ? (
               <RepositoryTextView
                 key={`${file.pinned_hash}:${file.path}`}
                 text={file.text}
+                truncated={file.truncated}
                 remote={remote}
                 revision={file.pinned_hash}
                 path={file.path}

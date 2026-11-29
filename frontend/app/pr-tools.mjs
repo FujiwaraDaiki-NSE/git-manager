@@ -274,7 +274,7 @@ function csvValue(value) {
   return `"${protectedText.replaceAll('"', '""')}"`;
 }
 
-const CSV_COLUMNS = ["number", "source", "target", "commit_hash", "merged_at", "url"];
+const CSV_COLUMNS = ["number", "source", "target", "commit_hash", "merged_at", "url", "title"];
 
 /** Convert the supplied, already-filtered PR list to a safe CSV payload. */
 export function pullRequestsToCsv(records) {

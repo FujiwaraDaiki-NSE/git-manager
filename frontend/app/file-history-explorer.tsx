@@ -30,6 +30,7 @@ import {
   fileHistoryAuthors,
   fileHistoryCsv,
   fileHistoryHashList,
+  fileHistoryPatch,
   fileHistoryQuery,
   fileHistoryRequestKey,
   hasUnknownFileHistoryAuthor,
@@ -185,6 +186,8 @@ function CommitDetailPane({
   const [detail, setDetail] = useState<CommitDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  const [showWholeCommit, setShowWholeCommit] = useState(false);
+  const scopedPatch = useMemo(() => detail === null || record === null ? null : fileHistoryPatch(detail.patch, record), [detail, record]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -234,9 +237,20 @@ function CommitDetailPane({
     {state === "error" && <p className="file-history-error" role="alert">コミット詳細を取得できませんでした。{error && <span>（{error}）</span>}<button type="button" className="subtle-button" onClick={() => setRetry((value) => value + 1)}>再取得</button></p>}
     {state === "ready" && detail && <>
       <div className="file-history-commit-meta"><strong>{detail.subject || "件名未取得"}</strong><span>{detail.author || "author 未取得"}</span><time dateTime={detail.date || undefined}>{exactDate(detail.date)}</time></div>
-      <CommitFiles key={detail.hash} files={detail.files} downloadName={`${detail.hash}-files.tsv`} />
-      <PatchView key={detail.hash} patch={detail.patch} />
-      {detail.patch_truncated && <p className="file-history-note" role="status">差分が大きいため一部を省略しています。全体は <code>git show {hash}</code> で確認できます。</p>}
+      <div className="file-history-commit-scope" role="group" aria-label="差分の表示範囲">
+        <button type="button" className="subtle-button" aria-pressed={!showWholeCommit} onClick={() => setShowWholeCommit(false)}>このファイルの差分</button>
+        <button type="button" className="subtle-button" aria-pressed={showWholeCommit} onClick={() => setShowWholeCommit(true)}>コミット全体</button>
+      </div>
+      {showWholeCommit ? <>
+        <CommitFiles key={detail.hash} files={detail.files} downloadName={`${detail.hash}-files.tsv`} />
+        <PatchView key="whole-commit" patch={detail.patch} />
+      </> : scopedPatch !== null ? <PatchView key="history-file" patch={scopedPatch} />
+        : <p className="file-history-note" role="status">
+          {record === null || record.path === null ? "履歴のファイルパスを取得できませんでした。"
+            : detail.patch_truncated ? "差分の省略により、このファイルのパッチは取得済みの範囲にありません。"
+              : "取得済みの差分に、このファイルのパッチはありません。"}
+        </p>}
+      {detail.patch_truncated && (showWholeCommit || scopedPatch !== null) && <p className="file-history-note" role="status">差分が大きいため一部を省略しています。全体は <code>git show {hash}</code> で確認できます。</p>}
     </>}
   </section>;
 }

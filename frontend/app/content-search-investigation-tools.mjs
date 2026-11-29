@@ -1,3 +1,5 @@
+import { contentSearchPreviewLines } from "./content-search-tools.mjs";
+
 function requiredString(value, name) {
   if (typeof value !== "string") throw new TypeError(`${name} must be provided explicitly`);
   return value;
@@ -87,6 +89,35 @@ export function contentSearchFileSummaries(matches, reviewedKeys) {
     if (reviewedKeys.has(contentSearchReviewKey(match))) file.reviewed += 1;
   }
   return [...files.values()].map((file) => ({ ...file, percent: file.count / matches.length * 100 }));
+}
+
+/** Merge context windows for the selected file within the available preview. */
+export function contentSearchContextBlocks(text, matches, path, radius) {
+  requiredString(path, "path");
+  requiredMatches(matches);
+  if (!Number.isInteger(radius) || radius < 0) throw new TypeError("radius must be a non-negative integer");
+  const source = contentSearchPreviewLines(text);
+  const matchLines = new Set(matches.filter((match) => match.path === path).map((match) => match.line));
+  const blocks = [];
+  for (const line of [...matchLines].sort((left, right) => left - right)) {
+    const start = Math.max(1, line - radius);
+    const end = Math.min(source.length, line + radius);
+    if (start > end) break;
+    const previous = blocks.at(-1);
+    if (previous && start <= previous.end + 1) {
+      previous.end = end;
+    } else {
+      blocks.push({ start, end });
+    }
+  }
+  return blocks.map(({ start, end }) => ({
+    start,
+    end,
+    lines: source.slice(start - 1, end).map((text, index) => {
+      const line = start + index;
+      return { line, text, highlight: matchLines.has(line) };
+    }),
+  }));
 }
 
 /** Copy the displayed source lines, preserving tabs/CR and omitting UI line numbers. */

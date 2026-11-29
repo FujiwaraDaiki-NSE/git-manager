@@ -164,12 +164,15 @@ test("newest and oldest sorts put unknown dates at the end; number is descending
 
 test("CSV is filtered input, RFC quoted, and protected against spreadsheet formulas", () => {
   const csv = pullRequestsToCsv([
-    pr(10, { source: "=HYPERLINK(\"https://evil.example\")", target: "+CMD", commit_hash: "@unsafe", merged_at: "2026-09-30T00:00:00Z" }),
+    pr(10, { source: "=HYPERLINK(\"https://evil.example\")", target: "+CMD", commit_hash: "@unsafe", title: '=release, "v1"\nnotes' }),
+    pr(11, { title: null }),
   ]);
-  assert.match(csv, /^"number","source","target","commit_hash","merged_at","url"\r\n/);
+  assert.match(csv, /^"number","source","target","commit_hash","merged_at","url","title"\r\n/);
   assert.match(csv, /"'=HYPERLINK\(""https:\/\/evil\.example""\)"/);
   assert.match(csv, /"'\+CMD"/);
   assert.match(csv, /"'@unsafe"/);
+  assert.match(csv, /pull\/10","'=release, ""v1""\nnotes"\r\n/);
+  assert.match(csv, /pull\/11",$/);
   assert.ok(!csv.includes("HYPERLINK(\"https://evil.example\")"));
 });
 

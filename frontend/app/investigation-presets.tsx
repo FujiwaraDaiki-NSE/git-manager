@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import CopyButton from "./copy-button";
+import { comparisonModeLabel } from "./commit-compare-tools.mjs";
 import {
   addInvestigationPreset,
   buildInvestigationShareUrl,
@@ -308,6 +309,19 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
         </label>
         <button type="button" onClick={applySelected} disabled={!selectedKind}>開く</button>
         <button type="button" onClick={remove} disabled={!selectedKind}>削除</button>
+        {selected ? (
+          <dl className="investigation-presets-preview">
+            {"base" in selected.values ? <>
+              <dt>base（比較元）</dt><dd><code>{selected.values.base}</code></dd>
+              <dt>target（比較先）</dt><dd><code>{selected.values.target}</code></dd>
+              <dt>比較方法</dt><dd>{comparisonModeLabel(selected.values.mode)}</dd>
+            </> : <>
+              <dt>リビジョン</dt><dd><code>{selected.values.revision}</code></dd>
+              <dt>ファイル相対パス</dt><dd><code>{selected.values.file}</code></dd>
+              <dt>名前変更の追跡</dt><dd>{selected.values.follow ? "あり" : "なし"}</dd>
+            </>}
+          </dl>
+        ) : null}
       </div>
 
       <div className="investigation-presets-backup" role="group" aria-label={`${kindLabel(kind)}のJSONバックアップ`}>

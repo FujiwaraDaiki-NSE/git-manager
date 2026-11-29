@@ -60,14 +60,21 @@ test("revision validation accepts HEAD, refs, and complete hashes while rejectin
 });
 
 test("name search and type selector operate only on the retrieved snapshot", () => {
-  assert.deepEqual(filterContainmentRefs(refs, "main", "all").map((item) => item.ref), [
+  assert.deepEqual(filterContainmentRefs(refs, "main", "all", null).map((item) => item.ref), [
     "refs/heads/main",
     "refs/remotes/origin/main",
   ]);
-  assert.deepEqual(filterContainmentRefs(refs, "main", "local").map((item) => item.ref), ["refs/heads/main"]);
-  assert.deepEqual(filterContainmentRefs(refs, "release", "tag").map((item) => item.ref), ["refs/tags/release"]);
-  assert.throws(() => filterContainmentRefs(refs, "", "LOCAL"), RangeError);
+  assert.deepEqual(filterContainmentRefs(refs, "main", "local", null).map((item) => item.ref), ["refs/heads/main"]);
+  assert.deepEqual(filterContainmentRefs(refs, "release", "tag", null).map((item) => item.ref), ["refs/tags/release"]);
+  assert.throws(() => filterContainmentRefs(refs, "", "LOCAL", null), RangeError);
   assert.throws(() => filterContainmentRefs(refs, ""), TypeError);
+});
+
+test("tip-only filtering uses the peeled commit for annotated tags", () => {
+  const matchingTag = { ...refs[2], ref: "refs/tags/current", peeled_commit: pinned };
+  assert.deepEqual(filterContainmentRefs([...refs, matchingTag], "", "all", pinned), [...refs.slice(0, 2), matchingTag]);
+  assert.deepEqual(filterContainmentRefs([...refs, matchingTag], "", "tag", pinned), [matchingTag]);
+  assert.deepEqual(filterContainmentRefs(refs, "", "tag", refs[2].object_hash), []);
 });
 
 test("compare URL places the immutable investigated commit in base and ref tip in target without execution", () => {
@@ -156,13 +163,13 @@ test("visible ref navigation respects list order, endpoints, and excluded select
 });
 
 test("JSON export retains selected view conditions, full hashes, and original snapshot truncation", () => {
-  const view = { path: "/tmp/repo", query: "main", type: "remote", remote: "origin", order: "type", grouped: true };
+  const view = { path: "/tmp/repo", query: "main", type: "remote", remote: "origin", tipOnly: true, order: "type", grouped: true };
   const result = JSON.parse(buildContainmentJson([refs[1]], snapshot, view));
   assert.deepEqual(result, {
     schema_version: 1,
     path: "/tmp/repo",
     ...snapshot,
-    filters: { query: "main", type: "remote", remote: "origin" },
+    filters: { query: "main", type: "remote", remote: "origin", tip_only: true },
     order: "type",
     grouped: true,
     refs: [refs[1]],

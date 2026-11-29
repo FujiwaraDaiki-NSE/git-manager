@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import CopyButton from "./copy-button";
 import { blameQuery } from "./blame-explorer-tools.mjs";
 import {
@@ -21,6 +21,7 @@ import {
   contentSearchVisibleMatches,
 } from "./content-search-tools.mjs";
 import {
+  contentSearchContextBlocks,
   contentSearchExtensions,
   contentSearchExtraConditionsMarkdown,
   contentSearchFileSummaries,
@@ -70,6 +71,36 @@ type ContentSearchContext = {
   end: number;
   lines: { line: number; text: string; highlight: boolean }[];
 };
+
+function FileMatchContext({ blocks, selectedLine }: { blocks: ContentSearchContext[]; selectedLine: number }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = containerRef.current;
+    const selected = selectedRef.current;
+    if (!container || !selected) return;
+    const viewport = container.getBoundingClientRect();
+    const row = selected.getBoundingClientRect();
+    if (row.top < viewport.top || row.bottom > viewport.bottom) {
+      container.scrollTop += row.top - viewport.top - container.clientHeight / 2;
+    }
+  }, [blocks, selectedLine]);
+
+  return <div ref={containerRef} className="content-search-context" role="region" aria-label="一致行と前後のファイル内容" tabIndex={0}>
+    {blocks.map((block, index) => <Fragment key={block.start}>
+      {index > 0 && <div className="content-search-context-gap">行 {blocks[index - 1].end + 1}〜{block.start - 1} を省略</div>}
+      {block.lines.map((line) => {
+        const selected = line.line === selectedLine;
+        return <div key={line.line} ref={selected ? selectedRef : null} aria-current={selected ? "true" : undefined}
+          className={`content-search-context-line${line.highlight ? " is-match" : ""}`} data-line={line.line} data-highlighted={line.highlight ? "true" : "false"}>
+          <span className="content-search-context-number" aria-hidden="true">{line.line}</span>
+          <code>{line.text}</code>
+          {line.highlight && <span className="content-search-highlight-label">{selected ? "選択した一致" : "一致"}</span>}
+        </div>;
+      })}
+    </Fragment>)}
+  </div>;
+}
 
 type ContentSearchExportMetadata = {
   repository_path: string;
@@ -401,12 +432,13 @@ export default function ContentSearch({ path }: { path: string }) {
 
   const selectMatch = (match: ContentSearchMatch) => {
     if (!pinnedHash) return;
+    setSelectedMatch(match);
+    if (previewState === "ready" && preview?.pinned_hash === pinnedHash && preview.path === match.path) return;
     previewControllerRef.current?.abort();
     const controller = new AbortController();
     const key = JSON.stringify([path, pinnedHash, match.path, match.line]);
     previewControllerRef.current = controller;
     previewKeyRef.current = key;
-    setSelectedMatch(match);
     setPreviewState("loading");
     setPreviewError(null);
     setPreview(null);
@@ -494,13 +526,18 @@ export default function ContentSearch({ path }: { path: string }) {
     };
   }, [excludedQuery, extensionFilter, hideReviewed, lineFrom, lineRange.valid, lineTo, localQuery, matches.length, path, pathFilter, pinnedHash, result, reviewedCount, sort, visibleMatches.length]);
   const pathLineList = useMemo(() => contentSearchPathLineList(visibleMatches) as string, [visibleMatches]);
+  const previewPath = selectedMatch?.path;
+  const previewText = preview?.text;
+  const contextBlocks = useMemo(() => previewPath !== undefined && typeof previewText === "string"
+    ? contentSearchContextBlocks(previewText, matches, previewPath, contextRadius) as ContentSearchContext[]
+    : [], [contextRadius, matches, previewPath, previewText]);
   const context = selectedMatch && preview?.text !== null && preview?.text !== undefined
     ? contentSearchContext(preview.text, selectedMatch.line, contextRadius) as ContentSearchContext
     : null;
   const outsidePreviewCommand = previewState === "ready" && preview && selectedMatch && pinnedHash
     ? contentSearchOutsidePreviewCommand(path, pinnedHash, selectedMatch, contextRadius, preview.truncated, context)
     : null;
-  const rawContext = context && context.lines.some((line) => line.highlight) ? contentSearchRawContext(context) as string : null;
+  const selectedBlock = selectedMatch && contextBlocks.find((block) => block.start <= selectedMatch.line && selectedMatch.line <= block.end);
   const investigationReport = exportMetadata && selectedMatch && previewState === "ready" && preview
     ? contentSearchInvestigationMarkdown(selectedMatch, exportMetadata, context && context.start <= context.end ? context : null, {
       binary: preview.binary,
@@ -631,13 +668,13 @@ export default function ContentSearch({ path }: { path: string }) {
           </div>
           <div className="content-search-context-tools" role="group" aria-label="一致行の前後の表示とコピー">
             <label><span>前後に表示する行数</span><select value={contextRadius} onChange={(event) => setContextRadius(Number(event.target.value))} aria-label="一致行の前後に表示する行数">{CONTEXT_RADII.map((radius) => <option key={radius} value={radius}>{radius === 0 ? "一致行のみ" : `前後 ${radius} 行`}</option>)}</select></label>
-            {previewState === "ready" && rawContext !== null && context && <CopyButton value={rawContext} label={`表示中の前後本文をコピー（行${context.start}–${context.end}）`} />}
+            {previewState === "ready" && selectedBlock && <CopyButton value={contentSearchRawContext(selectedBlock)} label={`選択行を含む前後本文をコピー（行${selectedBlock.start}–${selectedBlock.end}）`} />}
             <button type="button" className="subtle-button" aria-pressed={reviewedKeys.has(contentSearchReviewKey(selectedMatch))} onClick={() => toggleReviewed(selectedMatch)}>{reviewedKeys.has(contentSearchReviewKey(selectedMatch)) ? "選択行を未確認に戻す" : "選択行を確認済みにする"}</button>
           </div>
           {previewState === "loading" && <p className="content-search-status" role="status">ファイル内容を取得中…</p>}
           {previewState === "error" && <p className="content-search-error" role="alert">一致行のファイルを取得できませんでした。{previewError && <span>（{previewError}）</span>}</p>}
           {previewState === "ready" && preview && <>
-            {preview.binary ? <p className="content-search-note" role="status">このファイルはバイナリのため、テキスト前後を表示できません。</p> : preview.text === null ? <p className="content-search-empty" role="status">表示できる本文がありません。</p> : context && <div className="content-search-context" role="region" aria-label="一致行と前後のファイル内容" tabIndex={0}>{context.lines.map((line) => <div key={line.line} className={`content-search-context-line${line.highlight ? " is-match" : ""}`} data-line={line.line} data-highlighted={line.highlight ? "true" : "false"}><span className="content-search-context-number" aria-hidden="true">{line.line}</span><code>{line.text}</code>{line.highlight && <span className="content-search-highlight-label">一致</span>}</div>)}</div>}
+            {preview.binary ? <p className="content-search-note" role="status">このファイルはバイナリのため、テキスト前後を表示できません。</p> : preview.text === null ? <p className="content-search-empty" role="status">表示できる本文がありません。</p> : contextBlocks.length > 0 && <FileMatchContext blocks={contextBlocks} selectedLine={selectedMatch.line} />}
             {preview.truncated && <p className="content-search-truncated" role="status">ファイル本文が {formatBytes(preview.download_limit)} を超えているため、先頭側のプレビューだけを表示しています。</p>}
             {outsidePreviewCommand !== null && <div className="content-search-note">
               <p role="status">一致行の全文がプレビュー上限に収まりません。ターミナルで前後を確認できます。</p>

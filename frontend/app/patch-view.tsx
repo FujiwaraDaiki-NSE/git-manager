@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { sideBySideRows } from "./side-by-side.mjs";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { pairedLineChanges, sideBySideRows } from "./side-by-side.mjs";
 import CopyButton from "./copy-button";
 import { parsePatch } from "./parse-patch.mjs";
 import { findPatchMatches, selectPatchRows, splitPatchByFile, summarizePatchSection } from "./patch-tools.mjs";
@@ -27,6 +27,7 @@ type PatchFileKind = "all" | "text" | "binary";
 type PatchFileSort = "original" | "path" | "changes";
 type PatchSearchLineKind = "all" | "addition" | "deletion";
 type PatchReviewEntry = { section: PatchSection; index: number };
+type PatchChangeRange = { start: number; end: number };
 
 const EMPTY_REVIEWED = new Set<number>();
 
@@ -45,10 +46,10 @@ function scrollToPatchRow(container: HTMLDivElement | null, lineIndex: number, f
   if (focus) row.focus({ preventScroll: true });
 }
 
-function PatchText({ line, matches, activeMatchId, showWhitespace }: { line: PatchSection["lines"][number]; matches: PatchMatch[]; activeMatchId: string | null; showWhitespace: boolean }) {
+function PatchText({ line, matches, activeMatchId, showWhitespace, changeRange }: { line: PatchSection["lines"][number]; matches: PatchMatch[]; activeMatchId: string | null; showWhitespace: boolean; changeRange: PatchChangeRange | null }) {
   const { text, prefixLength } = line;
   const decorate = showWhitespace && prefixLength > 0;
-  if (!decorate && matches.length === 0) return <>{text}</>;
+  if (!decorate && matches.length === 0 && changeRange === null) return <>{text}</>;
 
   const bodyEnd = text.endsWith("\r") ? text.length - 1 : text.length;
   let trailingStart = bodyEnd;
@@ -71,14 +72,25 @@ function PatchText({ line, matches, activeMatchId, showWhitespace }: { line: Pat
     return pieces;
   };
 
+  const renderRange = (start: number, end: number) => {
+    if (changeRange === null || changeRange.start >= end || changeRange.end <= start) return renderText(start, end);
+    const changeStart = Math.max(start, changeRange.start);
+    const changeEnd = Math.min(end, changeRange.end);
+    return <Fragment key={start}>
+      {renderText(start, changeStart)}
+      <span className="patch-inline-change">{renderText(changeStart, changeEnd)}</span>
+      {renderText(changeEnd, end)}
+    </Fragment>;
+  };
+
   const pieces: React.ReactNode[] = [];
   let cursor = 0;
   matches.forEach((match, index) => {
-    if (match.offset > cursor) pieces.push(renderText(cursor, match.offset));
-    pieces.push(<mark className={`patch-match${activeMatchId === match.id ? " patch-match-active" : ""}`} aria-current={activeMatchId === match.id ? "true" : undefined} key={`${match.id}-${index}`}>{renderText(match.offset, match.offset + match.length)}</mark>);
+    if (match.offset > cursor) pieces.push(renderRange(cursor, match.offset));
+    pieces.push(<mark className={`patch-match${activeMatchId === match.id ? " patch-match-active" : ""}`} aria-current={activeMatchId === match.id ? "true" : undefined} key={`${match.id}-${index}`}>{renderRange(match.offset, match.offset + match.length)}</mark>);
     cursor = match.offset + match.length;
   });
-  if (cursor < text.length) pieces.push(renderText(cursor, text.length));
+  if (cursor < text.length) pieces.push(renderRange(cursor, text.length));
   if (decorate && bodyEnd === prefixLength) {
     pieces.push(<span className="patch-whitespace" data-symbol="∅" aria-hidden="true" key="empty" />);
   }
@@ -149,19 +161,22 @@ function PatchLines({ section, wrap, changedOnly, matches, activeMatchId, sideBy
     <div ref={containerRef} className={`patch-lines${sideBySide ? " patch-lines-side-by-side" : ""}${wrap ? " patch-wrap" : ""}${changedOnly ? " patch-lines-changed-only" : ""}`} tabIndex={0} role="region" aria-label={`${section.title} の差分（左: 変更前、右: 変更後の行番号）`}>
       {sideBySide ? <div className="patch-side-by-side">
         <div className="patch-side-heading"><span>変更前</span><span>変更後</span></div>
-        {sideBySideRows(selectedLines.slice(0, count)).map((pair, index) => <div className="patch-side-row" key={index}>
-          {pair.shared ? <pre className={`patch-side-shared patch-${pair.shared.line.kind}`} data-patch-row={pair.shared.lineIndex} tabIndex={-1}><PatchText line={pair.shared.line} matches={lineMatches.get(pair.shared.lineIndex) ?? []} activeMatchId={activeMatchId} showWhitespace={showWhitespace} /></pre>
-            : [pair.left, pair.right].map((row, side) => <div key={side} className={`patch-side-cell${row ? ` patch-${row.line.kind}` : " patch-side-empty"}${row?.lineIndex === activeMatch?.lineIndex ? " patch-line-active" : ""}`} data-patch-row={row?.lineIndex} tabIndex={-1}>
-              <span className="patch-number" aria-hidden="true">{row ? side === 0 ? row.line.oldLine : row.line.newLine : null}</span>
-              <pre className="patch-side-text">{row && <PatchText line={row.line} matches={lineMatches.get(row.lineIndex) ?? []} activeMatchId={activeMatchId} showWhitespace={showWhitespace} />}</pre>
-            </div>)}
-        </div>)}
+        {sideBySideRows(selectedLines.slice(0, count)).map((pair, index) => {
+          const changeRanges = pairedLineChanges(pair.left?.line ?? null, pair.right?.line ?? null);
+          return <div className="patch-side-row" key={index}>
+            {pair.shared ? <pre className={`patch-side-shared patch-${pair.shared.line.kind}`} data-patch-row={pair.shared.lineIndex} tabIndex={-1}><PatchText line={pair.shared.line} matches={lineMatches.get(pair.shared.lineIndex) ?? []} activeMatchId={activeMatchId} showWhitespace={showWhitespace} changeRange={null} /></pre>
+              : [pair.left, pair.right].map((row, side) => <div key={side} className={`patch-side-cell${row ? ` patch-${row.line.kind}` : " patch-side-empty"}${row?.lineIndex === activeMatch?.lineIndex ? " patch-line-active" : ""}`} data-patch-row={row?.lineIndex} tabIndex={-1}>
+                <span className="patch-number" aria-hidden="true">{row ? side === 0 ? row.line.oldLine : row.line.newLine : null}</span>
+                <pre className="patch-side-text">{row && <PatchText line={row.line} matches={lineMatches.get(row.lineIndex) ?? []} activeMatchId={activeMatchId} showWhitespace={showWhitespace} changeRange={changeRanges[side]} />}</pre>
+              </div>)}
+          </div>;
+        })}
       </div> : <>      <pre>{selectedLines.slice(0, count).map(({ line, lineIndex }) => {
         const matchesForLine = lineMatches.get(lineIndex) ?? [];
         return <span className={`patch-line patch-${line.kind}${activeMatch?.lineIndex === lineIndex ? " patch-line-active" : ""}`} data-patch-row={lineIndex} tabIndex={-1} key={lineIndex} data-patch-active={activeMatch?.lineIndex === lineIndex ? "true" : undefined}>
           <span className="patch-number" aria-hidden="true">{line.oldLine}</span>
           <span className="patch-number" aria-hidden="true">{line.newLine}</span>
-          <span className="patch-text"><PatchText line={line} matches={matchesForLine} activeMatchId={activeMatchId} showWhitespace={showWhitespace} />{lineIndex < section.lines.length - 1 ? "\n" : ""}</span>
+          <span className="patch-text"><PatchText line={line} matches={matchesForLine} activeMatchId={activeMatchId} showWhitespace={showWhitespace} changeRange={null} />{lineIndex < section.lines.length - 1 ? "\n" : ""}</span>
         </span>;
       })}</pre></>}
 

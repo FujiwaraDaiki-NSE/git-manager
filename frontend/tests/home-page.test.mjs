@@ -98,8 +98,11 @@ test("Home links to other GitHub clones even when filters hide their cards", () 
   const html = home("?q=alpha")({
     projectSummaries: [
       clone("/alpha", "git@github.com:Org/Example.git", { worktree_count: 5 }),
-      clone("/other/https copy", "https://github.com/org/example"),
-      clone("/other/ssh", "ssh://git@github.com/org/Example.git/"),
+      clone("/other/https copy", "https://github.com/org/example", {
+        git: { ...project("/other/https copy", 0).git, dirty: 11 }, worktree_count: 7, git_status_failed: 1,
+      }),
+      clone("/other/ssh", "ssh://git@github.com/org/Example.git/", { git_status_available: false, git_status_failed: 1 }),
+      clone("/other/clean", "https://github.com/org/example", { git: { ...project("/other/clean", 0).git, dirty: 0 } }),
       clone("/other/host", "https://gitlab.com/org/example"),
       clone("/other/fork", "https://github.com/fork/example"),
       clone("/other/failed", "https://github.com/org/example", { remote_status: "failed" }),
@@ -110,9 +113,13 @@ test("Home links to other GitHub clones even when filters hide their cards", () 
   });
   const groups = [...html.matchAll(/<summary>他のクローン (\d+)件<\/summary>(.*?)<\/details>/g)];
   assert.equal(groups.length, 1);
-  assert.equal(groups[0][1], "2");
+  assert.equal(groups[0][1], "3");
   const links = [...groups[0][2].matchAll(/href="([^"]+)"><code>([^<]+)<\/code>/g)];
-  assert.deepEqual(links.map(([, , label]) => label), ["/other/https copy", "/other/ssh"]);
+  assert.deepEqual(links.map(([, , label]) => label), ["/other/https copy", "/other/ssh", "/other/clean"]);
+  const rows = [...groups[0][2].matchAll(/<li>(.*?)<\/li>/g)].map(([, row]) => row);
+  assert.match(rows[0], /変更あり 11件.*追加worktree 7件.*Git状態の取得失敗 1件（件数は取得できた範囲）/);
+  assert.match(rows[1], /変更あり 未取得.*追加worktree 0件.*Git状態の取得失敗 1件<\/span>/);
+  assert.match(rows[2], /変更あり 0件.*追加worktree 0件/);
   for (const [, href, label] of links) {
     const url = new URL(href.replaceAll("&amp;", "&"), "http://localhost");
     assert.equal(url.pathname, "/project");
