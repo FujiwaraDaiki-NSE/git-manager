@@ -78,15 +78,13 @@ class Watcher:
             # A linked worktree's .git is a pointer file.  Watch the actual
             # per-worktree gitdir (HEAD/logs/index) and the shared refs/logs
             # directories instead of the pointer itself.
-            private_targets = self._git_targets(layout.git_dir)
-            targets = list(private_targets)
+            targets = self._git_targets(layout.git_dir)
+            private_paths = set(targets)
             if layout.common_git_dir != layout.git_dir:
                 targets.extend(self._git_targets(layout.common_git_dir))
-            private_paths = {os.path.realpath(path) for path in private_targets}
 
             seen_targets: set[str] = set()
-            for candidate in targets:
-                target = os.path.realpath(candidate)
+            for target in targets:
                 if target in seen_targets:
                     continue
                 seen_targets.add(target)
@@ -112,9 +110,13 @@ class Watcher:
 
     @staticmethod
     def _git_targets(git_dir: str) -> list[str]:
-        # Recurse only through refs/reflogs, never objects or worktree files.
-        targets = [git_dir, os.path.join(git_dir, "logs")]
-        for root in (os.path.join(git_dir, "refs"), os.path.join(git_dir, "logs", "refs")):
+        # The gitdir is canonical. Resolve symlinks at the traversal roots;
+        # os.walk does not follow symlinks in their descendants.
+        logs = os.path.realpath(os.path.join(git_dir, "logs"))
+        refs = os.path.realpath(os.path.join(git_dir, "refs"))
+        log_refs = os.path.realpath(os.path.join(logs, "refs"))
+        targets = [git_dir, logs]
+        for root in (refs, log_refs):
             targets.extend(directory for directory, _, _ in os.walk(root, followlinks=False))
         return targets
 

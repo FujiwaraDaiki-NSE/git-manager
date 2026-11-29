@@ -22,6 +22,11 @@ def test_checkout_and_index_shas_match_git(tmp_path, monkeypatch):
     source = tmp_path / "source"
     repo = tmp_path / "repo"
     init_repo(source)
+    (source / "child file.txt").write_text("before\nkept\n")
+    git(source, "add", "child file.txt")
+    commit(source, "initial")
+    (source / "child file.txt").write_text("after\nnew\nkept\n")
+    git(source, "add", "child file.txt")
     commit(source, "recorded submodule commit")
     init_repo(repo)
     git(repo, "-c", "protocol.file.allow=always", "submodule", "add", str(source), "libs/module")
@@ -42,13 +47,22 @@ def test_checkout_and_index_shas_match_git(tmp_path, monkeypatch):
     monkeypatch.setattr(main.paths, "to_container", lambda value: value)
     client = TestClient(main.app)
     endpoint = "/api/repo/submodule-subject"
+    files_endpoint = "/api/repo/submodule-files"
     params = {"path": path, "submodule": "libs/module", "recorded_commit": recorded}
     assert client.get(endpoint, params=params).json() == {"subject": "recorded submodule commit"}
     assert client.get(endpoint, params={**params, "recorded_commit": checkout}).json() == {"subject": None}
     assert client.get(endpoint, params={**params, "submodule": "../source"}).json() == {"subject": None}
     assert client.get(endpoint, params={**params, "recorded_commit": recorded[:9]}).status_code == 422
+    assert client.get(files_endpoint, params=params).json() == {"files": [
+        {"path": "child file.txt", "additions": 2, "deletions": 1, "binary": False},
+    ]}
+    assert client.get(files_endpoint, params={**params, "recorded_commit": checkout}).json() == {"files": None}
+    assert client.get(files_endpoint, params={**params, "submodule": "../source"}).json() == {"files": None}
+    assert client.get(files_endpoint, params={**params, "recorded_commit": recorded[:9]}).status_code == 422
+    assert client.get(files_endpoint, params={**params, "path": "/unknown"}).status_code == 404
     git(repo, "submodule", "deinit", "-f", "--", "libs/module")
     assert client.get(endpoint, params=params).json() == {"subject": None}
+    assert client.get(files_endpoint, params=params).json() == {"files": None}
 
 
 def test_without_gitmodules_does_not_run_git(tmp_path, monkeypatch):

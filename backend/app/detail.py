@@ -29,12 +29,8 @@ def valid_hash(value: str) -> bool:
     return HASH_RE.fullmatch(value) is not None
 
 
-def _parse_numstat(raw: str) -> dict[str, Any] | None:
-    header = raw.split("\0", 7)
-    if len(header) != 8 or not header[0]:
-        return None
-    commit_hash, subject, author, author_date, date, parents, body, numstat = header
-    records = iter(numstat.removeprefix("\n").split("\0"))
+def _parse_numstat_files(raw: str) -> list[dict[str, Any]] | None:
+    records = iter(raw.removeprefix("\n").split("\0"))
     files: list[dict[str, Any]] = []
     for record in records:
         if not record:
@@ -62,7 +58,17 @@ def _parse_numstat(raw: str) -> dict[str, Any] | None:
         if old_path is not None:
             file["old_path"] = old_path
         files.append(file)
+    return files
 
+
+def _parse_numstat(raw: str) -> dict[str, Any] | None:
+    header = raw.split("\0", 7)
+    if len(header) != 8 or not header[0]:
+        return None
+    commit_hash, subject, author, author_date, date, parents, body, numstat = header
+    files = _parse_numstat_files(numstat)
+    if files is None:
+        return None
     return {
         "hash": commit_hash,
         "subject": subject,
@@ -250,8 +256,8 @@ def get_submodules(repo: str) -> dict[str, Any] | None:
     return {"submodules": entries} if entries is not None else None
 
 
-def get_submodule_subject(repo: str, path: str, recorded_commit: str) -> str | None:
-    """親のindexが指すコミットを、初期化済みの子で読む。"""
+def _recorded_submodule_path(repo: str, path: str, recorded_commit: str) -> str | None:
+    """親のindexの記録と初期化済みの子の作業パスを照合する。"""
     result = get_submodules(repo)
     if result is None or not any(
         entry["path"] == path
@@ -264,10 +270,31 @@ def get_submodule_subject(repo: str, path: str, recorded_commit: str) -> str | N
     # Gitが親リポジトリを探索した場合や、別パスへのリンクは対象外。
     if child.resolve() != child or gitinfo._run(str(child), ["rev-parse", "--show-prefix"]) != "\n":
         return None
+    return str(child)
+
+
+def get_submodule_subject(repo: str, path: str, recorded_commit: str) -> str | None:
+    child = _recorded_submodule_path(repo, path, recorded_commit)
+    if child is None:
+        return None
     raw = gitinfo._run(
-        str(child), ["--no-replace-objects", "log", "-1", "--format=%H%x00%s", recorded_commit, "--"],
+        child, ["--no-replace-objects", "log", "-1", "--format=%H%x00%s", recorded_commit, "--"],
     )
     if raw is None:
         return None
     commit, separator, subject = raw.removesuffix("\n").partition("\0")
     return subject if separator and commit == recorded_commit else None
+
+
+def get_submodule_files(repo: str, path: str, recorded_commit: str) -> list[dict[str, Any]] | None:
+    child = _recorded_submodule_path(repo, path, recorded_commit)
+    if child is None:
+        return None
+    raw = gitinfo._run(child, [
+        "--no-replace-objects", "log", "-1", "--format=%H", "--numstat", "-z", "--root",
+        "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", recorded_commit, "--",
+    ])
+    if raw is None:
+        return None
+    commit, separator, numstat = raw.partition("\0")
+    return _parse_numstat_files(numstat) if separator and commit == recorded_commit else None

@@ -49,6 +49,32 @@ def test_nested_remote_ref_changes_are_observed(watched_repo):
     assert not any('/objects/' in directory for directory in watcher._dir_to_wd)
 
 
+def test_symlinked_ref_roots_are_watched_under_canonical_paths(watched_repo, tmp_path):
+    repo, watcher, notices = watched_repo
+    watcher.unwatch(str(repo))
+    git_dir = repo / '.git'
+    refs = tmp_path / 'external-refs'
+    (git_dir / 'refs').rename(refs)
+    namespace = refs / 'heads' / 'team'
+    namespace.mkdir()
+    log_refs = tmp_path / 'external-log-refs'
+    log_refs.mkdir()
+    (git_dir / 'refs').symlink_to(refs, target_is_directory=True)
+    (git_dir / 'logs').mkdir()
+    (git_dir / 'logs' / 'refs').symlink_to(log_refs, target_is_directory=True)
+    unwatched = tmp_path / 'unwatched'
+    unwatched.mkdir()
+    (refs / 'nested-link').symlink_to(unwatched, target_is_directory=True)
+
+    watcher.watch(str(repo))
+
+    assert str(namespace) in watcher._dir_to_wd
+    assert str(log_refs) in watcher._dir_to_wd
+    assert str(unwatched) not in watcher._dir_to_wd
+    (namespace / 'branch').write_text('d' * 40 + '\n')
+    assert notices.get(timeout=3) == str(repo)
+
+
 def test_new_namespace_is_watched_for_subsequent_updates(watched_repo):
     repo, watcher, notices = watched_repo
     namespace = repo / '.git/refs/heads/feature/deep'

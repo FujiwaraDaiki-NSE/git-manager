@@ -369,7 +369,7 @@ def append(request: AgentEventRequest, state: Mapping[str, Mapping[str, Any]]) -
     )
 
 
-def events(*, project_id: str | None = None, worktree: str | None = None, as_of: datetime | None = None, after_sequence: int | None = None, before_sequence: int | None = None, limit: int | None = None) -> list[dict[str, Any]]:
+def events(*, project_id: str | None = None, worktree: str | None = None, branch: str | None = None, as_of: datetime | None = None, after_sequence: int | None = None, before_sequence: int | None = None, limit: int | None = None) -> list[dict[str, Any]]:
     initialize()
     query = "SELECT * FROM agent_events"
     values: list[Any] = []
@@ -380,6 +380,9 @@ def events(*, project_id: str | None = None, worktree: str | None = None, as_of:
     if worktree is not None:
         clauses.append("worktree = ?")
         values.append(worktree)
+    if branch is not None:
+        clauses.append("branch = ?")
+        values.append(branch)
     for operator, value in ((">", after_sequence), ("<", before_sequence)):
         if value is not None:
             clauses.append(f"sequence {operator} ?")

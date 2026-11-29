@@ -169,6 +169,11 @@ def _get_submodule_subject_sync(host_path: str, repo: str, submodule: str, recor
         return detail.get_submodule_subject(repo, submodule, recorded_commit)
 
 
+def _get_submodule_files_sync(host_path: str, repo: str, submodule: str, recorded_commit: str) -> list[dict[str, Any]] | None:
+    with _repo_lock(host_path):
+        return detail.get_submodule_files(repo, submodule, recorded_commit)
+
+
 def _read_stashes_sync(host_path: str, repo: str) -> dict[str, Any] | None:
     with _repo_lock(host_path):
         return stashes.get_stashes(repo)
@@ -806,7 +811,7 @@ async def _discover() -> None:
         # ``found`` counts unique paths, not duplicate scanner hits.
         scanning["found"] = len(discovered)
         if watcher is not None:
-            watcher.watch(path)
+            await asyncio.to_thread(watcher.watch, path)
 
     # A worktree can live outside SCAN_ROOT.  Submit every common repository
     # at once so a slow repository does not delay metadata discovery for all
@@ -875,7 +880,7 @@ async def _discover() -> None:
             record["context"]["is_worktree"] = not is_main
             record["context"].update(context)
             if watcher is not None and os.path.isdir(container_path):
-                watcher.watch(container_path)
+                await asyncio.to_thread(watcher.watch, container_path)
 
     scanning["active"] = False
     bus.publish("scan", {"active": False, "found": len(discovered)})
@@ -1252,6 +1257,7 @@ async def report_agent_status(
 async def list_agent_events(
     project_id: str | None = None,
     worktree: str | None = None,
+    branch: str | None = None,
     as_of: datetime | None = None,
     after_sequence: int | None = None,
     before_sequence: int | None = None,
@@ -1263,7 +1269,7 @@ async def list_agent_events(
     if limit is not None and limit < 1:
         raise HTTPException(status_code=422, detail="limit must be positive")
     try:
-        rows = agent_events.events(project_id=project_id, worktree=worktree, as_of=as_of, after_sequence=after_sequence, before_sequence=before_sequence, limit=limit)
+        rows = agent_events.events(project_id=project_id, worktree=worktree, branch=branch, as_of=as_of, after_sequence=after_sequence, before_sequence=before_sequence, limit=limit)
     except (OSError, sqlite3.Error) as exc:
         raise HTTPException(status_code=503, detail="agent event persistence unavailable") from exc
     return {"events": rows}
@@ -1427,15 +1433,29 @@ async def get_repo_submodules(path: str) -> dict[str, Any]:
     return result
 
 
-@app.get("/api/repo/submodule-subject")
-async def get_repo_submodule_subject(path: str, submodule: str, recorded_commit: str) -> dict[str, str | None]:
+def _known_submodule_parent(path: str, recorded_commit: str) -> str:
     repo = _known_repo(path)
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", recorded_commit):
         raise HTTPException(status_code=422, detail="記録コミットは完全なコミットハッシュで指定してください")
+    return repo
+
+
+@app.get("/api/repo/submodule-subject")
+async def get_repo_submodule_subject(path: str, submodule: str, recorded_commit: str) -> dict[str, str | None]:
+    repo = _known_submodule_parent(path, recorded_commit)
     subject = await asyncio.get_running_loop().run_in_executor(
         pool, _get_submodule_subject_sync, path, repo, submodule, recorded_commit,
     )
     return {"subject": subject}
+
+
+@app.get("/api/repo/submodule-files")
+async def get_repo_submodule_files(path: str, submodule: str, recorded_commit: str) -> dict[str, list[dict[str, Any]] | None]:
+    repo = _known_submodule_parent(path, recorded_commit)
+    files = await asyncio.get_running_loop().run_in_executor(
+        pool, _get_submodule_files_sync, path, repo, submodule, recorded_commit,
+    )
+    return {"files": files}
 
 
 @app.get("/api/repo/stashes")

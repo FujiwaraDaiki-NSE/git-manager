@@ -677,6 +677,33 @@ def test_history_sequence_cursors_and_legacy_unpaged_response(event_context):
     assert get("/api/agent-events", {"limit": 0}).status_code == 422
 
 
+def test_history_filters_saved_project_and_location_before_paging(event_context):
+    worktree, state = event_context
+    other_worktree = worktree + "-linked"
+    other_project = worktree + "-other"
+    for event_id, path, project_id, branch in (
+        ("old", worktree, worktree, "fix/history"),
+        ("other-branch", worktree, worktree, "fix/history-more"),
+        ("linked", other_worktree, worktree, "fix/history"),
+        ("other-project", worktree, other_project, "fix/history"),
+        ("main-history", worktree, worktree, "fix/history"),
+        ("case-variant", other_worktree, worktree, "Fix/History"),
+    ):
+        state[path] = {"path": path, "common_dir": project_id, "branch": branch}
+        request = agent_events.AgentEventRequest(**status_payload(path, event_id))
+        agent_events.append(request, state)
+
+    def page(**params):
+        return get("/api/agent-events", {"project_id": worktree, "limit": 2, **params}).json()["events"]
+
+    branch_page = page(branch="fix/history")
+    assert [row["event_id"] for row in branch_page] == ["linked", "main-history"]
+    assert [row["event_id"] for row in page(branch="fix/history", before_sequence=branch_page[0]["sequence"])] == ["old"]
+    worktree_page = page(worktree=worktree)
+    assert [row["event_id"] for row in worktree_page] == ["other-branch", "main-history"]
+    assert [row["event_id"] for row in page(worktree=worktree, before_sequence=worktree_page[0]["sequence"])] == ["old"]
+
+
 def test_decision_roundtrip_clear_and_legacy_retry(event_context):
     worktree, state = event_context
     decision = {"question": "進めますか？", "options": ["進める", "見送る"], "links": ["https://example.com"]}
