@@ -104,7 +104,7 @@ test("current empty state distinguishes project retrieval failure from no agent 
   assert.doesNotMatch(failure, /agent報告なし/);
 });
 
-test("only input-waiting cards with a blank question show the note alongside the summary", () => {
+test("current cards show missing-question notes and history buttons for the applicable reports", () => {
   const waiting = event("waiting", new Date().toISOString(), { status: "waiting_for_user", summary: "確認結果を保存済み" });
   const report = (branch, decision, status = "waiting_for_user") => ({ ...waiting, branch, decision, status });
   const tasks = [
@@ -123,8 +123,24 @@ test("only input-waiting cards with a blank question show the note alongside the
   assert.match(card("asked"), /<strong>確認しますか？<\/strong>/);
   assert.match(card("asked"), /このブランチの履歴[^]*このworktreeの履歴/);
   assert.doesNotMatch(card("asked"), /質問の記載なし/);
+  assert.match(card("testing"), /このブランチの履歴/);
+  assert.doesNotMatch(card("testing"), /このworktreeの履歴/);
   assert.doesNotMatch(card("testing"), /質問の記載なし/);
   assert.doesNotMatch(html, /現在状態未取得/);
+});
+
+test("history rows show the saved worktree name and expand to its full path when available", () => {
+  const { HistoryList } = loadTimeline();
+  const timestamp = "2026-10-01T10:00:00+09:00";
+  const linked = event("linked", timestamp, { worktree: "/worktrees/feature one" });
+  const withoutWorktree = { ...event("missing", timestamp), worktree: null };
+  const html = renderToStaticMarkup(createElement(HistoryList, {
+    events: [linked, withoutWorktree], projectById: new Map(), repos: null,
+    decisionChanges: new Map(), previousStatuses: new Map(),
+  }));
+  const rows = [...html.matchAll(/<li class="agent-timeline-history-row[^]*?<\/li>/g)].map(([row]) => row);
+  assert.match(rows[0], /<details class="agent-timeline-history-worktree"><summary>worktree <code>feature one<\/code><\/summary><code>\/worktrees\/feature one<\/code><\/details>/);
+  assert.doesNotMatch(rows[1], /agent-timeline-history-worktree/);
 });
 
 test("displayed history groups local days across pages and preserves the exported order", () => {

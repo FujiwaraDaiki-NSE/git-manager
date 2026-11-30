@@ -10,6 +10,7 @@ import {
   parseRepositoryLineNumber,
   repositoryTextBlameRangeError,
   repositoryTextLineAtOffset,
+  repositoryTextMatchRows,
   repositoryTextRange,
   splitRepositoryText,
   validateRepositoryTextRange,
@@ -92,6 +93,24 @@ test("search indexing clips multiline highlights to displayed rows and preserves
   ]);
   const endings = indexRepositoryTextMatches(lines, findRepositoryTextMatches(text, "\r\n", true), 0, lines.length, 0);
   assert.equal(endings.size, 0);
+});
+
+test("search rows group occurrences and keep the first match index and nearby text", () => {
+  const text = `needle needle\n${"a".repeat(100)}needle${"b".repeat(100)}\n`;
+  const rows = repositoryTextMatchRows(splitRepositoryText(text), findRepositoryTextMatches(text, "needle", true));
+  assert.deepEqual(rows, [
+    { lineNumber: 1, matchIndex: 0, excerpt: "needle needle" },
+    { lineNumber: 2, matchIndex: 2, excerpt: `…${"a".repeat(20)}needle${"b".repeat(54)}…` },
+  ]);
+});
+
+test("the search row list is capped without reducing the existing match results", () => {
+  const text = "needle needle\n".repeat(REPOSITORY_TEXT_MAX_HIGHLIGHTS + 1);
+  const matches = findRepositoryTextMatches(text, "needle", true);
+  const rows = repositoryTextMatchRows(splitRepositoryText(text), matches);
+  assert.equal(rows.length, REPOSITORY_TEXT_MAX_HIGHLIGHTS);
+  assert.equal(rows.at(-1).matchIndex, (REPOSITORY_TEXT_MAX_HIGHLIGHTS - 1) * 2);
+  assert.equal(matches.length, (REPOSITORY_TEXT_MAX_HIGHLIGHTS + 1) * 2);
 });
 
 test("text search maps matches beyond the initial UTF-8 preview to their source lines", () => {

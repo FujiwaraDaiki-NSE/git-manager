@@ -160,6 +160,11 @@ def get_file_history(
     if pinned_hash is None:
         return None
 
+    object_type = gitinfo._run(repo, ["cat-file", "-t", f"{pinned_hash}:{file.rstrip('/')}"])
+    # A path missing from the pinned commit can still have history.
+    if object_type == "tree\n":
+        raise FileHistoryInputError("ファイルのパスを指定してください")
+
     format_spec = "%H%x00%h%x00%an%x00%aI%x00%P%x00%s%x00"
     args = [
         "--literal-pathspecs",

@@ -26,8 +26,12 @@ export function isRenamedFile(file) {
 }
 
 export function buildCommitFileDiffCommand(repoPath, hash, file) {
-  const paths = commitFilePaths(file);
-  if (paths.some((path) => path.includes("\uFFFD"))) return null;
+  return buildCommitFilesDiffCommand(repoPath, hash, [file]);
+}
+
+export function buildCommitFilesDiffCommand(repoPath, hash, files) {
+  const paths = [...new Set(files.flatMap(commitFilePaths))];
+  if (paths.length === 0 || paths.some((path) => path.includes("\uFFFD"))) return null;
   return `git -C ${shellQuote(repoPath)} --literal-pathspecs show --format= --cc --no-ext-diff --no-textconv ${shellQuote(hash)} -- ${paths.map(shellQuote).join(" ")}`;
 }
 
@@ -78,7 +82,17 @@ function commitFilePaths(file) {
 }
 
 export function listCommitFileDirectories(files) {
-  const directories = new Set(files.flatMap((file) => commitFilePaths(file).map(pathDirectory)));
+  const directories = new Set();
+  for (const file of files) {
+    for (const path of commitFilePaths(file)) {
+      let directory = pathDirectory(path);
+      directories.add(directory);
+      while (directory.includes("/")) {
+        directory = pathDirectory(directory);
+        directories.add(directory);
+      }
+    }
+  }
   return [...directories].sort((left, right) => {
     if (left === COMMIT_FILE_DIRECTORY_ROOT) return -1;
     if (right === COMMIT_FILE_DIRECTORY_ROOT) return 1;
@@ -100,13 +114,14 @@ export function listCommitFileExtensions(files) {
   });
 }
 
-export function filterCommitFilesByDirectory(files, directory) {
+export function filterCommitFilesByDirectory(files, directory, includeSubdirectories) {
   if (typeof directory !== "string" || directory.length === 0) {
     throw new RangeError(`Unknown commit file directory: ${directory}`);
   }
-  if (directory === COMMIT_FILE_DIRECTORY_ALL) return [...files];
-  // A rename has two displayed paths, so either actual directory can match.
-  return files.filter((file) => commitFilePaths(file).some((path) => pathDirectory(path) === directory));
+  if (directory === COMMIT_FILE_DIRECTORY_ALL || (includeSubdirectories && directory === COMMIT_FILE_DIRECTORY_ROOT)) return [...files];
+  return files.filter((file) => commitFilePaths(file).some((path) =>
+    includeSubdirectories ? path.startsWith(`${directory}/`) : pathDirectory(path) === directory,
+  ));
 }
 
 export function filterCommitFilesByExtension(files, extension) {

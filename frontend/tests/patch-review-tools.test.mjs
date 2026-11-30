@@ -29,9 +29,46 @@ test('classifies parsed sections from explicit text and binary evidence', () => 
     '++merged',
   ].join('\n'));
   assert.deepEqual(sections.map(({ section }) => classifyPatchSection(section)), ['text', 'binary', 'other', 'text']);
-  assert.deepEqual(filterPatchReviewEntries(sections, 'text').map(({ index }) => index), [0, 3]);
-  assert.deepEqual(filterPatchReviewEntries(sections, 'binary').map(({ index }) => index), [1]);
-  assert.equal(filterPatchReviewEntries(sections, 'all').length, 4);
+  assert.deepEqual(filterPatchReviewEntries(sections, 'text', true).map(({ index }) => index), [0, 3]);
+  assert.deepEqual(filterPatchReviewEntries(sections, 'binary', true).map(({ index }) => index), [1]);
+  assert.equal(filterPatchReviewEntries(sections, 'all', true).length, 4);
+});
+
+test('metadata filter requires a file change header without a text or binary change', () => {
+  const sections = entries([
+    'diff --git a/empty b/empty',
+    'new file mode 100644',
+    'diff --git a/old b/new',
+    'similarity index 100%',
+    'rename from old',
+    'rename to new',
+    'diff --git a/script b/script',
+    'old mode 100644',
+    'new mode 100755',
+    'diff --git a/text b/text',
+    'new file mode 100644',
+    '@@ -0,0 +1 @@',
+    '+new',
+    'diff --git a/image b/image',
+    'new file mode 100644',
+    'Binary files /dev/null and b/image differ',
+    'diff --git a/header b/header',
+    'index 1234567..89abcde 100644',
+  ].join('\n'));
+  assert.deepEqual(filterPatchReviewEntries(sections, 'metadata', true).map(({ index }) => index), [0, 1, 2]);
+});
+
+test('metadata filter excludes the final file when the patch is incomplete', () => {
+  const sections = entries([
+    'diff --git a/script b/script',
+    'old mode 100644',
+    'new mode 100755',
+    'diff --git a/added b/added',
+    'new file mode 100644',
+  ].join('\n'));
+  assert.deepEqual(filterPatchReviewEntries(sections, 'metadata', false).map(({ index }) => index), [0]);
+  assert.deepEqual(filterPatchReviewEntries(sections, 'metadata', true).map(({ index }) => index), [0, 1]);
+  assert.deepEqual(filterPatchReviewEntries(sections, 'all', false).map(({ index }) => index), [0, 1]);
 });
 
 test('sorts by path or total changed lines while retaining original indexes', () => {

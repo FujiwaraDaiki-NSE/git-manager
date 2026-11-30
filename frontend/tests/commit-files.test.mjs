@@ -7,6 +7,7 @@ import {
   COMMIT_FILE_DIRECTORY_ROOT,
   COMMIT_FILE_EXTENSION_NONE,
   buildCommitFileDiffCommand,
+  buildCommitFilesDiffCommand,
   buildCommitFilesPathList,
   buildCommitFilesTsv,
   commitFileDirectory,
@@ -49,6 +50,18 @@ test("file diff commands reject replacement characters in either path", () => {
   }
 });
 
+test("selected files share one diff command with both sides of a rename", () => {
+  const hash = "5cd944291a922c2afd5bea0bfc051c73dc12f8bc";
+  const renamed = textFile("new's file.ts", 1, 1, "old.ts");
+  const other = textFile("src/app.ts", 2, 1);
+  assert.equal(
+    buildCommitFilesDiffCommand("/repo", hash, [other, renamed]),
+    `git -C '/repo' --literal-pathspecs show --format= --cc --no-ext-diff --no-textconv '${hash}' -- 'src/app.ts' 'old.ts' 'new'\\''s file.ts'`,
+  );
+  assert.equal(buildCommitFilesDiffCommand("/repo", hash, []), null);
+  assert.equal(buildCommitFilesDiffCommand("/repo", hash, [other, textFile("bad\uFFFD.ts", 1, 0)]), null);
+});
+
 test("path search includes both the current and renamed path", () => {
   const files = [textFile("src/new-name.ts", 3, 1, "src/old-name.ts"), textFile("README.md", 1, 0)];
   assert.deepEqual(searchCommitFiles(files, "OLD-NAME"), [files[0]]);
@@ -75,14 +88,14 @@ test("directory and extension filters use displayed paths, expose root, and clas
   assert.equal(commitFileExtension({ path: "trailing.", additions: 0, deletions: 0, binary: false }), null);
   assert.deepEqual(listCommitFileDirectories(files), [".", "legacy", "src", "src/lib"]);
   assert.deepEqual(listCommitFileExtensions(files), [COMMIT_FILE_EXTENSION_NONE, ".gz", ".js", ".local", ".ts"]);
-  assert.deepEqual(filterCommitFilesByDirectory(files, ".").map((file) => file.path), ["README", ".gitignore", ".env.local"]);
-  assert.deepEqual(filterCommitFilesByDirectory(files, "src").map((file) => file.path), ["src/app.TS", "src/new.ts"]);
-  assert.deepEqual(filterCommitFilesByDirectory(files, "legacy").map((file) => file.path), ["src/new.ts"]);
+  assert.deepEqual(filterCommitFilesByDirectory(files, ".", false).map((file) => file.path), ["README", ".gitignore", ".env.local"]);
+  assert.deepEqual(filterCommitFilesByDirectory(files, "src", false).map((file) => file.path), ["src/app.TS", "src/new.ts"]);
+  assert.deepEqual(filterCommitFilesByDirectory(files, "legacy", false).map((file) => file.path), ["src/new.ts"]);
   assert.deepEqual(filterCommitFilesByExtension(files, COMMIT_FILE_EXTENSION_NONE).map((file) => file.path), ["README", ".gitignore"]);
   assert.deepEqual(filterCommitFilesByExtension(files, ".TS").map((file) => file.path), ["src/app.TS", "src/new.ts"]);
   assert.deepEqual(filterCommitFilesByExtension(files, ".js").map((file) => file.path), ["src/new.ts"]);
   assert.equal(buildCommitFilesPathList([files[5], files[0]]), "src/new.ts\nREADME");
-  assert.throws(() => filterCommitFilesByDirectory(files, ""), RangeError);
+  assert.throws(() => filterCommitFilesByDirectory(files, "", false), RangeError);
   assert.throws(() => filterCommitFilesByExtension(files, "ts"), RangeError);
 });
 
@@ -153,8 +166,23 @@ test("TSV export escapes spreadsheet formulas, keeps rename data, and marks bina
 
 test("a directory literally named all can be filtered", () => {
   const rows = [{ path: "all/a.txt" }, { path: "src/b.txt" }];
-  assert.deepEqual(filterCommitFilesByDirectory(rows, "all"), [rows[0]]);
-  assert.deepEqual(filterCommitFilesByDirectory(rows, COMMIT_FILE_DIRECTORY_ALL), rows);
+  assert.deepEqual(filterCommitFilesByDirectory(rows, "all", false), [rows[0]]);
+  assert.deepEqual(filterCommitFilesByDirectory(rows, COMMIT_FILE_DIRECTORY_ALL, false), rows);
+});
+
+test("directory filters can include descendants of either path without matching sibling prefixes", () => {
+  const nested = textFile("backend/app/deep/current.py", 1, 0);
+  const moved = textFile("frontend/new.ts", 1, 1, "backend/tests/old.py");
+  const sibling = textFile("backend-other/app.py", 1, 0);
+  const rows = [nested, moved, sibling];
+
+  for (const directory of ["backend", "backend/app", "backend/tests"]) {
+    assert.ok(listCommitFileDirectories(rows).includes(directory));
+  }
+  assert.deepEqual(filterCommitFilesByDirectory(rows, "backend", false), []);
+  assert.deepEqual(filterCommitFilesByDirectory(rows, "backend", true), [nested, moved]);
+  assert.deepEqual(filterCommitFilesByDirectory(rows, "backend/app", true), [nested]);
+  assert.deepEqual(filterCommitFilesByDirectory(rows, COMMIT_FILE_DIRECTORY_ROOT, true), rows);
 });
 
 test("path scope and exclusions respect the selected side of renames", () => {

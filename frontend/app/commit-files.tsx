@@ -17,6 +17,7 @@ import {
   buildCommitFilesTsv,
   buildCommitFilesPathList,
   buildCommitFileDiffCommand,
+  buildCommitFilesDiffCommand,
   commitFileChangeVolume,
   countCommitFileKinds,
   displayCommitFileCount,
@@ -45,6 +46,7 @@ type CommitFilesProps = {
   downloadName: string;
   renderFileSource?: (file: Numstat) => ReactNode;
   fileDiffContext?: { repoPath: string; hash: string };
+  selectedFileDiffContext?: { repoPath: string; hash: string };
   fileHistoryContext?: { repoPath: string; hash: string };
 };
 
@@ -116,7 +118,7 @@ function FileVolume({ file }: { file: Numstat }) {
     : <span>計{volume.toLocaleString()}行</span>;
 }
 
-export default function CommitFiles({ files, downloadName, renderFileSource, fileDiffContext, fileHistoryContext }: CommitFilesProps) {
+export default function CommitFiles({ files, downloadName, renderFileSource, fileDiffContext, selectedFileDiffContext, fileHistoryContext }: CommitFilesProps) {
   const home = useSearchParams().get("home");
   const fileHistoryUrl = home === null ? "/project" : `/project?${new URLSearchParams({ home })}`;
   const [columns, setColumns] = usePreference("gitdash.commit-file-columns", [true, true, true], validColumns);
@@ -124,6 +126,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CommitFileFilter>("all");
   const [directory, setDirectory] = useState<string>(COMMIT_FILE_DIRECTORY_ALL);
+  const [includeSubdirectories, setIncludeSubdirectories] = useState(false);
   const [extension, setExtension] = useState<string>(COMMIT_FILE_EXTENSION_ALL);
   const [sort, setSort] = useState<CommitFileSort>("path");
   const [order, setOrder] = useState<CommitFileOrder>("asc");
@@ -144,8 +147,8 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
   const directoryOptions = useMemo(() => listCommitFileDirectories(files), [files]);
   const extensionOptions = useMemo(() => listCommitFileExtensions(files), [files]);
   const pathFilteredFiles = useMemo(
-    () => filterCommitFilesByExtension(filterCommitFilesByDirectory(searchedFiles, directory), extension),
-    [directory, extension, searchedFiles],
+    () => filterCommitFilesByExtension(filterCommitFilesByDirectory(searchedFiles, directory, includeSubdirectories), extension),
+    [directory, extension, includeSubdirectories, searchedFiles],
   );
   const kindCounts = useMemo(() => ({ ...countCommitFileKinds(pathFilteredFiles), unknown: filterCommitFiles(pathFilteredFiles, "unknown").length }), [pathFilteredFiles]);
   const visibleFiles = useMemo(
@@ -159,6 +162,9 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
   );
   const selectedFiles = useMemo(() => files.filter((file) => selected.has(commitFileIdentity(file))), [files, selected]);
   const selectedSummary = useMemo(() => summarizeCommitFiles(selectedFiles), [selectedFiles]);
+  const selectedDiffCommand = selectedFileDiffContext
+    ? buildCommitFilesDiffCommand(selectedFileDiffContext.repoPath, selectedFileDiffContext.hash, selectedFiles)
+    : null;
   const pageCount = Math.max(1, Math.ceil(visibleFiles.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const start = (currentPage - 1) * pageSize;
@@ -167,7 +173,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
     setSourceFile(null);
   }
   const hasFilters = query !== "" || excluded !== "" || scope !== "both" || minimum !== "" || change !== "all"
-    || filter !== "all" || directory !== COMMIT_FILE_DIRECTORY_ALL || extension !== COMMIT_FILE_EXTENSION_ALL;
+    || filter !== "all" || directory !== COMMIT_FILE_DIRECTORY_ALL || includeSubdirectories || extension !== COMMIT_FILE_EXTENSION_ALL;
 
   const toggleFile = (file: Numstat) => {
     const key = commitFileIdentity(file);
@@ -188,6 +194,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
     setPage(1);
     setFilter("all");
     setDirectory(COMMIT_FILE_DIRECTORY_ALL);
+    setIncludeSubdirectories(false);
     setExtension(COMMIT_FILE_EXTENSION_ALL);
   };
 
@@ -242,6 +249,10 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
             <option value={COMMIT_FILE_DIRECTORY_ALL}>すべて</option>
             {directoryOptions.map((item) => <option key={item} value={item}>{directoryLabel(item)}</option>)}
           </select>
+        </label>
+        <label>
+          <input type="checkbox" checked={includeSubdirectories} onChange={(event) => { setIncludeSubdirectories(event.target.checked); setPage(1); }} />
+          子ディレクトリを含む
         </label>
         <label className="commit-files-extension">
           <span>拡張子</span>
@@ -321,9 +332,9 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
       {directories.length > 0 && (
         <details className="commit-files-extra">
           <summary>ディレクトリ別の変更集計</summary>
-          <p>ディレクトリ条件を外した集計です。名前変更・コピーは変更元パスと現在のパスの両方を対象にします。</p>
+          <p>各ディレクトリ直下の集計です。名前変更・コピーは変更元パスと現在のパスの両方を対象にします。</p>
           <ul>{directories.map((item) => <li key={item.directory}>
-            <button className="subtle-button" type="button" onClick={() => { setDirectory(item.directory); setPage(1); }}>{directoryLabel(item.directory)}</button>
+            <button className="subtle-button" type="button" onClick={() => { setDirectory(item.directory); setIncludeSubdirectories(false); setPage(1); }}>{directoryLabel(item.directory)}</button>
             <span>{item.files} 件 · 既知の追加 +{item.additions} / 削除 −{item.deletions}{(item.unknownAdditions || item.unknownDeletions) && " · 不明を含む"}</span>
           </li>)}</ul>
         </details>
@@ -334,6 +345,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
           {selectedSummary.files > 0 && <>（追加 {selectedSummary.additions} 行{selectedSummary.unknownAdditions && "・不明あり"}、削除 {selectedSummary.deletions} 行{selectedSummary.unknownDeletions && "・不明あり"}{selectedSummary.binary > 0 && `、バイナリ ${selectedSummary.binary} 件`}）</>}
         </span>
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => exportFiles(selectedFiles, downloadName.replace(/\.tsv$/u, "-selected.tsv"))}>選択したファイルをTSVで保存</button>
+        {selectedDiffCommand !== null && <CopyButton value={selectedDiffCommand} label="選択したファイルの差分コマンドをコピー" />}
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => setSelected(new Set())}>選択を解除</button>
         {hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}
       </div>

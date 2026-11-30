@@ -9,8 +9,9 @@
 
 import { summarizePatchSection } from "./patch-tools.mjs";
 
-export const PATCH_REVIEW_FILE_KINDS = ["all", "text", "binary"];
+export const PATCH_REVIEW_FILE_KINDS = /** @type {const} */ (["all", "text", "binary", "metadata"]);
 export const PATCH_REVIEW_FILE_SORTS = ["original", "path", "changes"];
+const FILE_CHANGE_HEADER = /^(?:(?:old|new|new file|deleted file) mode [0-7]{6}(?:,[0-7]{6})*|mode [0-7]{6}(?:,[0-7]{6})*\.\.[0-7]{6}|(?:rename|copy) (?:from|to) .+)\r?$/;
 
 /**
  * @typedef {ReturnType<typeof import("./parse-patch.mjs").parsePatch>[number]} PatchReviewSection
@@ -38,12 +39,18 @@ export function classifyPatchSection(section) {
 /**
  * @param {PatchReviewEntry[]} entries
  * @param {string} kind
+ * @param {boolean} patchComplete
  * @returns {PatchReviewEntry[]}
  */
-export function filterPatchReviewEntries(entries, kind) {
+export function filterPatchReviewEntries(entries, kind, patchComplete) {
   assertEntries(entries);
   assertChoice(PATCH_REVIEW_FILE_KINDS, kind, "file kind");
   if (kind === "all") return [...entries];
+  if (kind === "metadata") {
+    const completeEntries = patchComplete ? entries : entries.slice(0, -1);
+    return completeEntries.filter(({ section }) => classifyPatchSection(section) === "other" &&
+      section.lines.some((line) => line.kind === "meta" && FILE_CHANGE_HEADER.test(line.text)));
+  }
   return entries.filter(({ section }) => classifyPatchSection(section) === kind);
 }
 
@@ -135,7 +142,7 @@ function assertEntries(entries) {
   }
 }
 
-/** @param {string[]} choices @param {string} value @param {string} label */
+/** @param {readonly string[]} choices @param {string} value @param {string} label */
 function assertChoice(choices, value, label) {
   if (!choices.includes(value)) throw new RangeError(`Unknown ${label}: ${value}`);
 }

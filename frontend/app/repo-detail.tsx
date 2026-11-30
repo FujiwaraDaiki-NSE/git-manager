@@ -476,8 +476,9 @@ export function CommitPane({
             downloadName={`${commit.hash}-files.tsv`}
             fileHistoryContext={{ repoPath, hash: commit.hash }}
             fileDiffContext={commit.patch_truncated ? { repoPath, hash: commit.hash } : undefined}
+            selectedFileDiffContext={{ repoPath, hash: commit.hash }}
           />
-          <PatchView key={`patch:${commit.hash}`} patch={commit.patch} />
+          <PatchView key={`patch:${commit.hash}`} patch={commit.patch} patchComplete={!commit.patch_truncated} />
           {commit.patch_truncated && (
             <div className="truncated" role="status">
               {truncationLabel(200)}

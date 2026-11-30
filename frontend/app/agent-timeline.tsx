@@ -49,6 +49,7 @@ import {
 } from "./agent-timeline-investigation-tools.mjs";
 import type { TimelineDecisionChange, TimelineFilterOptions } from "./agent-timeline-investigation-tools.mjs";
 import type { AgentEvent, AgentTask, ProjectResponse, ProjectSummary, Repo } from "./types";
+import { basename } from "./worktree-tools.mjs";
 import "./agent-timeline.css";
 
 type TimelineProject = ProjectSummary | ProjectResponse;
@@ -167,8 +168,8 @@ function currentStatus(task: AgentTask) {
   return agentStateLabel(agentTaskState(task));
 }
 
-function CurrentRow({ project, name, task, repos, oldDecision = false, acknowledged, onAcknowledge, onOpenHistory, now }: {
-  project: TimelineProject; name: string; task: AgentTask; repos: ReadonlyMap<string, Repo> | null; oldDecision?: boolean;
+function CurrentRow({ project, name, task, repos, group, acknowledged, onAcknowledge, onOpenHistory, now }: {
+  project: TimelineProject; name: string; task: AgentTask; repos: ReadonlyMap<string, Repo> | null; group: "oldDecision" | null;
   now: number; acknowledged: boolean; onAcknowledge: (task: AgentTask, acknowledged: boolean) => void;
   onOpenHistory: (location: HistoryLocation) => void;
 }) {
@@ -182,6 +183,7 @@ function CurrentRow({ project, name, task, repos, oldDecision = false, acknowled
   const canAcknowledge = reportKey !== null && identity !== null;
   const reportProjectId = task.project_id;
   const branch = task.branch;
+  const showBranchHistory = reportProjectId && branch;
   return (
     <li className={`agent-timeline-current-row status-${statusClass(agentTaskState(task))}${decision ? ` report-age-${freshness}` : ""}`}>
       <ProjectBranch project={project} name={name} report={task} repos={repos}>
@@ -189,7 +191,7 @@ function CurrentRow({ project, name, task, repos, oldDecision = false, acknowled
         <span className="agent-timeline-status-line"><span title={agentTaskState(task) === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined} className="agent-timeline-status">{currentStatus(task)}</span>{task.attention && <span className="agent-timeline-attention">注意: {agentStateLabel(task.attention)}</span>}</span>
         {decision && <span className={`agent-timeline-age age-${freshness}`}>{freshness === "old" ? "古い · 24時間以上" : freshness === "recent" ? "直近 · 24時間未満" : "報告時刻未取得"}</span>}
         <span className="agent-timeline-summary">{task.summary || "報告内容なし"}</span>
-        {oldDecision && <span className="agent-timeline-freshness">{relativeTime(task.occurred_at)}から（古い報告）</span>}
+        {group === "oldDecision" && <span className="agent-timeline-freshness">{relativeTime(task.occurred_at)}から（古い報告）</span>}
         <TimeValue value={task.occurred_at} />
       </ProjectBranch>
       {agentTaskState(task) === "waiting_for_user" && !task.decision?.question.trim() && <p className="agent-timeline-question-note">質問の記載なし</p>}
@@ -197,10 +199,10 @@ function CurrentRow({ project, name, task, repos, oldDecision = false, acknowled
       {location !== null && <p className="agent-timeline-report-path">
         報告時のパス <code>{worktree}</code>{location.note !== null && <span role="status">{location.note}</span>}
       </p>}
-      {decision && <div className="agent-timeline-card-actions">
-        {reportProjectId && branch && <button type="button" className="agent-timeline-pause" onClick={() => onOpenHistory({ projectId: reportProjectId, branch })}>このブランチの履歴</button>}
-        {reportProjectId && worktree && <button type="button" className="agent-timeline-pause" onClick={() => onOpenHistory({ projectId: reportProjectId, worktree })}>このworktreeの履歴</button>}
-        {canAcknowledge && <button id={reportKey === null ? undefined : `agent-ack-${encodeURIComponent(reportKey)}`} type="button" className="agent-timeline-pause" onClick={() => onAcknowledge(task, !acknowledged)}>{acknowledged ? "未確認に戻す" : "確認済みにする"}</button>}
+      {(decision || showBranchHistory) && <div className="agent-timeline-card-actions">
+        {showBranchHistory && <button type="button" className="agent-timeline-pause" onClick={() => onOpenHistory({ projectId: reportProjectId, branch })}>このブランチの履歴</button>}
+        {decision && reportProjectId && worktree && <button type="button" className="agent-timeline-pause" onClick={() => onOpenHistory({ projectId: reportProjectId, worktree })}>このworktreeの履歴</button>}
+        {decision && canAcknowledge && <button id={reportKey === null ? undefined : `agent-ack-${encodeURIComponent(reportKey)}`} type="button" className="agent-timeline-pause" onClick={() => onAcknowledge(task, !acknowledged)}>{acknowledged ? "未確認に戻す" : "確認済みにする"}</button>}
         {location?.command != null && <CopyButton value={location.command} label="worktreeへ移動するコマンドをコピー" />}
         {checkout && <p className="agent-timeline-checkout">
           報告時 <code>{branchLabel(branch)}</code> ／ 現在 <code>{branchLabel(checkout.branch)}</code>
@@ -252,6 +254,10 @@ function HistoryRow({ event, project, repos, decisionChanges, previousStatus }: 
         <span className="agent-timeline-summary">{historicalSummary(event)}</span>
         <TimeValue value={event.occurred_at} />
       </ProjectBranch>
+      {event.worktree && <details className="agent-timeline-history-worktree">
+        <summary>worktree <code>{basename(event.worktree)}</code></summary>
+        <code>{event.worktree}</code>
+      </details>}
       {event.decision != null && <details><summary>当時の判断依頼</summary><AgentDecisionDetails decision={event.decision} /></details>}
       {decisionChanges !== undefined && <details>
         <summary>前回の報告と比較</summary>
@@ -543,8 +549,8 @@ export default function AgentTimelineSidebar({
     });
     window.requestAnimationFrame(() => { document.getElementById("agent-timeline-history-title")?.focus(); });
   };
-  const renderCurrentRows = (rows: CurrentRow[], oldDecision = false) => (
-    <ul className="agent-timeline-list agent-timeline-current-list">{rows.map(({ project, task }) => <CurrentRow key={agentReportKey(task)} project={project} name={labelProject(project)} task={task} repos={reposLoading ? null : repos} oldDecision={oldDecision} acknowledged={isAcknowledged(task, acknowledgements)} onAcknowledge={acknowledge} onOpenHistory={openHistory} now={now} />)}</ul>
+  const renderCurrentRows = (rows: CurrentRow[], group: "oldDecision" | null) => (
+    <ul className="agent-timeline-list agent-timeline-current-list">{rows.map(({ project, task }) => <CurrentRow key={agentReportKey(task)} project={project} name={labelProject(project)} task={task} repos={reposLoading ? null : repos} group={group} acknowledged={isAcknowledged(task, acknowledgements)} onAcknowledge={acknowledge} onOpenHistory={openHistory} now={now} />)}</ul>
   );
   const decisionCount = AGENT_DECISION_STATUSES.reduce((sum, status) => sum + currentGroups.decisionCounts[status], 0);
   const { recent, old, unknown } = currentGroups.decision as Record<"recent" | "old" | "unknown", CurrentRow[]>;
@@ -656,22 +662,27 @@ export default function AgentTimelineSidebar({
                 </select></label>
                 <CopyButton value={decisionCopyText} label="未確認の判断待ちをコピー" />
               </div>}
-              {recentDecisions.length > 0 && <><h5>直近 · {recentDecisions.length}件</h5>{renderCurrentRows(recentDecisions)}</>}
-              {oldDecisions.length > 0 && <details className="agent-timeline-old-reports"><summary>古い判断待ち · {oldDecisions.length}件</summary><div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(oldDecisions, true)}>このグループを一括で確認済みにする</button><span>現在の絞り込みに一致する古い判断待ちが対象です。</span></div>{renderCurrentRows(oldDecisions, true)}</details>}
-              {unknown.length > 0 && <><h5>報告時刻未取得 · {unknown.length}件</h5>{renderCurrentRows(unknown)}</>}
+              {recentDecisions.length > 0 && <><h5>直近 · {recentDecisions.length}件</h5>{renderCurrentRows(recentDecisions, null)}</>}
+              {oldDecisions.length > 0 && <details className="agent-timeline-old-reports"><summary>古い判断待ち · {oldDecisions.length}件</summary><div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(oldDecisions, true)}>このグループを一括で確認済みにする</button><span>現在の絞り込みに一致する古い判断待ちが対象です。</span></div>{renderCurrentRows(oldDecisions, "oldDecision")}</details>}
+              {unknown.length > 0 && <><h5>報告時刻未取得 · {unknown.length}件</h5>{renderCurrentRows(unknown, null)}</>}
             </div>
-            {acknowledgedRows.length > 0 && <details className="agent-timeline-acknowledged"><summary id="agent-acknowledged-summary">確認済み · {acknowledgedRows.length}件</summary><div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(acknowledgedRows, false)}>このグループを一括で未確認に戻す</button><span>現在の絞り込みに一致する確認済みの報告が対象です。</span></div>{renderCurrentRows(acknowledgedRows)}</details>}
-            <div className="agent-timeline-current-group"><h4>実行中として報告 · {currentGroups.active.length}件</h4>{renderCurrentRows(currentGroups.active)}</div>
-            {currentGroups.finished.length > 0 && <div className="agent-timeline-current-group"><h4>直近の完了・中断 · {currentGroups.finished.length}件</h4>{renderCurrentRows(currentGroups.finished)}</div>}
-            {currentGroups.old.length > 0 && <details className="agent-timeline-old-reports"><summary>古い報告 · {currentGroups.old.length}件</summary>{renderCurrentRows(currentGroups.old)}</details>}
-            {currentGroups.unknown.length > 0 && <div className="agent-timeline-current-group"><h4>報告時刻未取得 · {currentGroups.unknown.length}件</h4>{renderCurrentRows(currentGroups.unknown)}</div>}
+            {acknowledgedRows.length > 0 && <details className="agent-timeline-acknowledged"><summary id="agent-acknowledged-summary">確認済み · {acknowledgedRows.length}件</summary><div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(acknowledgedRows, false)}>このグループを一括で未確認に戻す</button><span>現在の絞り込みに一致する確認済みの報告が対象です。</span></div>{renderCurrentRows(acknowledgedRows, null)}</details>}
+            <div className="agent-timeline-current-group"><h4>実行中として報告 · {currentGroups.active.length}件</h4>{renderCurrentRows(currentGroups.active, null)}</div>
+            {currentGroups.finished.length > 0 && <div className="agent-timeline-current-group"><h4>直近の完了・中断 · {currentGroups.finished.length}件</h4>{renderCurrentRows(currentGroups.finished, null)}</div>}
+            {currentGroups.old.length > 0 && <details className="agent-timeline-old-reports"><summary>古い報告 · {currentGroups.old.length}件</summary>{renderCurrentRows(currentGroups.old, null)}</details>}
+            {currentGroups.unknown.length > 0 && <div className="agent-timeline-current-group"><h4>報告時刻未取得 · {currentGroups.unknown.length}件</h4>{renderCurrentRows(currentGroups.unknown, null)}</div>}
           </>}
         </section>
 
         <section className="agent-timeline-history" aria-labelledby="agent-timeline-history-title">
           <div className="agent-timeline-section-heading"><h3 id="agent-timeline-history-title" tabIndex={-1}>履歴{historyLocation !== null && <span title={historyLocation.projectId}> · {projectLabel(projectById.get(historyLocation.projectId), historyLocation.projectId)} · {"branch" in historyLocation ? historyLocation.branch : <code>{historyLocation.worktree}</code>}</span>}</h3><span>{history.length} / {events.length}件</span></div>
           {historyLocation !== null && <button type="button" className="agent-timeline-pause" onClick={() => openHistory(null)}>{"branch" in historyLocation ? "ブランチ条件を解除" : "worktree条件を解除"}</button>}
-          <p className="agent-timeline-caption">取得済みイベントだけを表示します。ライフサイクルは状態報告と区別しています。</p>
+          <p className="agent-timeline-caption">
+            {historyLocation === null
+              ? "全体の履歴を新しいものから読み込みます。"
+              : "branch" in historyLocation ? "このブランチの履歴を取得します。" : "このworktreeの履歴を取得します。"}
+            検索・日付などの条件は、読み込んだ履歴に適用します。ライフサイクルは状態報告と区別しています。
+          </p>
           {historyDetails.dateWindow.error && <p className="agent-timeline-empty agent-timeline-error" role="alert">{historyDetails.dateWindow.error}</p>}
           {history.length === 0 && initialHistoryLoading && events.length === 0 && <p className="agent-timeline-empty" role="status">履歴を取得中…</p>}
           {(scopedHistory !== null || history.length === 0) && !initialHistoryLoading && initialHistoryError && <p className="agent-timeline-empty agent-timeline-error" role="alert">履歴を取得できませんでした。</p>}

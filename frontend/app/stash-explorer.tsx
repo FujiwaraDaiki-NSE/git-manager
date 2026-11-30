@@ -191,7 +191,7 @@ function StashPartView({
         <>
           <CommitFiles key={`${hash}-${kind}-files`} files={part.files} downloadName={`stash-${hash}-${kind}-files.tsv`} />
           <div className="stash-explorer-patch">
-            <PatchView key={`${hash}-${kind}-patch`} patch={part.patch} />
+            <PatchView key={`${hash}-${kind}-patch`} patch={part.patch} patchComplete={!part.patch_truncated} />
             {part.patch_truncated && (
               <p className="stash-explorer-note" role="status">
                 差分が大きいため、一部を省略しています。全体は上の確認コマンドをターミナルで実行してください。

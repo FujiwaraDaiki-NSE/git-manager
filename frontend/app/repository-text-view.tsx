@@ -9,6 +9,7 @@ import {
   parseRepositoryLineNumber,
   repositoryTextBlameRangeError,
   repositoryTextLineAtOffset,
+  repositoryTextMatchRows,
   repositoryTextRange,
   REPOSITORY_TEXT_PAGE_LINES,
   splitRepositoryText,
@@ -112,6 +113,7 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
   const activeMarkRef = useRef<HTMLElement | null>(null);
 
   const matches = useMemo(() => findRepositoryTextMatches(text, searchQuery, caseSensitive), [caseSensitive, text, searchQuery]);
+  const matchRows = useMemo(() => repositoryTextMatchRows(lines, matches), [lines, matches]);
   const lineNumber = lines.length;
   const visibleStart = lineWindow.start;
   const visibleEnd = Math.min(lineWindow.end, lineNumber);
@@ -147,13 +149,16 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
     setPendingNavigation(null);
   }, [pendingNavigation, visibleStart, visibleEnd]);
 
-  const navigateMatch = (direction: 1 | -1) => {
-    if (matches.length === 0) return;
-    const next = (activeMatchIndex + direction + matches.length) % matches.length;
-    if (next === activeMatchIndex && activeMatchLine !== null) {
+  const goToMatch = (index: number) => {
+    if (index === activeMatchIndex && activeMatchLine !== null) {
       setPendingNavigation({ line: activeMatchLine, kind: "search" });
     }
-    setActiveMatchIndex(next);
+    setActiveMatchIndex(index);
+  };
+
+  const navigateMatch = (direction: 1 | -1) => {
+    if (matches.length === 0) return;
+    goToMatch((activeMatchIndex + direction + matches.length) % matches.length);
     searchRef.current?.focus();
   };
 
@@ -162,7 +167,9 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
     setPendingNavigation({ line: goToLineNumber, kind: "line" });
   };
 
-  if (lines.length === 0) return <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト"><p className="repository-text-empty">表示できる本文はありません。</p></section>;
+  if (lines.length === 0) {
+    return <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト"><p className="repository-text-empty">{!truncated && blobSize === 0 ? "空のファイルです。" : "表示できる本文はありません。"}</p></section>;
+  }
 
   return (
     <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト">
@@ -182,6 +189,14 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
           setActiveMatchIndex(0);
         }}>大文字・小文字を区別</button>
         <span className="repository-text-search-status" role="status" aria-live="polite">{searchQuery === "" ? "本文を検索できます" : matches.length === 0 ? "一致する文字列はありません" : `${activeMatchIndex + 1} / ${matches.length} 件`}</span>
+        <select className="repository-text-match-rows" aria-label="一致行へ移動" aria-controls={resultsId} disabled={matchRows.length === 0} value="" onChange={(event) => {
+          if (event.target.value !== "") goToMatch(Number(event.target.value));
+        }}>
+          <option value="" disabled>一致行へ移動</option>
+          {matchRows.map(({ lineNumber, matchIndex, excerpt }) => (
+            <option key={lineNumber} value={matchIndex}>{lineNumber}行目 · {excerpt}</option>
+          ))}
+        </select>
       </div>
       {searchedBytes !== null && <p className="repository-text-truncated" role="status">取得上限により、本文検索は先頭の取得済み {searchedBytes.toLocaleString()} バイトが対象です。</p>}
 
@@ -213,9 +228,13 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
       <div id={resultsId} className={`repository-text-code${wrap ? " is-wrapped" : ""}`} role="region" aria-label="行番号付きの本文" tabIndex={0}>
         {visibleLines.map((line) => {
           const matchesForLine = matchesByLine.get(line.number) ?? [];
+          const inRange = range !== null && line.number >= range.start && line.number <= range.end;
           return <div
             className="repository-text-line"
             data-line-number={line.number}
+            data-range-selected={inRange || undefined}
+            data-range-start={range?.start === line.number || undefined}
+            data-range-end={range?.end === line.number || undefined}
             key={line.number}
             ref={(node) => { if (node) lineRefs.current.set(line.number, node); else lineRefs.current.delete(line.number); }}
             tabIndex={-1}

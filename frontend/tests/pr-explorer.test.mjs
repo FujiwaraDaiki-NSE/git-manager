@@ -51,7 +51,7 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、ブラ
   const open = { status: "available", checked_at: null, pulls };
   let trackedOnly = false;
   function render(branchRows, query = "") {
-    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }]];
+    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}]];
     try {
       const [component] = exports.default({ project: { github: { open }, branch_rows: branchRows } }).props.children;
       return component.type(component.props);
@@ -153,7 +153,7 @@ test("オープンPRを番号・題名・作成元で絞り込み、検索を空
     { number: 34, title: "設定を追加", headRepository: "bob/tool", headRefName: "shared" },
     { number: 56, title: "README", headRepository: null, headRefName: "docs" },
   ];
-  const find = (query) => prTools.filterOpenPullRequests(pulls, { query, target: "", excludeDraft: false }).map(({ number }) => number);
+  const find = (query) => prTools.filterOpenPullRequests(pulls, { query, target: "", excludeDraft: false, review: "", ci: "" }).map(({ number }) => number);
   assert.deepEqual(find("12"), [12]);
   assert.deepEqual(find("#34"), [34]);
   assert.deepEqual(find(" FIX "), [12]);
@@ -174,7 +174,7 @@ test("オープンPRの取り込み先は完全一致で判定し、Draft除外�
     { ...ready, number: 4, baseRefName: "Develop" },
     { ...ready, number: 5, title: "README", headRefName: "docs" },
   ];
-  const find = (options) => prTools.filterOpenPullRequests(pulls, options).map(({ number }) => number);
+  const find = (options) => prTools.filterOpenPullRequests(pulls, { review: "", ci: "", ...options }).map(({ number }) => number);
   assert.deepEqual(find({ query: "", target: "develop", excludeDraft: false }), [1, 2, 5]);
   assert.deepEqual(find({ query: "", target: "", excludeDraft: true }), [1, 3, 4, 5]);
   assert.deepEqual(find({ query: "timeout", target: "develop", excludeDraft: true }), [1]);

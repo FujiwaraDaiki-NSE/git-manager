@@ -11,9 +11,12 @@ import {
   filterOpenPullRequests,
   limitedMergedPullRequestCoverage,
   localCalendarDate,
+  openPullRequestCiOptions,
   openPullRequestLocalLanes,
+  openPullRequestReviewOptions,
   openPullRequestStatusLabels,
   openPullRequestsNeedingAttention,
+  openPullRequestsToMarkdown,
   openPullRequestSource,
   pullRequestsToCsv,
   targetBranchName,
@@ -36,6 +39,7 @@ type PullRequestRecord = {
 };
 
 const githubPendingTitle = "GitHubに照会中";
+const openPullRequestCopyLabel = "表示中のPRをMarkdownでコピー";
 
 const rangeOptions: { id: PrRange; label: string }[] = [
   { id: "7", label: "7日" },
@@ -89,10 +93,12 @@ function OpenPullRequestAttention({ open, branchRows }: {
   const [target, setTarget] = useState("");
   const [excludeDraft, setExcludeDraft] = useState(false);
   const [trackedOnly, setTrackedOnly] = useState(false);
+  const [reviewFilter, setReviewFilter] = useState("");
+  const [ciFilter, setCiFilter] = useState("");
   const searchParams = useSearchParams();
   const pulls = open?.status === "available" ? Array.from(new Map(open.pulls.map((pr) => [pr.number, pr])).values()) : [];
   const targets = [...new Set(pulls.map((pr) => pr.baseRefName))].sort();
-  let filtered = filterOpenPullRequests(pulls, { query, target, excludeDraft });
+  let filtered = filterOpenPullRequests(pulls, { query, target, excludeDraft, review: reviewFilter, ci: ciFilter });
   if (trackedOnly && branchRows !== null) {
     const trackedNumbers = new Set<number>();
     for (const row of branchRows) {
@@ -166,8 +172,27 @@ function OpenPullRequestAttention({ open, branchRows }: {
                       {targets.map((name) => <option key={name} value={name}>{name}</option>)}
                     </select>
                   </label>
+                  <label className="pr-explorer-select">
+                    <span>レビュー状態</span>
+                    <select value={reviewFilter} onChange={(event) => setReviewFilter(event.target.value)}>
+                      <option value="">すべてのレビュー状態</option>
+                      {Object.entries(openPullRequestReviewOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label className="pr-explorer-select">
+                    <span>CI状態</span>
+                    <select value={ciFilter} onChange={(event) => setCiFilter(event.target.value)}>
+                      <option value="">すべてのCI状態</option>
+                      {Object.entries(openPullRequestCiOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
                   <label><input type="checkbox" checked={excludeDraft} onChange={(event) => setExcludeDraft(event.target.checked)} /> Draftを除く</label>
                   <label><input type="checkbox" checked={trackedOnly && branchRows !== null} disabled={branchRows === null} onChange={(event) => setTrackedOnly(event.target.checked)} /> ローカル追跡ブランチあり</label>
+                  <div className="pr-explorer-copy-urls">
+                    {filtered.length > 0
+                      ? <CopyButton value={openPullRequestsToMarkdown(filtered)} label={openPullRequestCopyLabel} />
+                      : <button className="copy-button" type="button" disabled>{openPullRequestCopyLabel}</button>}
+                  </div>
                 </div>
                 {branchRows === null && <p className="pr-explorer-inline-note" role="status">ブランチ行が未取得のため、ローカル追跡ブランチの有無を判定できません。</p>}
                 <p className="pr-explorer-inline-note" role="status">{filtered.length} / {result.pulls.length} 件表示</p>
@@ -246,6 +271,36 @@ function PullRequestCard({ record, onOpenCommit }: { record: PullRequestRecord; 
       </article>
     </li>
   );
+}
+
+function PullRequestTimeline({ records, sort, onOpenCommit }: {
+  records: PullRequestRecord[];
+  sort: PrSort;
+  onOpenCommit: OpenCommit;
+}) {
+  const groups = new Map<string | null, PullRequestRecord[]>();
+  for (const record of records) {
+    const date = sort === "number" ? null : localCalendarDate(record.merged_at);
+    const group = groups.get(date);
+    if (group === undefined) groups.set(date, [record]);
+    else group.push(record);
+  }
+
+  return <div>
+    {[...groups].map(([date, group]) => (
+      <div key={date === null ? "undated" : date}>
+        {sort !== "number" && (
+          <h5 className="pr-explorer-day-heading">
+            {date === null ? "マージ日未取得" : <time dateTime={date}>{date}</time>}
+            <span>{group.length}件</span>
+          </h5>
+        )}
+        <ol className="pr-explorer-timeline">
+          {group.map((record) => <PullRequestCard key={record.url} record={record} onOpenCommit={onOpenCommit} />)}
+        </ol>
+      </div>
+    ))}
+  </div>;
 }
 
 function PullRequestTable({ records, onOpenCommit }: { records: PullRequestRecord[]; onOpenCommit: OpenCommit }) {
@@ -436,13 +491,9 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
       </div>
 
       {!branchRowsAvailable ? null : model.filtered.length ? (
-        view === "table" ? <PullRequestTable records={model.filtered} onOpenCommit={openCommit} /> : (
-          <ol className="pr-explorer-timeline">
-            {model.filtered.map((record: PullRequestRecord, index: number) => (
-              <PullRequestCard key={`${record.url}:${record.number}:${index}`} record={record} onOpenCommit={openCommit} />
-            ))}
-          </ol>
-        )
+        view === "table"
+          ? <PullRequestTable records={model.filtered} onOpenCommit={openCommit} />
+          : <PullRequestTimeline records={model.filtered} sort={sort} onOpenCommit={openCommit} />
       ) : githubStatus !== "available" ? (
         <div className="pr-explorer-empty" role="status">
           <strong>確認できるPR記録はありません</strong>

@@ -5,6 +5,7 @@
  */
 
 import { agentTaskState } from "./agent-overview.mjs";
+import { AGENT_DECISION_STATUSES } from "./agent-timeline-tools.mjs";
 
 export const WORKTREE_STATE_FILTERS = Object.freeze(/** @type {const} */ ([
   "all",
@@ -74,6 +75,56 @@ export const WORKTREE_HEAD_FILTER_LABELS = Object.freeze({
   all: "すべて",
   duplicate: "同じHEADのみ",
 });
+
+export const WORKTREE_DEFAULT_FILTERS = Object.freeze({
+  query: "",
+  state: "all",
+  health: "all",
+  sync: "all",
+  branch: "all",
+  upstream: "all",
+  head: "all",
+  agent: "all",
+  minAhead: "",
+  minBehind: "",
+});
+
+/** @type {Array<[string, keyof typeof WORKTREE_DEFAULT_FILTERS, (value: string) => boolean]>} */
+export const worktreeUrlFilters = [
+  ["worktreeQuery", "query", () => true],
+  ["worktreeState", "state", (value) => WORKTREE_STATE_FILTERS.includes(value)],
+  ["worktreeHealth", "health", (value) => WORKTREE_HEALTH_FILTERS.includes(value)],
+  ["worktreeSync", "sync", (value) => WORKTREE_SYNC_FILTERS.includes(value)],
+  ["worktreeBranch", "branch", (value) => /^(all|detached|unknown|branch:\S+)$/u.test(value)],
+  ["worktreeUpstream", "upstream", (value) => /^(all|no-upstream|unknown|upstream:\S+)$/u.test(value)],
+  ["worktreeHead", "head", (value) => Object.hasOwn(WORKTREE_HEAD_FILTER_LABELS, value)],
+  ["worktreeAgent", "agent", (value) => value === "all" || value === "decision"],
+  ["worktreeMinAhead", "minAhead", (value) => parseWorktreeSyncThreshold(value).valid],
+  ["worktreeMinBehind", "minBehind", (value) => parseWorktreeSyncThreshold(value).valid],
+];
+
+export function parseWorktreeUrl(search) {
+  const params = new URLSearchParams(search);
+  const filters = { ...WORKTREE_DEFAULT_FILTERS };
+  const invalidParams = [];
+  for (const [param, key, isValid] of worktreeUrlFilters) {
+    const values = params.getAll(param);
+    if (values.length === 0) continue;
+    if (values.length !== 1 || !isValid(values[0])) invalidParams.push(param);
+    else filters[key] = values[0];
+  }
+  return { filters, invalidParams };
+}
+
+export function buildWorktreeShareUrl(href, projectPath, filters) {
+  const url = new URL(href);
+  url.search = new URLSearchParams({ path: projectPath, tab: "info" }).toString();
+  for (const [param, key] of worktreeUrlFilters) {
+    if (filters[key] !== WORKTREE_DEFAULT_FILTERS[key]) url.searchParams.set(param, filters[key]);
+  }
+  url.hash = "worktree-explorer-title";
+  return url.href;
+}
 
 /** Return the final path component without making a platform-specific API call. */
 export function basename(value) {
@@ -385,7 +436,8 @@ export function filterWorktreeInventory(rows, options) {
   const branch = options.branch;
   const upstream = options.upstream;
   const head = options.head;
-  const duplicateHeads = duplicateWorktreeHeadKeys(rows);
+  const duplicateHeads = head === "duplicate" ? duplicateWorktreeHeadKeys(rows) : new Set();
+  const agent = options.agent;
   const minAhead = options.minAhead;
   const minBehind = options.minBehind;
   return rows.filter((row) => (
@@ -396,6 +448,7 @@ export function filterWorktreeInventory(rows, options) {
     && worktreeBranchMatches(row, branch)
     && worktreeUpstreamMatches(row, upstream)
     && worktreeHeadMatches(row, head, duplicateHeads)
+    && (agent === "all" || (agent === "decision" && AGENT_DECISION_STATUSES.includes(worktreeAgentReport(row)?.status)))
     && worktreeSyncThresholdsMatch(row, minAhead, minBehind)
   ));
 }

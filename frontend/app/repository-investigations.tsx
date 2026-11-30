@@ -41,7 +41,7 @@ function Detail({ path, hash, searchCommit }: { path: string; hash: string; sear
     </p>}
     {data && <p className="tag-explorer-note">{data.subject}</p>}
     {searchCommit?.body?.trim() && <p className="tag-explorer-note repository-investigation-commit-body">{searchCommit.body}</p>}
-    {error && <p className="tag-explorer-error" role="alert">{error}</p>}{!data && !error && <p className="tag-explorer-state" role="status">取得中…</p>}{data && <><CommitFiles files={data.files} downloadName={`${hash}.tsv`} /><PatchView patch={data.patch} />{data.patch_truncated && <p className="tag-explorer-note">パッチは一部省略されています。</p>}</>}
+    {error && <p className="tag-explorer-error" role="alert">{error}</p>}{!data && !error && <p className="tag-explorer-state" role="status">取得中…</p>}{data && <><CommitFiles files={data.files} downloadName={`${hash}.tsv`} selectedFileDiffContext={{ repoPath: path, hash: data.hash }} /><PatchView patch={data.patch} patchComplete={!data.patch_truncated} />{data.patch_truncated && <p className="tag-explorer-note">パッチは一部省略されています。</p>}</>}
   </section>;
 }
 type InvestigationProps = { path: string } & (

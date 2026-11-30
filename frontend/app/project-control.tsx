@@ -834,7 +834,7 @@ function CommitDetail({
           fileHistoryContext={{ repoPath: path, hash: detail.hash }}
           fileDiffContext={detail.patch_truncated && path ? { repoPath: path, hash: detail.hash } : undefined}
         />
-        <PatchView key={`patch:${detail.hash}`} patch={detail.patch} />
+        <PatchView key={`patch:${detail.hash}`} patch={detail.patch} patchComplete={!detail.patch_truncated} />
         {detail.patch_truncated && <p className="inline-note" role="status">差分が大きいため、一部を省略しています。全体は <code>git show {hash}</code> で確認できます。</p>}
       </>}
       {lane?.path && <button className="secondary-action" type="button" onClick={() => onOpenGit(lane)}>このレーンの Git 詳細</button>}

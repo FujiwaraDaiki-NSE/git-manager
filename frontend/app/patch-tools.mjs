@@ -5,7 +5,7 @@
  * for a lossless per-file copy.
  */
 
-/** @typedef {{ text: string, kind: string, oldLine: number | null, newLine: number | null }} PatchLine */
+/** @typedef {ReturnType<typeof import("./parse-patch.mjs").parsePatch>[number]["lines"][number]} PatchLine */
 /** @typedef {{ title: string, lines: PatchLine[] }} PatchSection */
 /** @typedef {{ sectionIndex: number, lineIndex: number, offset: number, length: number, id: string }} PatchMatch */
 
@@ -40,6 +40,19 @@ export function splitPatchByFile(patch) {
 }
 
 /**
+ * @param {string} rawSection
+ * @param {PatchSection} section
+ * @param {number} hunkLineIndex
+ */
+export function buildHunkCopy(rawSection, section, hunkLineIndex) {
+  const nextHunk = section.lines.findIndex((line, index) => index > hunkLineIndex && line.kind === "hunk");
+  const rawLines = rawSection.split("\n");
+  const end = nextHunk === -1 ? rawLines.length : nextHunk;
+  const hunk = rawLines.slice(hunkLineIndex, end).join("\n");
+  return `${section.title}\n${hunk}${nextHunk === -1 ? "" : "\n"}`;
+}
+
+/**
  * @param {PatchSection} section
  * @returns {{ additions: number, deletions: number, binary: boolean, hasTextLines: boolean, hasCombinedHunk: boolean }}
  */
@@ -60,7 +73,7 @@ export function summarizePatchSection(section) {
 }
 
 /**
- * Keep hunk headers and metadata while removing ordinary context lines.
+ * Keep hunk headers and metadata while removing context lines.
  * The original line objects, including their old/new line numbers, are kept.
  *
  * @param {PatchLine[]} lines
@@ -68,7 +81,12 @@ export function summarizePatchSection(section) {
  * @returns {PatchLine[]}
  */
 export function selectPatchLines(lines, changedOnly) {
-  return changedOnly ? lines.filter((line) => line.kind !== "context") : lines;
+  return changedOnly ? lines.filter((line) => !isContextLine(line)) : lines;
+}
+
+/** @param {PatchLine} line */
+function isContextLine(line) {
+  return line.kind === "context" || line.kind === "combined-context";
 }
 
 /** Keep source indexes attached to rows through filtering and pagination.
@@ -78,7 +96,7 @@ export function selectPatchLines(lines, changedOnly) {
 export function selectPatchRows(lines, changedOnly) {
   const rows = [];
   lines.forEach((line, lineIndex) => {
-    if (!changedOnly || line.kind !== "context") rows.push({ line, lineIndex });
+    if (!changedOnly || !isContextLine(line)) rows.push({ line, lineIndex });
   });
   return rows;
 }
@@ -109,20 +127,15 @@ export function findPatchMatches(sections, query, options) {
   const matches = [];
   sections.forEach((section, sectionIndex) => {
     if (allowed !== null && !allowed.has(sectionIndex)) return;
-    let combinedParents = 0;
     for (let lineIndex = 0; lineIndex < section.lines.length; lineIndex += 1) {
       const line = section.lines[lineIndex];
-      if (line.kind === "hunk") {
-        const marker = line.text.match(/^(@{3,}) /);
-        combinedParents = marker === null ? 0 : marker[1].length - 1;
-      }
-      if (changedOnly && line.kind === "context") continue;
+      if (changedOnly && isContextLine(line)) continue;
       if ((lineKind === "addition" || lineKind === "deletion") && line.kind !== lineKind) {
-        if (line.kind !== "meta" || combinedParents === 0) continue;
-        const prefix = line.text.slice(0, combinedParents);
+        if (line.kind !== "meta" || line.prefixLength <= 1) continue;
+        const prefix = line.text.slice(0, line.prefixLength);
         const columns = lineKind === "addition" ? /^[+ ]+$/ : /^[- ]+$/;
         const marker = lineKind === "addition" ? "+" : "-";
-        if (prefix.length !== combinedParents || !columns.test(prefix) || !prefix.includes(marker)) continue;
+        if (!columns.test(prefix) || !prefix.includes(marker)) continue;
       }
       pattern.lastIndex = 0;
       let occurrence;

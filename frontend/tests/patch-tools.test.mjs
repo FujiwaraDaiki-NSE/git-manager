@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePatch } from '../app/parse-patch.mjs';
-import { findPatchMatches, selectPatchLines, splitPatchByFile, summarizePatchSection } from '../app/patch-tools.mjs';
+import { buildHunkCopy, findPatchMatches, selectPatchLines, selectPatchRows, splitPatchByFile, summarizePatchSection } from '../app/patch-tools.mjs';
 
 test('literal case-sensitive search keeps original Unicode offsets and regex punctuation', () => {
   const text = '+İ before Target target TARGET [a+b]';
@@ -36,6 +36,15 @@ test('per-file chunks preserve the original source, including preamble, CRLF, an
     'diff --git a/two.txt b/two.txt\r\nBinary files a/two.txt and b/two.txt differ',
   ]);
   assert.equal(splitPatchByFile(patch).join(''), patch);
+});
+
+test('copies only the selected hunk with its path and original line endings', () => {
+  const patch = 'diff --git a/a.txt b/a.txt\r\n@@ -1 +1 @@\r\n-old\r\n+first\r\n@@ -10,2 +10,2 @@\r\n context\r\n-old\r\n+second\r\n\\ No newline at end of file\r\ndiff --git a/b.txt b/b.txt\n@@ -1 +1 @@\n-old\n+third';
+  const sections = parsePatch(patch);
+  const [firstFile, secondFile] = splitPatchByFile(patch);
+  assert.equal(buildHunkCopy(firstFile, sections[0], 1), 'a.txt\n@@ -1 +1 @@\r\n-old\r\n+first\r\n');
+  assert.equal(buildHunkCopy(firstFile, sections[0], 4), 'a.txt\n@@ -10,2 +10,2 @@\r\n context\r\n-old\r\n+second\r\n\\ No newline at end of file\r\n');
+  assert.equal(buildHunkCopy(secondFile, sections[1], 1), 'b.txt\n@@ -1 +1 @@\n-old\n+third');
 });
 
 test('change summaries count parsed additions and deletions, excluding headers and binary text', () => {
@@ -107,10 +116,12 @@ test('combined hunk search classifies changes from the parent columns', () => {
   ].join('\n'));
   assert.deepEqual(findPatchMatches(sections, 'target', { lineKind: 'addition' }).map(({ id }) => id), ['0:6:2', '0:7:2', '1:2:3']);
   assert.deepEqual(findPatchMatches(sections, 'target', { lineKind: 'deletion' }).map(({ id }) => id), ['0:4:2', '0:5:2']);
+  assert.equal(findPatchMatches(sections, 'target', { changedOnly: false }).length, 6);
+  assert.deepEqual(findPatchMatches(sections, 'target', { changedOnly: true }).map(({ id }) => id), ['0:4:2', '0:5:2', '0:6:2', '0:7:2', '1:2:3']);
+  assert.deepEqual(selectPatchRows(sections[0].lines, true).map(({ lineIndex }) => lineIndex), [0, 1, 2, 3, 4, 5, 6, 7]);
 });
 
-test('source row indexes survive context removal and a page boundary', async () => {
-  const { selectPatchRows } = await import('../app/patch-tools.mjs');
+test('source row indexes survive context removal and a page boundary', () => {
   const lines = Array.from({ length: 650 }, (_, i) => ({ text: `+target ${i}`, kind: i % 2 ? 'addition' : 'context', oldLine: null, newLine: i + 1 }));
   const rows = selectPatchRows(lines, true);
   assert.equal(rows.length, 325);

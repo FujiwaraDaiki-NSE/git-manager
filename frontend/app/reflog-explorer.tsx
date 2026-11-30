@@ -135,7 +135,7 @@ function CommitDetailPane({ path, hash }: { path: string; hash: string }) {
             <time dateTime={detail.date || undefined}>{exactDate(detail.date)}</time>
           </div>
           <CommitFiles key={detail.hash} files={detail.files} downloadName={`${detail.hash}-files.tsv`} />
-          <PatchView key={detail.hash} patch={detail.patch} />
+          <PatchView key={detail.hash} patch={detail.patch} patchComplete={!detail.patch_truncated} />
           {detail.patch_truncated && <p className="reflog-explorer-note" role="status">差分が大きいため一部を省略しています。</p>}
         </>
       )}

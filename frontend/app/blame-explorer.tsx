@@ -168,7 +168,7 @@ function CommitDetailPane({
     {state === "ready" && detail && <>
       <div className="blame-commit-meta"><strong>{detail.subject || "件名未取得"}</strong><span>{detail.author || "author 未取得"}</span><time dateTime={detail.date || undefined}>{detail.date ? new Date(detail.date).toLocaleString("ja-JP") : "日時未取得"}</time></div>
       <CommitFiles key={detail.hash} files={detail.files} downloadName={`${detail.hash}-files.tsv`} />
-      <PatchView key={detail.hash} patch={detail.patch} />
+      <PatchView key={detail.hash} patch={detail.patch} patchComplete={!detail.patch_truncated} />
       {detail.patch_truncated && <p className="blame-note" role="status">差分が大きいため一部を省略しています。全体は <code>git show {hash}</code> で確認できます。</p>}
     </>}
   </section>;

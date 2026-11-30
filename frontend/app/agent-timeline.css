@@ -474,6 +474,13 @@
 .agent-timeline-question-note,
 .agent-timeline-report-path { color: var(--control-muted); font: 10px/1.5 var(--control-sans); margin: 0 10px 8px; overflow-wrap: anywhere; }
 .agent-timeline-report-path > code, .agent-timeline-report-path > span { display: block; }
+.agent-timeline-history-worktree {
+  color: var(--control-muted);
+  font: 10px/1.5 var(--control-sans);
+  margin: 0 10px 8px;
+  overflow-wrap: anywhere;
+}
+.agent-timeline-history-worktree > summary { cursor: pointer; }
 .agent-timeline-project-link:focus-visible { outline: 2px solid var(--control-blue); outline-offset: -2px; }
 .agent-timeline-card-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; padding: 0 10px 10px; }
 .agent-timeline-card-actions .copy-button { min-height: 28px; font-size: 10px; }

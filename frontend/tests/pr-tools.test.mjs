@@ -5,6 +5,7 @@ import {
   buildPullRequestExplorerData,
   collectMergedPullRequests,
   dedupePullRequests,
+  filterOpenPullRequests,
   filterPullRequests,
   filterPullRequestDetails,
   localCalendarDate,
@@ -12,6 +13,7 @@ import {
   openPullRequestLocalLanes,
   openPullRequestStatusLabels,
   openPullRequestsNeedingAttention,
+  openPullRequestsToMarkdown,
   pullRequestsToCsv,
   pullRequestDateRangeError,
   pullRequestUrlDetails,
@@ -248,6 +250,37 @@ test("オープンPRのレビュー・CI状態と欠損を区別する", () => {
       assert.deepEqual(openPullRequestStatusLabels({ reviewDecision, ciState }), { review, ci });
     }
   }
+});
+
+test("オープンPRのレビュー・CI条件を組み合わせて絞り込む", () => {
+  const ready = { baseRefName: "main", isDraft: false, reviewDecision: "REVIEW_REQUIRED", ciState: "SUCCESS" };
+  const pulls = [
+    ready,
+    { ...ready, ciState: "PENDING" },
+    { ...ready, reviewDecision: "APPROVED" },
+    { ...ready, isDraft: true },
+    { ...ready, baseRefName: "develop" },
+    { ...ready, reviewDecision: null, ciState: null },
+    { ...ready, reviewDecision: null, ciState: "PENDING" },
+    { ...ready, ciState: "ERROR" },
+    { ...ready, ciState: "FAILURE" },
+  ];
+  const options = { query: "", target: "main", excludeDraft: true, review: "REVIEW_REQUIRED", ci: "SUCCESS" };
+  assert.deepEqual(filterOpenPullRequests(pulls, options), [ready]);
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, review: "none", ci: "none" }), [pulls[5]]);
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, ci: "FAILURE" }), [pulls[7], pulls[8]]);
+  assert.throws(() => filterOpenPullRequests(pulls, { ...options, ci: undefined }), /provided explicitly/);
+});
+
+test("コピー用Markdownは渡された順に状態とリンクを出力し、PRごとに1行にまとめる", () => {
+  const pulls = [
+    pr(4, { title: "Fix [bug]\nwith *logs*", baseRefName: "release_1", reviewDecision: "REVIEW_REQUIRED", ciState: "SUCCESS" }),
+    pr(2, { title: "README", baseRefName: "main", reviewDecision: null, ciState: null, url: "javascript:alert(1)" }),
+  ];
+  assert.deepEqual(openPullRequestsToMarkdown(pulls).split("\n"), [
+    "- [#4](<https://github.com/example/repo/pull/4>) Fix \\[bug\\] with \\*logs\\* — 取り込み先 release\\_1 · レビュー待ち · CI 成功",
+    "- #2（リンク未取得） README — 取り込み先 main · レビュー情報なし · CI なし",
+  ]);
 });
 
 test("PR番号が対応付けられた行のローカルレーンをすべて返す", () => {

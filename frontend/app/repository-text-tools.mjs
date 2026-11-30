@@ -144,6 +144,25 @@ export function repositoryTextLineAtOffset(lines, offset) {
   return lines[low].number;
 }
 
+/** List the first match on each row, with an excerpt around that match. */
+export function repositoryTextMatchRows(lines, matches) {
+  const rows = [];
+  let previousLine = null;
+  for (let matchIndex = 0; matchIndex < matches.length && rows.length < REPOSITORY_TEXT_MAX_HIGHLIGHTS; matchIndex += 1) {
+    const match = matches[matchIndex];
+    if (previousLine !== null && match.offset < previousLine.rawEnd) continue;
+    const lineNumber = repositoryTextLineAtOffset(lines, match.offset);
+    if (lineNumber === null) break;
+    const line = lines[lineNumber - 1];
+    const start = Math.max(0, match.offset - line.start - 20);
+    const end = start + 80;
+    const excerpt = `${start > 0 ? "…" : ""}${line.text.slice(start, end)}${end < line.text.length ? "…" : ""}`;
+    rows.push({ lineNumber, matchIndex, excerpt });
+    previousLine = line;
+  }
+  return rows;
+}
+
 /** Build only the highlight segments needed for the displayed rows, prioritizing the active match. */
 export function indexRepositoryTextMatches(lines, matches, visibleStart, visibleEnd, activeMatchIndex) {
   const matchesByLine = new Map();

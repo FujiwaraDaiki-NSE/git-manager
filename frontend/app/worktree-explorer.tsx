@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import CopyButton from "./copy-button";
 import { agentStateLabel } from "./agent-overview.mjs";
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
@@ -8,6 +8,10 @@ import type { ProjectLane, ProjectResponse } from "./types";
 import {
   basename,
   buildWorktreeInventory,
+  buildWorktreeShareUrl,
+  parseWorktreeUrl,
+  duplicateWorktreeHeadKeys,
+  worktreeHeadMatches,
   filterWorktreeInventory,
   hasComparableWorktreeHead,
   worktreeAgentReport,
@@ -27,22 +31,21 @@ import {
   parseWorktreeSyncThreshold,
   summarizeWorktreeHeads,
   worktreeUpstreamKey,
+  worktreeUrlFilters,
   worktreeState,
   worktreeStateTokens,
   worktreeSync,
   worktreeSyncLabel,
+  WORKTREE_DEFAULT_FILTERS,
   WORKTREE_STATE_FILTERS,
   WORKTREE_STATE_LABELS,
   WORKTREE_SYNC_FILTERS,
   WORKTREE_SYNC_LABELS,
 } from "./worktree-tools.mjs";
 
-type WorktreeStateFilter = keyof typeof WORKTREE_STATE_LABELS;
 type WorktreeHealthFilter = "all" | "dirty" | "conflict" | "clean" | "unknown";
-type WorktreeSyncFilter = "all" | "ahead" | "behind" | "diverged" | "synced" | "no-upstream" | "unknown";
 type WorktreeBranchFilter = "all" | "detached" | "unknown" | `branch:${string}`;
 type WorktreeUpstreamFilter = "all" | "no-upstream" | "unknown" | `upstream:${string}`;
-type WorktreeHeadFilter = "all" | "duplicate";
 type WorktreeOrder = "status" | "branch" | "path";
 type WorktreeDensity = "comfortable" | "compact";
 type WorktreeInventoryRow = {
@@ -193,15 +196,32 @@ function SummaryMetric({
 }
 
 export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: WorktreeExplorerProps) {
-  const [query, setQuery] = useState("");
-  const [stateFilter, setStateFilter] = useState<WorktreeStateFilter>("all");
-  const [healthFilter, setHealthFilter] = useState<WorktreeHealthFilter>("all");
-  const [syncFilter, setSyncFilter] = useState<WorktreeSyncFilter>("all");
-  const [branchFilter, setBranchFilter] = useState<WorktreeBranchFilter>("all");
-  const [upstreamFilter, setUpstreamFilter] = useState<WorktreeUpstreamFilter>("all");
-  const [headFilter, setHeadFilter] = useState<WorktreeHeadFilter>("all");
-  const [minAheadInput, setMinAheadInput] = useState("");
-  const [minBehindInput, setMinBehindInput] = useState("");
+  const [filters, setFilters] = useState<Record<keyof typeof WORKTREE_DEFAULT_FILTERS, string>>({ ...WORKTREE_DEFAULT_FILTERS });
+  const [invalidUrlParams, setInvalidUrlParams] = useState<string[]>([]);
+  const [pageUrl, setPageUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const parsed = parseWorktreeUrl(url.search);
+    setFilters(parsed.filters);
+    setInvalidUrlParams(parsed.invalidParams);
+    setPageUrl(url.href);
+    if (url.hash === "#worktree-explorer-title") {
+      document.getElementById("worktree-explorer-title")?.scrollIntoView();
+    }
+  }, [project.main_path]);
+
+  const {
+    query, state: stateFilter, health: healthFilter, sync: syncFilter, branch: branchFilter,
+    upstream: upstreamFilter, head: headFilter, agent: agentFilter,
+    minAhead: minAheadInput, minBehind: minBehindInput,
+  } = filters;
+  const updateFilters = (updates: Partial<typeof filters>) => {
+    setFilters((current) => ({ ...current, ...updates }));
+    const updatedParams = new Set(worktreeUrlFilters
+      .filter(([, key]) => Object.hasOwn(updates, key))
+      .map(([param]) => param));
+    setInvalidUrlParams((current) => current.filter((param) => !updatedParams.has(param)));
+  };
   const [order, setOrder] = useState<WorktreeOrder>("status");
   const [density, setDensity] = useState<WorktreeDensity>("comfortable");
   const [comparison, setComparison] = useState({ projectPath: project.main_path, basePath: "", targetPath: "" });
@@ -250,45 +270,35 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const thresholdsValid = aheadThreshold.valid && behindThreshold.valid;
   const minAheadError = !aheadThreshold.valid;
   const minBehindError = !behindThreshold.valid;
-  const visible = useMemo(() => {
-    if (!thresholdsValid) return [];
-    const filtered = filterWorktreeInventory(inventory, {
-      query,
-      state: stateFilter,
-      health: healthFilter,
-      sync: syncFilter,
-      branch: branchFilter,
-      upstream: upstreamFilter,
-      head: headFilter,
-      minAhead,
-      minBehind,
-    });
-    return sortWorktreeInventory(filtered, order);
-  }, [branchFilter, headFilter, healthFilter, inventory, minAhead, minBehind, order, query, stateFilter, syncFilter, thresholdsValid, upstreamFilter]);
+  const invalidUrl = invalidUrlParams.length > 0;
+  const inventoryFilters = useMemo(() => ({ ...filters, minAhead, minBehind }), [filters, minAhead, minBehind]);
+  const matchingRows = useMemo(() => {
+    if (!thresholdsValid || invalidUrl) return [];
+    return filterWorktreeInventory(inventory, { ...inventoryFilters, head: "all" });
+  }, [inventory, inventoryFilters, invalidUrl, thresholdsValid]);
+  const duplicateHeads = useMemo(() => duplicateWorktreeHeadKeys(inventory), [inventory]);
+  const matchingDuplicateRows = useMemo(
+    () => matchingRows.filter((row: WorktreeInventoryRow) => worktreeHeadMatches(row, "duplicate", duplicateHeads)),
+    [matchingRows, duplicateHeads],
+  );
+  const visible = useMemo(
+    () => sortWorktreeInventory(headFilter === "duplicate" ? matchingDuplicateRows : matchingRows, order),
+    [headFilter, matchingDuplicateRows, matchingRows, order],
+  );
+  const shareUrl = pageUrl !== null && thresholdsValid && !invalidUrl
+    ? buildWorktreeShareUrl(pageUrl, project.main_path, filters)
+    : null;
   const visibleCdCommands = useMemo(() => worktreeCdCommands(visible), [visible]);
   const headSummary = useMemo(() => summarizeWorktreeHeads(visible), [visible]);
   const prunePreview = worktreePrunePreviewCommand(project.main_path);
-  const hasActiveFilters = query.trim().length > 0
-    || stateFilter !== "all"
-    || healthFilter !== "all"
-    || syncFilter !== "all"
-    || branchFilter !== "all"
-    || upstreamFilter !== "all"
-    || headFilter !== "all"
-    || minAheadInput.trim().length > 0
-    || minBehindInput.trim().length > 0;
-  const summaryFilterContextClear = query.trim().length === 0 && syncFilter === "all" && branchFilter === "all" && upstreamFilter === "all" && headFilter === "all" && minAheadInput.trim().length === 0 && minBehindInput.trim().length === 0;
-
-  const clearFilters = () => {
-    setQuery("");
-    setStateFilter("all");
-    setHealthFilter("all");
-    setSyncFilter("all");
-    setBranchFilter("all");
-    setUpstreamFilter("all");
-    setHeadFilter("all");
-    setMinAheadInput("");
-    setMinBehindInput("");
+  const summaryFilterContextClear = !invalidUrl && query.trim().length === 0
+    && syncFilter === "all" && branchFilter === "all" && upstreamFilter === "all"
+    && headFilter === "all" && agentFilter === "all"
+    && minAheadInput.trim().length === 0 && minBehindInput.trim().length === 0;
+  const hasActiveFilters = !summaryFilterContextClear || stateFilter !== "all" || healthFilter !== "all";
+  const resetFilters = (updates: Partial<typeof filters> = {}) => {
+    setFilters({ ...WORKTREE_DEFAULT_FILTERS, ...updates });
+    setInvalidUrlParams([]);
   };
 
   const exportVisible = () => {
@@ -299,17 +309,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     project: project.name,
     mainPath: project.main_path,
     order,
-    filters: {
-      query,
-      state: stateFilter,
-      health: healthFilter,
-      sync: syncFilter,
-      branch: branchFilter,
-      upstream: upstreamFilter,
-      head: headFilter,
-      minAhead,
-      minBehind,
-    },
+    filters: inventoryFilters,
   };
   const exportJson = () => {
     if (visible.length === 0) return;
@@ -339,29 +339,31 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       </header>
 
       <div className="worktree-explorer-summary" aria-label="作業ツリー集計">
-        <SummaryMetric label="worktree" value={summary.total} tone="total" onClick={clearFilters} pressed={summaryFilterContextClear && stateFilter === "all" && healthFilter === "all"} />
-        <SummaryMetric label="メイン作業場所" value={summary.main} tone="main" onClick={() => { clearFilters(); setStateFilter("main"); }} pressed={summaryFilterContextClear && stateFilter === "main" && healthFilter === "all"} />
-        <SummaryMetric label="変更あり" value={summary.dirty} tone="dirty" onClick={() => { clearFilters(); setHealthFilter("dirty"); }} pressed={summaryFilterContextClear && healthFilter === "dirty" && stateFilter === "all"} />
-        <SummaryMetric label="競合" value={summary.conflict} tone="conflict" onClick={() => { clearFilters(); setHealthFilter("conflict"); }} pressed={summaryFilterContextClear && healthFilter === "conflict" && stateFilter === "all"} />
-        <SummaryMetric label="参照先なし" value={summary.prunable} tone="prunable" onClick={() => { clearFilters(); setStateFilter("prunable"); }} pressed={summaryFilterContextClear && stateFilter === "prunable" && healthFilter === "all"} />
-        <SummaryMetric label="状態未取得" value={summary.unknown} tone="unknown" onClick={() => { clearFilters(); setStateFilter("unknown"); }} pressed={summaryFilterContextClear && stateFilter === "unknown" && healthFilter === "all"} />
+        <SummaryMetric label="worktree" value={summary.total} tone="total" onClick={() => resetFilters()} pressed={summaryFilterContextClear && stateFilter === "all" && healthFilter === "all"} />
+        <SummaryMetric label="メイン作業場所" value={summary.main} tone="main" onClick={() => resetFilters({ state: "main" })} pressed={summaryFilterContextClear && stateFilter === "main" && healthFilter === "all"} />
+        <SummaryMetric label="変更あり" value={summary.dirty} tone="dirty" onClick={() => resetFilters({ health: "dirty" })} pressed={summaryFilterContextClear && healthFilter === "dirty" && stateFilter === "all"} />
+        <SummaryMetric label="競合" value={summary.conflict} tone="conflict" onClick={() => resetFilters({ health: "conflict" })} pressed={summaryFilterContextClear && healthFilter === "conflict" && stateFilter === "all"} />
+        <SummaryMetric label="参照先なし" value={summary.prunable} tone="prunable" onClick={() => resetFilters({ state: "prunable" })} pressed={summaryFilterContextClear && stateFilter === "prunable" && healthFilter === "all"} />
+        <SummaryMetric label="状態未取得" value={summary.unknown} tone="unknown" onClick={() => resetFilters({ state: "unknown" })} pressed={summaryFilterContextClear && stateFilter === "unknown" && healthFilter === "all"} />
       </div>
 
       <div className="worktree-explorer-toolbar">
         <label className="worktree-explorer-search">
           <span className="sr-only">作業ツリーを検索</span>
-          <input type="search" value={query} placeholder="パス・ブランチ・作業ブランチを検索" onChange={(event) => setQuery(event.target.value)} />
+          <input type="search" value={query} placeholder="パス・ブランチ・作業ブランチを検索" onChange={(event) => updateFilters({ query: event.target.value })} />
         </label>
         <div className="worktree-explorer-toolbar-controls">
           <label className="worktree-explorer-order">
             <span>ブランチ</span>
-            <select aria-label="worktree のブランチで絞り込み" value={branchFilter} onChange={(event) => setBranchFilter(event.target.value as WorktreeBranchFilter)}>
+            <select aria-label="worktree のブランチで絞り込み" value={branchFilter} onChange={(event) => updateFilters({ branch: event.target.value })}>
+              {!branchOptions.some((option) => option.key === branchFilter) && <option value={branchFilter}>{branchOptionLabel(branchFilter as WorktreeBranchFilter)}</option>}
               {branchOptions.map((option) => <option value={option.key} key={option.key}>{option.label}</option>)}
             </select>
           </label>
           <label className="worktree-explorer-order">
             <span>追跡先</span>
-            <select aria-label="worktree の upstream で絞り込み" value={upstreamFilter} onChange={(event) => setUpstreamFilter(event.target.value as WorktreeUpstreamFilter)}>
+            <select aria-label="worktree の upstream で絞り込み" value={upstreamFilter} onChange={(event) => updateFilters({ upstream: event.target.value })}>
+              {!upstreamOptions.some((option) => option.key === upstreamFilter) && <option value={upstreamFilter}>{upstreamOptionLabel(upstreamFilter as WorktreeUpstreamFilter)}</option>}
               {upstreamOptions.map((option) => <option value={option.key} key={option.key}>{option.label}</option>)}
             </select>
           </label>
@@ -378,38 +380,45 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           </div>
           <div className="worktree-explorer-thresholds" role="group" aria-label="upstream の差分数で絞り込み">
             <span>最低差分</span>
-            <label>ahead <input aria-label="最低 ahead 数" inputMode="numeric" type="number" min="0" step="1" value={minAheadInput} aria-invalid={minAheadError} onChange={(event) => setMinAheadInput(event.target.value)} /></label>
-            <label>behind <input aria-label="最低 behind 数" inputMode="numeric" type="number" min="0" step="1" value={minBehindInput} aria-invalid={minBehindError} onChange={(event) => setMinBehindInput(event.target.value)} /></label>
+            <label>ahead <input aria-label="最低 ahead 数" inputMode="numeric" type="number" min="0" step="1" value={minAheadInput} aria-invalid={minAheadError} onChange={(event) => updateFilters({ minAhead: event.target.value })} /></label>
+            <label>behind <input aria-label="最低 behind 数" inputMode="numeric" type="number" min="0" step="1" value={minBehindInput} aria-invalid={minBehindError} onChange={(event) => updateFilters({ minBehind: event.target.value })} /></label>
           </div>
-          {hasActiveFilters && <button className="worktree-explorer-clear" type="button" onClick={clearFilters}>絞り込みを解除</button>}
+          {shareUrl && <CopyButton value={shareUrl} label="台帳の共有URLをコピー" />}
+          {hasActiveFilters && <button className="worktree-explorer-clear" type="button" onClick={() => resetFilters()}>絞り込みを解除</button>}
         </div>
       </div>
+      {invalidUrl && <p className="worktree-explorer-filter-error" role="alert">URLの絞り込み条件が無効です（{invalidUrlParams.join("、")}）。</p>}
       {(minAheadError || minBehindError) && <p className="worktree-explorer-filter-error" role="alert">ahead / behind は0以上の整数で指定してください。</p>}
 
       <div className="worktree-explorer-filters">
         <div className="worktree-explorer-filter-group" role="group" aria-label="worktree の状態で絞り込み">
           <span className="worktree-explorer-filter-title">Git worktree</span>
-          {stateFilters.map((option) => <button type="button" key={option.key} aria-pressed={stateFilter === option.key} onClick={() => setStateFilter(option.key)}>{option.label}</button>)}
+          {stateFilters.map((option) => <button type="button" key={option.key} aria-pressed={stateFilter === option.key} onClick={() => updateFilters({ state: option.key })}>{option.label}</button>)}
         </div>
         <div className="worktree-explorer-filter-group" role="group" aria-label="Git の変更状態で絞り込み">
           <span className="worktree-explorer-filter-title">Git 状態</span>
-          {healthFilters.map((option) => <button type="button" key={option.key} aria-pressed={healthFilter === option.key} onClick={() => setHealthFilter(option.key)}>{option.label}</button>)}
+          {healthFilters.map((option) => <button type="button" key={option.key} aria-pressed={healthFilter === option.key} onClick={() => updateFilters({ health: option.key })}>{option.label}</button>)}
         </div>
         <div className="worktree-explorer-filter-group" role="group" aria-label="upstream の同期状態で絞り込み">
           <span className="worktree-explorer-filter-title">upstream</span>
-          {WORKTREE_SYNC_FILTERS.map((key) => <button type="button" key={key} aria-pressed={syncFilter === key} onClick={() => setSyncFilter(key)}>{WORKTREE_SYNC_LABELS[key]}</button>)}
+          {WORKTREE_SYNC_FILTERS.map((key) => <button type="button" key={key} aria-pressed={syncFilter === key} onClick={() => updateFilters({ sync: key })}>{WORKTREE_SYNC_LABELS[key]}</button>)}
+        </div>
+        <div className="worktree-explorer-filter-group" role="group" aria-label="agentの判断待ちで絞り込み">
+          <span className="worktree-explorer-filter-title">agent</span>
+          <button type="button" aria-pressed={agentFilter === "all"} onClick={() => updateFilters({ agent: "all" })}>すべて</button>
+          <button type="button" aria-pressed={agentFilter === "decision"} onClick={() => updateFilters({ agent: "decision" })}>判断待ちのみ</button>
         </div>
         <div className="worktree-explorer-filter-group" role="group" aria-label="同じHEADのworktreeで絞り込み">
           <span className="worktree-explorer-filter-title">HEAD比較</span>
-          <button type="button" aria-pressed={headFilter === "all"} onClick={() => setHeadFilter("all")}>すべて</button>
-          <button type="button" aria-pressed={headFilter === "duplicate"} onClick={() => setHeadFilter("duplicate")}>同じHEADのみ ({headSummary.duplicateCount})</button>
+          <button type="button" aria-pressed={headFilter === "all"} onClick={() => updateFilters({ head: "all" })}>すべて</button>
+          <button type="button" aria-pressed={headFilter === "duplicate"} onClick={() => updateFilters({ head: "duplicate" })}>同じHEADのみ（{matchingDuplicateRows.length}件）</button>
         </div>
       </div>
 
       <section className="worktree-explorer-head-summary" aria-label="同じHEADの比較">
         <div className="worktree-explorer-head-summary-heading">
           <strong>HEAD比較</strong>
-          <span>{headSummary.uniqueCount} unique · {headSummary.duplicateCount} 組の重複 · {headSummary.unknownCount} 未取得{headSummary.unbornCount > 0 && ` · ${headSummary.unbornCount} 初回コミット前`}</span>
+          <span>{headSummary.uniqueCount} unique · 表示中の重複 {headSummary.duplicateCount} 組 · {headSummary.unknownCount} 未取得{headSummary.unbornCount > 0 && ` · ${headSummary.unbornCount} 初回コミット前`}</span>
         </div>
         {headSummary.groups.some((group: { count: number }) => group.count > 1) ? <div className="worktree-explorer-head-groups">
           {headSummary.groups.filter((group: { count: number }) => group.count > 1).map((group: { head: string; paths: string[]; count: number }) => <div className="worktree-explorer-head-group" key={group.head}>
@@ -486,7 +495,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
             </article>
           );
         })}
-        {visible.length === 0 && <div className="worktree-explorer-empty" role="status">
+        {!invalidUrl && visible.length === 0 && <div className="worktree-explorer-empty" role="status">
           {summary.total === 0 ? "worktree はありません。" : "条件に一致する worktree はありません。"}
         </div>}
       </div>

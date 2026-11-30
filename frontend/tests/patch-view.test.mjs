@@ -141,10 +141,11 @@ test('inline changes coexist with active search matches and whitespace markers',
   assert.equal(markup.replace(/<[^>]+>/g, ''), line.text);
 });
 
-test('hunk navigation reveals later rows and focuses headings in both layouts', () => {
+test('hunk navigation reveals later rows, focuses headings, and selects the hunk to copy', () => {
   const combined = '@@@ -2 -3 +4 @@@ merged';
-  const [section] = parsePatch(['@@ -1,302 +1,302 @@ first', ...Array(302).fill(' context'),
-    '@@ -421 +459 @@ function review()', '-before', '+after', combined].join('\n'));
+  const rawSection = ['@@ -1,302 +1,302 @@ first', ...Array(302).fill(' context'),
+    '@@ -421 +459 @@ function review()', '-before', '+after', combined].join('\n');
+  const [section] = parsePatch(rawSection);
 
   function find(node, predicate) {
     if (!React.isValidElement(node)) return;
@@ -158,14 +159,17 @@ test('hunk navigation reveals later rows and focuses headings in both layouts', 
   for (const sideBySide of [false, true]) {
     const focus = [];
     const focusRow = { current: null };
-    let limit, refs, rendered, afterRender;
+    let limit, selection, refs, rendered, afterRender;
     const container = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }), querySelector(selector) {
       const index = Number(selector.match(/\d+/)[0]);
       if (!find(rendered, (node) => node.props['data-patch-row'] === index)) return null;
       return { scrollIntoView() {}, getBoundingClientRect: () => ({ top: 2 }), focus: () => focus.push(index) };
     } };
     const hooks = {
-      useState: (initial) => [limit ?? initial, (next) => { limit = next; }],
+      useState: (initial) => initial === null
+        ? [selection ?? initial, (next) => { selection = next; }]
+        : [limit ?? initial, (next) => { limit = next; }],
+      useId: () => 'hunk-index',
       useRef: () => refs.shift(),
       useMemo: (compute) => compute(),
       useLayoutEffect: (effect) => { afterRender = effect; },
@@ -173,7 +177,7 @@ test('hunk navigation reveals later rows and focuses headings in both layouts', 
     const { PatchLines } = loadPatchView(hooks);
     function render() {
       refs = [{ current: container }, focusRow];
-      rendered = PatchLines({ section, sideBySide, wrap: false, changedOnly: false, matches: [], activeMatchId: null, showWhitespace: false });
+      rendered = PatchLines({ section, rawSection, sideBySide, wrap: false, changedOnly: false, matches: [], activeMatchId: null, showWhitespace: false });
       afterRender();
       return find(rendered, (node) => node.type === 'select');
     }
@@ -187,6 +191,8 @@ test('hunk navigation reveals later rows and focuses headings in both layouts', 
     select = render();
     assert.equal(limit, 600);
     assert.deepEqual(focus, [303]);
+    assert.equal(find(rendered, (node) => node.props.label === 'ハンク 2 をコピー').props.value,
+      '差分\n@@ -421 +459 @@ function review()\n-before\n+after\n');
     select.props.onChange({ target: { value: '0' } });
     assert.deepEqual(focus, [303, 0]);
   }

@@ -613,7 +613,7 @@ export default function ConflictInspector({ path }: ConflictInspectorProps) {
               {comparison.unavailable_reason && <p className="conflict-inspector-unavailable" role="status">{comparison.unavailable_reason}</p>}
               {comparison.binary && <p className="conflict-inspector-binary" role="status">Gitがバイナリ差分として判定しました。テキスト行はありません。</p>}
               {comparison.patch_complete && comparison.patch === "" && !comparison.binary && <p className="conflict-inspector-empty">{conflictStageLabel(fromStage)}と{conflictStageLabel(toStage)}にテキスト差分はありません。</p>}
-              <PatchView patch={comparison.patch} />
+              <PatchView patch={comparison.patch} patchComplete={comparison.patch_complete} />
               {comparison.patch_truncated && <p className="conflict-inspector-warning" role="status">パッチ本文は{comparison.patch_limit_bytes.toLocaleString()} bytesで切り詰められています。比較結果は部分表示です。</p>}
             </div>}
           </section>

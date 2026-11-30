@@ -14,8 +14,9 @@ export function parsePatch(patch) {
   let combinedParents = 0;
   for (const text of patch.split("\n")) {
     if (/^diff --(?:git|cc|combined) /.test(text)) {
-      const samePath = text.match(/^diff --git a\/(.+) b\/\1$/);
-      section = { title: samePath ? samePath[1] : text.replace(/^diff --(?:git|cc|combined) /, ""), lines: [] };
+      const header = text.replace(/\r$/, "");
+      const samePath = header.match(/^diff --git a\/(.+) b\/\1$/);
+      section = { title: samePath ? samePath[1] : header.replace(/^diff --(?:git|cc|combined) /, ""), lines: [] };
       sections.push(section);
       oldLine = newLine = null;
       oldRemaining = newRemaining = 0;
@@ -45,6 +46,7 @@ export function parsePatch(patch) {
       const prefix = text.slice(0, combinedParents);
       if (prefix.length === combinedParents && /^[ +\-]+$/.test(prefix)) {
         line.prefixLength = combinedParents;
+        if (/^ +$/.test(prefix)) line.kind = "combined-context";
       }
     } else if (oldLine !== null && newLine !== null && (oldRemaining > 0 || newRemaining > 0)) {
       if (text.startsWith("+") && newRemaining > 0) {

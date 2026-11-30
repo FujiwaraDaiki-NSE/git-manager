@@ -103,7 +103,12 @@ function FileHistoryRow({ path, record, selected, onSelect }: {
   onSelect: (hash: string) => void;
 }) {
   const [sourceOpen, setSourceOpen] = useState(false);
-  const source = deletedFileSource(record);
+  const deleted = record.status === "D";
+  const status = record.status?.[0];
+  const hasCurrentSource = status === "A" || status === "M" || status === "R";
+  const source = deleted ? deletedFileSource(record) :
+    hasCurrentSource && record.path !== null ? { revision: record.hash, file: record.path } : null;
+  const sourceLabel = deleted ? "削除直前" : "このコミット";
   return <>
     <tr className={selected ? "is-selected" : undefined}>
       <td className="file-history-hash"><code title={record.hash}>{shortHash(record.hash)}</code><CopyButton value={record.hash} label={`${shortHash(record.hash)} をコピー`} /></td>
@@ -114,11 +119,11 @@ function FileHistoryRow({ path, record, selected, onSelect }: {
       <td className="file-history-path" title={displayedPath(record)}>{displayedPath(record)}</td>
       <td className="file-history-row-actions">
         <button type="button" className="table-action" onClick={() => onSelect(record.hash)}>コミットを表示</button>
-        {source !== null && <button type="button" className="table-action" aria-expanded={sourceOpen} onClick={() => setSourceOpen(!sourceOpen)}>削除直前の原文</button>}
+        {source !== null && <button type="button" className="table-action" aria-expanded={sourceOpen} onClick={() => setSourceOpen(!sourceOpen)}>{sourceLabel}の原文</button>}
       </td>
     </tr>
-    {source !== null && sourceOpen && <tr className="file-history-deleted-source">
-      <td colSpan={7}><RepositoryFileSource label="削除直前" path={path} revision={source.revision} file={source.file} /></td>
+    {source !== null && sourceOpen && <tr className="file-history-source">
+      <td colSpan={7}><RepositoryFileSource label={sourceLabel} path={path} revision={source.revision} file={source.file} /></td>
     </tr>}
   </>;
 }
@@ -243,8 +248,8 @@ function CommitDetailPane({
       </div>
       {showWholeCommit ? <>
         <CommitFiles key={detail.hash} files={detail.files} downloadName={`${detail.hash}-files.tsv`} />
-        <PatchView key="whole-commit" patch={detail.patch} />
-      </> : scopedPatch !== null ? <PatchView key="history-file" patch={scopedPatch} />
+        <PatchView key="whole-commit" patch={detail.patch} patchComplete={!detail.patch_truncated} />
+      </> : scopedPatch !== null ? <PatchView key="history-file" patch={scopedPatch} patchComplete={!detail.patch_truncated || !detail.patch.endsWith(scopedPatch)} />
         : <p className="file-history-note" role="status">
           {record === null || record.path === null ? "履歴のファイルパスを取得できませんでした。"
             : detail.patch_truncated ? "差分の省略により、このファイルのパッチは取得済みの範囲にありません。"
@@ -340,6 +345,9 @@ export default function FileHistoryExplorer({ path }: { path: string }) {
   const navigation = useMemo(() => adjacentFileHistory(visibleRecords, selectedHash), [selectedHash, visibleRecords]);
   const selectedRecord = useMemo(() => selectedHash === null ? null : records.find((record) => record.hash === selectedHash) ?? null, [records, selectedHash]);
   const activeKey = useMemo(() => fileHistoryRequestKey(path, revision, file, follow), [file, follow, path, revision]);
+  const renames = useMemo(() => follow ? records.filter((record) =>
+    record.status?.startsWith("R") && record.old_path !== null && record.path !== null,
+  ).reverse() : [], [follow, records]);
 
   useEffect(() => {
     setExportStatus("");
@@ -489,6 +497,13 @@ export default function FileHistoryExplorer({ path }: { path: string }) {
           </div>
           <div className="file-history-coverage" role="status"><span>{visibleRecords.length} / {records.length} 件を表示</span><span>{follow ? "名前変更を追跡中" : "入力パスのみ"}</span><span>{limitReached ? "取得上限に達しました。残りの履歴はターミナルで確認してください。" : hasMore ? "追加ページあり" : "すべて取得済み"}</span>{dateRangeError && <span>ローカル日付範囲が無効です。</span>}{exportStatus && <span>{exportStatus}</span>}</div>
           {dateRangeError && <p className="file-history-date-error" role="alert">{dateRangeError}</p>}
+          {renames.length > 0 && <section className="file-history-renames" aria-labelledby="file-history-renames-title">
+            <h4 id="file-history-renames-title">ファイル名の変遷</h4>
+            <ol>{renames.map((record) => <li key={record.hash}>
+              <code title={record.hash}>{shortHash(record.hash)}</code>{" "}
+              <code className="file-history-path">{displayedPath(record)}</code>
+            </li>)}</ol>
+          </section>}
           {visibleRecords.length === 0 ? <p className="file-history-empty" role="status">{records.length === 0 ? "一致するコミットはありません。" : dateRangeError ? "日付範囲が無効なため、履歴を表示できません。" : "条件に一致する取得済み履歴はありません。"}</p> : <div className="file-history-table-wrap" role="region" aria-label="ファイル履歴" tabIndex={0}><table className="file-history-table"><thead><tr><th>ハッシュ</th><th>件名</th><th>作成者</th><th>日時</th><th>変更</th><th>パス</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{visibleRecords.map((record, index) => <FileHistoryRow key={recordKey(record, index)} path={path} record={record} selected={record.hash === selectedHash} onSelect={setSelectedHash} />)}</tbody></table></div>}
           {hasMore && nextOffset !== null && <button type="button" className="file-history-more" onClick={loadMore} disabled={state === "loading"}>{state === "loading" ? "追加履歴を取得中…" : "さらに履歴を取得"}</button>}
           <div className="file-history-navigation" role="group" aria-label="表示中コミットの移動">

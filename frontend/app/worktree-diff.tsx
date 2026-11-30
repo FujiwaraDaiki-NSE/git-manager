@@ -278,7 +278,7 @@ export default function WorktreeDiff({ path, file, stage }: WorktreeDiffProps) {
             files={data.files}
             downloadName={worktreePatchDownloadName({ stage: data.stage, file: data.file, patch_truncated: false }).replace(/\.patch$/, "-files.tsv")}
           />
-          <PatchView key={`${data.stage}:${data.file ?? "all"}:${data.ignore_whitespace}:patch`} patch={data.patch} />
+          <PatchView key={`${data.stage}:${data.file ?? "all"}:${data.ignore_whitespace}:patch`} patch={data.patch} patchComplete={data.patch_complete} />
           {data.patch_truncated && (
             <p className="worktree-diff-truncated" role="status">
               パッチ本文は{data.patch_limit_bytes.toLocaleString()} bytesで切り詰められています。保存したファイル名にも「partial」と表示しています。ファイル一覧と集計は完全です。

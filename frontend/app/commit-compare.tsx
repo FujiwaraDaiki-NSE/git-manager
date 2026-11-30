@@ -406,7 +406,7 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
               downloadName={`${data.base.slice(0, 12)}-${data.target.slice(0, 12)}-files.tsv`}
               renderFileSource={(file) => <ComparisonFileSources path={path} comparison={data} file={file} />}
             />
-            <PatchView key={`${data.comparison_base}:${data.target}`} patch={data.patch} />
+            <PatchView key={`${data.comparison_base}:${data.target}`} patch={data.patch} patchComplete={!data.patch_truncated} />
             {data.patch_truncated && <p className="commit-compare-truncated" role="status">パッチ本文は上限で切り詰められています。保存したファイルも部分的な内容です。</p>}
           </section>
         )}

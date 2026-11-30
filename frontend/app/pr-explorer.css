@@ -319,6 +319,25 @@
   list-style: none;
 }
 
+.pr-explorer-day-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 20px 0 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--pr-border);
+  color: var(--pr-ink);
+  font-size: 13px;
+}
+
+.pr-explorer-day-heading span {
+  color: var(--pr-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.pr-explorer-day-heading + .pr-explorer-timeline { margin-top: 9px; }
+
 .pr-explorer-timeline::before {
   content: "";
   position: absolute;

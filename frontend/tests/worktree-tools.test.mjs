@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   basename,
   buildWorktreeInventory,
+  buildWorktreeShareUrl,
   escapeTsvCell,
   filterWorktreeInventory,
   hasComparableWorktreeHead,
@@ -25,6 +26,7 @@ import {
   worktreeUpstreamKey,
   worktreeSyncThresholdsMatch,
   parseWorktreeSyncThreshold,
+  parseWorktreeUrl,
   duplicateWorktreeHeadKeys,
   worktreeHeadMatches,
   worktreeHeadLabel,
@@ -34,6 +36,7 @@ import {
   worktreeSync,
   worktreeSyncLabel,
   WORKTREE_SYNC_LABELS,
+  WORKTREE_DEFAULT_FILTERS,
 } from "../app/worktree-tools.mjs";
 
 function worktree(overrides = {}) {
@@ -73,6 +76,7 @@ function filterOptions(overrides = {}) {
     branch: "all",
     upstream: "all",
     head: "all",
+    agent: "all",
     minAhead: null,
     minBehind: null,
     ...overrides,
@@ -96,6 +100,44 @@ test("inventory shows only explicit agent reports attributed to that exact workt
     const row = { worktree: worktrees[0], lane: lane("/repo/main", { agent: { ...agent, ...overrides } }) };
     assert.deepEqual(worktreeAgentReport(row), expected);
   }
+});
+
+test("the decision filter uses timeline decision statuses only on the reported worktree path", () => {
+  const statuses = ["waiting_for_user", "review_required", "merge_ready", "blocked", "implementing", "waiting_for_user"];
+  const rows = statuses.map((status, index) => {
+    const path = `/repo/worktree-${index}`;
+    const agent = { worktree: index === 5 ? "/repo/other" : path, kind: "status", status, summary: null };
+    return { worktree: worktree({ path }), lane: lane(path, { agent }) };
+  });
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ agent: "decision" })), rows.slice(0, 4));
+});
+
+test("worktree share URLs restore only inventory filters and identify invalid parameters", () => {
+  const filters = {
+    ...WORKTREE_DEFAULT_FILTERS,
+    query: "/参照先 +",
+    state: "prunable",
+    health: "unknown",
+    sync: "behind",
+    branch: "branch:feature/shared",
+    upstream: "upstream:origin/main",
+    head: "duplicate",
+    agent: "decision",
+    minAhead: "0",
+    minBehind: "2",
+  };
+  const url = new URL(buildWorktreeShareUrl("https://gitdash.example/project?range=30d&lane=old#old", "/repo", filters));
+  assert.equal(url.searchParams.get("path"), "/repo");
+  assert.equal(url.searchParams.get("tab"), "info");
+  assert.equal(url.searchParams.has("range"), false);
+  assert.equal(url.searchParams.has("lane"), false);
+  assert.equal(url.hash, "#worktree-explorer-title");
+  assert.deepEqual(parseWorktreeUrl(url.search), { filters, invalidParams: [] });
+  assert.deepEqual(parseWorktreeUrl("?git=behind").filters, WORKTREE_DEFAULT_FILTERS);
+  assert.deepEqual(
+    parseWorktreeUrl("?worktreeState=stale&worktreeBranch=branch%3A&worktreeHead=all&worktreeHead=duplicate&worktreeMinBehind=-1").invalidParams,
+    ["worktreeState", "worktreeBranch", "worktreeHead", "worktreeMinBehind"],
+  );
 });
 
 test("HEAD comparison accepts complete hashes and excludes missing or unborn tips", () => {
@@ -285,6 +327,9 @@ test("duplicate HEAD filter and grouping identify shared commits without groupin
   assert.equal(worktreeHeadMatches(rows[0], "duplicate", duplicates), true);
   assert.equal(worktreeHeadMatches(rows[2], "duplicate", duplicates), false);
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ head: "duplicate" })).map((row) => row.worktree.path), ["/repo/a", "/repo/b"]);
+  const oneVisibleMatch = filterWorktreeInventory(rows, filterOptions({ query: "/repo/a", head: "duplicate" }));
+  assert.deepEqual(oneVisibleMatch.map((row) => row.worktree.path), ["/repo/a"]);
+  assert.equal(summarizeWorktreeHeads(oneVisibleMatch).duplicateCount, 0);
   assert.deepEqual(summarizeWorktreeHeads(rows), {
     uniqueCount: 1,
     duplicateCount: 1,

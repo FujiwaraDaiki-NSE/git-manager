@@ -110,6 +110,23 @@
   white-space: nowrap;
 }
 
+.repository-text-match-rows {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 12px var(--mono);
+}
+
+.repository-text-match-rows:disabled {
+  opacity: .45;
+}
+
 .repository-text-controls {
   justify-content: space-between;
   align-items: flex-start;
@@ -199,6 +216,23 @@
   min-width: max-content;
   padding: 0 12px;
   white-space: pre;
+}
+
+.repository-text-line[data-range-selected] .repository-text-number::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 6px;
+  border-left: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.repository-text-line[data-range-start] .repository-text-number::before {
+  border-top: 2px solid var(--accent);
+}
+
+.repository-text-line[data-range-end] .repository-text-number::before {
+  border-bottom: 2px solid var(--accent);
 }
 
 .repository-text-code.is-wrapped .repository-text-content {

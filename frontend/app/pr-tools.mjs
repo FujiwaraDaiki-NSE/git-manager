@@ -316,6 +316,30 @@ export function buildPullRequestExplorerData(project, options) {
 const changesRequestedLabel = "変更要求";
 const ciFailureLabel = "CI 失敗";
 
+export const openPullRequestReviewOptions = {
+  APPROVED: "レビュー承認",
+  CHANGES_REQUESTED: changesRequestedLabel,
+  REVIEW_REQUIRED: "レビュー待ち",
+  none: "レビュー情報なし",
+};
+
+export const openPullRequestCiOptions = {
+  SUCCESS: "CI 成功",
+  FAILURE: ciFailureLabel,
+  PENDING: "CI 結果待ち",
+  EXPECTED: "CI 報告待ち",
+  none: "CI なし",
+};
+
+function openPullRequestReviewKey(reviewDecision) {
+  return reviewDecision === null ? "none" : reviewDecision;
+}
+
+function openPullRequestCiKey(ciState) {
+  if (ciState === null) return "none";
+  return ciState === "ERROR" ? "FAILURE" : ciState;
+}
+
 /** @param {import("./types").OpenPullRequest} pr */
 function githubChecksUrl(pr) {
   if (validHttpUrl(pr.url) === null) return null;
@@ -340,16 +364,18 @@ export function openPullRequestSource(pr) {
 
 /**
  * @param {import("./types").OpenPullRequest[]} pulls
- * @param {{query: string, target: string, excludeDraft: boolean}} options
+ * @param {{query: string, target: string, excludeDraft: boolean, review: string, ci: string}} options
  */
-export function filterOpenPullRequests(pulls, { query, target, excludeDraft }) {
-  if (target === undefined || excludeDraft === undefined) {
-    throw new TypeError("target and excludeDraft must be provided explicitly");
+export function filterOpenPullRequests(pulls, { query, target, excludeDraft, review, ci }) {
+  if ([query, target, excludeDraft, review, ci].some((option) => option === undefined)) {
+    throw new TypeError("query, target, excludeDraft, review, and ci must be provided explicitly");
   }
   const term = query.trim().toLowerCase();
   return pulls.filter((pr) => {
     if (target !== "" && pr.baseRefName !== target) return false;
     if (excludeDraft && pr.isDraft) return false;
+    if (review !== "" && openPullRequestReviewKey(pr.reviewDecision) !== review) return false;
+    if (ci !== "" && openPullRequestCiKey(pr.ciState) !== ci) return false;
     if (term === "") return true;
     const source = openPullRequestSource(pr);
     return `#${pr.number}`.includes(term)
@@ -361,12 +387,26 @@ export function filterOpenPullRequests(pulls, { query, target, excludeDraft }) {
 
 /** GitHubの明示値を表示し、nullを待機状態と混同しない。 */
 export function openPullRequestStatusLabels(pr) {
-  const review = { APPROVED: "レビュー承認", CHANGES_REQUESTED: changesRequestedLabel, REVIEW_REQUIRED: "レビュー待ち" };
-  const ci = { SUCCESS: "CI 成功", FAILURE: ciFailureLabel, ERROR: ciFailureLabel, PENDING: "CI 結果待ち", EXPECTED: "CI 報告待ち" };
   return {
-    review: pr.reviewDecision === null ? "レビュー情報なし" : review[pr.reviewDecision],
-    ci: pr.ciState === null ? "CI なし" : ci[pr.ciState],
+    review: openPullRequestReviewOptions[openPullRequestReviewKey(pr.reviewDecision)],
+    ci: openPullRequestCiOptions[openPullRequestCiKey(pr.ciState)],
   };
+}
+
+function markdownInline(value) {
+  return value.replace(/[\r\n]+/gu, " ").replace(/[\\`*_~[\]<>!&]/gu, "\\$&");
+}
+
+/** @param {import("./types").OpenPullRequest[]} pulls */
+export function openPullRequestsToMarkdown(pulls) {
+  return pulls.map((pr) => {
+    const { review, ci } = openPullRequestStatusLabels(pr);
+    const url = validHttpUrl(pr.url);
+    const number = `#${pr.number}`;
+    const reference = url === null ? `${number}（リンク未取得）`
+      : `[${number}](<${url.replace(/[\s<>\\]/gu, (character) => encodeURIComponent(character))}>)`;
+    return `- ${reference} ${markdownInline(pr.title)} — 取り込み先 ${markdownInline(pr.baseRefName)} · ${review} · ${ci}`;
+  }).join("\n");
 }
 
 export function openPullRequestLabels(pr) {

@@ -68,6 +68,26 @@ def test_deleted_file_can_be_requested_at_explicit_revision(tmp_path):
     assert file_history.get_file_history(str(tmp_path), deleted, path, False, 0)["commits"][0]["subject"] == "delete"
 
 
+@pytest.mark.parametrize("follow", [False, True])
+@pytest.mark.parametrize("directory", ["dir", "dir/"])
+def test_directory_at_requested_revision_returns_422(tmp_path, monkeypatch, follow, directory):
+    configure(tmp_path)
+    commit_file(tmp_path, "dir/first.txt", "first\n", "add first file")
+    commit_file(tmp_path, "dir/second.txt", "second\n", "add second file")
+    revision = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "rm", "-r", "--", "dir")
+    git(tmp_path, "commit", "-qm", "remove directory")
+
+    monkeypatch.setattr(main, "STATE", {str(tmp_path): {}})
+    monkeypatch.setattr(main.paths, "to_container", lambda value: value)
+    response = TestClient(main.app).get(
+        "/api/repo/file-history",
+        params={"path": str(tmp_path), "revision": revision, "file": directory, "follow": follow, "offset": 0},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "ファイルのパスを指定してください"
+
+
 def test_newline_path_and_no_match_are_distinct_from_git_failure(tmp_path, monkeypatch):
     configure(tmp_path)
     path = "dir/file\nwith-newline.txt"
