@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { buildRepositoryFileHistoryHref } from "./repository-files-tools.mjs";
 import {
   aggregateTreeSizeDirectories,
   aggregateTreeSizeEntries,
@@ -124,6 +126,8 @@ function directoryLabel(directory: string) {
 }
 
 export default function TreeSizes({ path }: { path: string }) {
+  const home = useSearchParams().get("home");
+  const fileHistoryUrl = home === null ? "/project" : `/project?${new URLSearchParams({ home })}`;
   const [revision, setRevision] = useState("");
   const [directory, setDirectory] = useState("");
   const [pathFilter, setPathFilter] = useState("");
@@ -391,7 +395,22 @@ export default function TreeSizes({ path }: { path: string }) {
 
             <section className="tree-sizes-files" aria-labelledby="tree-sizes-files-title">
               <div className="tree-sizes-subheading"><div><h4 id="tree-sizes-files-title">ファイルインベントリ</h4><p>{visibleEntries.length.toLocaleString()}件の取得済みパスを表示 · サイズ順は不明値を最後に配置</p></div></div>
-              {visibleEntries.length === 0 ? <p className="tree-sizes-empty" role="status">条件に一致する取得済みパスはありません。</p> : <div className="tree-sizes-table-wrap" role="region" aria-label="ファイル容量一覧" tabIndex={0}><table className="tree-sizes-table tree-sizes-file-table"><thead><tr><th scope="col">パス</th><th scope="col">種類</th><th scope="col">容量</th><th scope="col">object</th></tr></thead><tbody>{visibleEntries.map((entry) => <tr key={`${entry.type}:${entry.path}`}><th scope="row"><code title={entry.path}>{entry.path}</code></th><td><span className={`tree-sizes-kind tree-sizes-kind-${treeSizeKind(entry)}`}>{treeSizeKindLabel(treeSizeKind(entry))}</span></td><td>{formatTreeSizeBytes(entry.size)}</td><td><code title={entry.hash}>{shortHash(entry.hash)}</code></td></tr>)}</tbody></table></div>}
+              {visibleEntries.length === 0 ? <p className="tree-sizes-empty" role="status">条件に一致する取得済みパスはありません。</p> : (
+                <div className="tree-sizes-table-wrap" role="region" aria-label="ファイル容量一覧" tabIndex={0}>
+                  <table className="tree-sizes-table tree-sizes-file-table">
+                    <thead><tr><th scope="col">パス</th><th scope="col">種類</th><th scope="col">容量</th><th scope="col">object</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
+                    <tbody>{visibleEntries.map((entry) => (
+                      <tr key={`${entry.type}:${entry.path}`}>
+                        <th scope="row"><code title={entry.path}>{entry.path}</code></th>
+                        <td><span className={`tree-sizes-kind tree-sizes-kind-${treeSizeKind(entry)}`}>{treeSizeKindLabel(treeSizeKind(entry))}</span></td>
+                        <td>{formatTreeSizeBytes(entry.size)}</td>
+                        <td><code title={entry.hash}>{shortHash(entry.hash)}</code></td>
+                        <td><a className="table-action" href={buildRepositoryFileHistoryHref(fileHistoryUrl, path, inventory.pinned_hash, entry.path, true)}>この版までの履歴</a></td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
             </section>
           </section>
         )}

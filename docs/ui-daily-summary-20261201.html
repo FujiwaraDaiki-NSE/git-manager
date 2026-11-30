@@ -1,0 +1,46 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-01</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>agent履歴の導線・worktree台帳の共有URL・PRのレビュー×CI絞り込み・ハンクコピー・ファイル履歴の原文ほか — 2026-12-01</h1>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みです。今朝の再起動直後の計測（3秒間隔の <code>/api/project</code>）では、起動3秒後から応答し（git-manager 0.23秒）、+96〜180秒の間だけ design_db が 0.8〜8.0秒、git-manager が 0.4〜1.9秒に遅くなりました。前日と同じ残り窓で、殺到の再発ではありません（次回の調査候補）。</p>
+<p>開始時30点 + 検証済み加点 = 30 + 65 + 8 + 3 + 2 = 108点 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+
+<h2>機能追加（+5 × 13）</h2>
+<table><tr><th>内容</th><th>本番画面での確認（実データ）</th></tr>
+<tr><td>agentタイムライン: プロジェクトとブランチがあるすべてのカードから「このブランチの履歴」</td><td>実装中・テスト中など判断待ち以外のカードにも表示。design_db fix/agent-read-log-search のテスト中カードから開くと、見出し「design_db · fix/agent-read-log-search」、3/3件すべて同じブランチ</td></tr>
+<tr><td>worktree台帳「判断待ちのみ」（報告パスと完全一致する行）</td><td>design_db: 79 / 261件。内訳 マージ準備完了25・レビュー待ち48・入力待ち5・問題あり1、実装中/テスト中0</td></tr>
+<tr><td>worktree台帳の共有URL（検索・絞り込み条件を復元、不正値は項目名を表示し、修正するとその項目のエラーだけ解除）</td><td>ThinkPlant_CT <code>worktreeQuery=/kvd&amp;worktreeHead=duplicate</code> を開くと検索欄 <code>/kvd</code>・同じHEADのみが選択済み。design_db <code>worktreeMinBehind=-1</code> → 警告と0件 → behindに0を入力で警告が消え79件・共有ボタン復帰</td></tr>
+<tr><td>すべてのオープンPRをレビュー状態×CI状態で絞り込み</td><td>design_db: レビュー情報なし×CI 成功 → 5件中4件（#353 #484 #497 #499）</td></tr>
+<tr><td>表示中のオープンPRをMarkdownでコピー</td><td>上の4件が番号・題名・取り込み先・レビュー・CI・リンク付きでコピーされ、表示行と一致</td></tr>
+<tr><td>差分のハンク単位コピー（ハンク目次で選択）</td><td>a56d6c3 <code>frontend/app/repo-stream.ts</code> ハンク2: パス＋<code>@@@ -180,7 -256,7 +267,7 @@@</code>＋そのハンクの行だけ</td></tr>
+<tr><td>差分ビュー「本文差分なし」（空ファイル追加・名前変更のみ・権限のみ）。切り詰められた末尾ファイルは含めない</td><td>8cdbbb8: <code>backend/app/bus.py</code>（+37）が消え、<code>backend/app/__init__.py</code> に <code>new file mode 100644</code></td></tr>
+<tr><td>ファイル履歴の追加・変更・名前変更行から「このコミットの原文」</td><td>HEAD・<code>frontend/app/branch-relation.mjs</code>（追跡オン）: 原文表示が <code>a9273514…</code> の <code>.mjs</code> 本文</td></tr>
+<tr><td>版指定ファイル本文の「一致行へ移動」一覧（同じ行の複数一致は1項目）</td><td>a0a8194 <code>frontend/app/git-guide.tsx</code> で <code>useState</code>: 3・40〜51行目。51行目を選ぶと51行目の一致が強調</td></tr>
+<tr><td>コミットで選択したファイルだけの <code>git show</code> コマンドをコピー（Git詳細とリポジトリ全体のコミット検索の両方）</td><td>59e5d77 で detail.py・main.py を選択 → コピーしたコマンドを実行すると差分は2ファイルのみ</td></tr>
+<tr><td>変更ファイルのディレクトリ条件に「子ディレクトリを含む」</td><td>59e5d77: backend 直下のみ 0/4 → 子を含む 4/4、backend/app 2/4</td></tr>
+<tr><td>ブランチ履歴の各行で「比較元にする」「比較先にする」→ 既存のコミット比較を完全SHA・直接比較で開く</td><td>origin/main の 41fdc51 → b18f519: 比較欄に完全SHA、ファイル40、<code>backend/app/main.py</code> +16 −0</td></tr>
+<tr><td>版ごとのファイル容量の各行に「この版までの履歴」（容量を計測したコミットSHAとパスをファイル履歴へ）</td><td>a0a8194 サイズ降順の先頭 <code>docs/daily-ui-20261008/history.png</code>（307,858 B）→ 版 a0a8194b…・パス入力済み、履歴は 502ad733 の1件</td></tr>
+</table>
+
+<h2>UIをリッチに（+2 × 4）</h2>
+<table><tr><th>内容</th><th>確認</th></tr>
+<tr><td>agent履歴の各行に報告時のworktree名（展開でフルパス）</td><td>design_db feat/calc-cable-sizing の履歴: 「worktree calc-cable-sizing」</td></tr>
+<tr><td>マージ済みPRカードをマージ日ごとに見出し＋日別件数</td><td>design_db 全期間: 55日分、日別件数の合計328 = 表示件数</td></tr>
+<tr><td>ファイル名の変遷を履歴表の上に表示</td><td><code>5219d3e9 frontend/app/branch-relation.js → frontend/app/branch-relation.mjs</code></td></tr>
+<tr><td>本文上のコピー・行帰属範囲の縦線と始点/終点</td><td>README 10〜15行で6行に印、終了行を9にすると印が消える</td></tr>
+</table>
+
+<h2>バグ修正（+1 × 3）</h2>
+<table><tr><th>内容</th><th>確認</th></tr>
+<tr><td>worktree台帳「同じHEADのみ（0）」を押すと1件出る矛盾（件数の基準が違った）</td><td>ThinkPlant_CT <code>/kvd</code>: ボタン「同じHEADのみ（1件）」と表示 1/4件が一致、表示中の重複 0組</td></tr>
+<tr><td>結合差分（マージ）で「変更行のみ」に全親共通の行が残る</td><td>a56d6c3 repo-stream.ts: <code>agentEvents: AgentEvent[];</code> が消え、<code>projectUpdates</code> と <code>@@@</code> は残る</td></tr>
+<tr><td>ファイル履歴にディレクトリを入れると502（通信障害の案内）</td><td>59e5d77 <code>backend/app</code>・<code>backend/app/</code> とも 422「ファイルのパスを指定してください」。削除済み <code>backend/uv.lock</code> は従来どおり取得</td></tr>
+</table>
+
+<h2>文言修正（+1 × 2）</h2>
+<table><tr><th>内容</th><th>確認</th></tr>
+<tr><td>agent履歴の説明「取得済みイベントだけを表示します」→ 全体／このブランチ／このworktree の取得対象に応じた説明</td><td>通常・ブランチ・worktree の3状態で文言が切り替わる</td></tr>
+<tr><td>0バイトの版指定ファイル「表示できる本文はありません」→「空のファイルです。」</td><td>a0a8194 <code>backend/app/__init__.py</code>: 0 B と「空のファイルです。」</td></tr>
+</table>
+
+<h2>テスト・反映</h2>
+<p>frontend 616/616、tsc OK、backend 495 passed（既存の警告1件）。<code>gitdash-compose up -d --build</code> で反映、http://localhost:4412 。Codexレビューの指摘6件のうち3件を採用（末尾スラッシュのディレクトリ、URLエラーの解除、切り詰め末尾の分類）、3件は実害のない端ケースとして却下。</p>
+</html>

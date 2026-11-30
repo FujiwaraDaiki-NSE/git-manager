@@ -3,6 +3,7 @@
 import { resolveBranchCommits } from "./branch-commits.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CopyButton from "./copy-button";
+import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
 import { uniqueLocalForCommit } from "./project-flow.mjs";
 import {
   filterHistory,
@@ -146,6 +147,8 @@ export default function BranchHistoryExplorer({
   const rows = project.branch_rows ?? [];
   const [open, setOpen] = useState(false);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [compareBase, setCompareBase] = useState<string | null>(null);
+  const [compareTarget, setCompareTarget] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<HistoryKind>("all");
   const [authorFilter, setAuthorFilter] = useState("");
@@ -165,6 +168,8 @@ export default function BranchHistoryExplorer({
   // selected implicitly when that happens.
   useEffect(() => {
     setSelectedRowId(null);
+    setCompareBase(null);
+    setCompareTarget(null);
   }, [project.id, project.main_path]);
 
   const selectedRow = rows.find((row) => row.id === selectedRowId) ?? null;
@@ -279,6 +284,13 @@ export default function BranchHistoryExplorer({
   }, [hasBuffered, historyOffset, loading, project.main_path, selectedIdentity, selectedRow]);
 
   const selectedTips = selectedRow?.history_heads.map((hash) => ({ hash, metadata: selectedRow ? metadataMap(project, selectedRow).get(hash) ?? null : null })) ?? [];
+  const compareHref = compareBase !== null && compareTarget !== null && compareBase !== compareTarget
+    ? buildInvestigationShareUrl(
+      `/project?${new URLSearchParams({ path: project.main_path, tab: "info" })}#commit-compare`,
+      "compare",
+      { base: compareBase, target: compareTarget, mode: "direct" },
+    )
+    : null;
 
   return (
     <section className="branch-history-explorer" aria-labelledby="branch-history-explorer-title">
@@ -296,7 +308,11 @@ export default function BranchHistoryExplorer({
           <div className="branch-history-explorer-selector">
             <label>
               <span>対象ブランチ</span>
-              <select aria-label="履歴を調べるブランチ" value={selectedRowId ?? ""} onChange={(event) => setSelectedRowId(event.target.value || null)}>
+              <select aria-label="履歴を調べるブランチ" value={selectedRowId ?? ""} onChange={(event) => {
+                setSelectedRowId(event.target.value || null);
+                setCompareBase(null);
+                setCompareTarget(null);
+              }}>
                 <option value="">ブランチを選択</option>
                 {rows.map((row) => <option key={row.id} value={row.id}>{rowLabel(row)}</option>)}
               </select>
@@ -332,6 +348,19 @@ export default function BranchHistoryExplorer({
               {exportStatus && <span>{exportStatus}</span>}
             </div>
 
+            {records.length > 0 && <div className="branch-history-explorer-coverage" role="group" aria-label="比較するコミット">
+              <div className="branch-history-explorer-tip" role="status">
+                <span>比較元</span>
+                {compareBase === null ? <span>未選択</span> : <code title={compareBase}>{shortHash(compareBase)}</code>}
+                <span>比較先</span>
+                {compareTarget === null ? <span>未選択</span> : <code title={compareTarget}>{shortHash(compareTarget)}</code>}
+                {compareBase !== null && compareBase === compareTarget && <span>異なるコミットを選んでください。</span>}
+              </div>
+              {compareHref === null
+                ? <button className="subtle-button" type="button" disabled>コミット比較を開く</button>
+                : <a className="subtle-button" href={compareHref}>コミット比較を開く</a>}
+            </div>}
+
             {records.length === 0 ? <p className="branch-history-explorer-empty" role="status">{selectedRow.history_available ? "このブランチの取得済み履歴はありません。" : "履歴を取得できませんでした。"}</p> : filtered.length === 0 ? <p className="branch-history-explorer-empty" role="status">{dateRangeError ? "日付範囲が無効なため、コミットを表示できません。" : "取得済み履歴に一致するコミットはありません。条件を変えてください。"}</p> : <div className="branch-history-table-wrap" role="region" aria-label={`${selectedRow.name} のコミット履歴`} tabIndex={0}>
               <table className="branch-history-table">
                 <thead><tr><th scope="col">ハッシュ</th><th scope="col">件名</th><th scope="col">作成者</th><th scope="col">日時</th><th scope="col">種類</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
@@ -341,7 +370,11 @@ export default function BranchHistoryExplorer({
                   <td>{commit.author || "作成者未取得"}</td>
                   <td><time dateTime={commit.date ?? undefined}>{exactDate(commit.date)}</time></td>
                   <td><span className={`branch-history-kind${commit.isMerge === null ? " is-unknown" : ""}`}>{kindLabel(commit.isMerge)}</span></td>
-                  <td><button className="table-action" type="button" onClick={() => onSelect(commit.event, selectedRow.id)}>詳細</button></td>
+                  <td>
+                    <button className="table-action" type="button" onClick={() => onSelect(commit.event, selectedRow.id)}>詳細</button>
+                    <button className="table-action" type="button" aria-pressed={compareBase === commit.hash} onClick={() => setCompareBase(commit.hash)}>比較元にする</button>
+                    <button className="table-action" type="button" aria-pressed={compareTarget === commit.hash} onClick={() => setCompareTarget(commit.hash)}>比較先にする</button>
+                  </td>
                 </tr>)}</tbody>
               </table>
             </div>}
