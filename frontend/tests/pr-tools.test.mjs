@@ -6,6 +6,7 @@ import {
   collectMergedPullRequests,
   dedupePullRequests,
   filterOpenPullRequests,
+  sortOpenPullRequestsByUpdate,
   filterPullRequests,
   filterPullRequestDetails,
   localCalendarDate,
@@ -265,11 +266,32 @@ test("オープンPRのレビュー・CI条件を組み合わせて絞り込む"
     { ...ready, ciState: "ERROR" },
     { ...ready, ciState: "FAILURE" },
   ];
-  const options = { query: "", target: "main", excludeDraft: true, review: "REVIEW_REQUIRED", ci: "SUCCESS" };
+  const options = { query: "", target: "main", excludeDraft: true, review: "REVIEW_REQUIRED", ci: "SUCCESS", source: "", reviewer: "" };
   assert.deepEqual(filterOpenPullRequests(pulls, options), [ready]);
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, review: "none", ci: "none" }), [pulls[5]]);
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, ci: "FAILURE" }), [pulls[7], pulls[8]]);
   assert.throws(() => filterOpenPullRequests(pulls, { ...options, ci: undefined }), /provided explicitly/);
+});
+
+test("オープンPRの作成元と取得済みレビュー依頼先で絞り込む", () => {
+  const same = { headRepository: "example/renamed", isCrossRepository: false, reviewRequests: { reviewers: ["Alice"], complete: true } };
+  const fork = { headRepository: null, isCrossRepository: true, reviewRequests: { reviewers: ["Bob"], complete: false } };
+  const unknown = { headRepository: "example/renamed", isCrossRepository: null, reviewRequests: null };
+  const pulls = [same, fork, unknown];
+  const options = { query: "", target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "" };
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, source: "same", reviewer: " ALICE " }), [same]);
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, source: "fork", reviewer: " BOB " }), [fork]);
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, source: "unknown" }), [unknown]);
+});
+
+test("オープンPRの更新日時を昇順・降順に並べ、未取得は末尾に置く", () => {
+  const newer = { updatedAt: "2026-12-02T01:00:12Z" };
+  const older = { updatedAt: "2026-12-02T01:00:11Z" };
+  const unknown = { updatedAt: null };
+  const pulls = [unknown, newer, older];
+  assert.deepEqual(sortOpenPullRequestsByUpdate(pulls, "oldest"), [older, newer, unknown]);
+  assert.deepEqual(sortOpenPullRequestsByUpdate(pulls, "newest"), [newer, older, unknown]);
+  assert.deepEqual(pulls, [unknown, newer, older]);
 });
 
 test("コピー用Markdownは渡された順に状態とリンクを出力し、PRごとに1行にまとめる", () => {

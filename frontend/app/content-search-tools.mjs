@@ -256,6 +256,19 @@ export function contentSearchQuery(path, revision, query, caseSensitive, directo
   }).toString();
 }
 
+/** Reproduce the Git search for a successful response, before API result limits. */
+export function contentSearchGrepCommand(path, { pinned_hash, query, case_sensitive, directory }) {
+  requiredBoolean(case_sensitive, "case_sensitive");
+  const args = [
+    "git", "-C", shellQuote(path), "--literal-pathspecs", "grep",
+    "--no-ext-grep", "--no-textconv", "--fixed-strings", "--no-color", "--line-number", "--full-name", "-I",
+  ];
+  if (!case_sensitive) args.push("--ignore-case");
+  args.push("-e", shellQuote(query), shellQuote(pinned_hash), "--");
+  if (requiredString(directory, "directory") !== "") args.push(shellQuote(directory));
+  return args.join(" ");
+}
+
 /** Keep a response tied to one explicit repository investigation. */
 export function contentSearchRequestKey(path, revision, query, caseSensitive, directory) {
   if ([path, revision, query, directory].some((value) => typeof value !== "string") || typeof caseSensitive !== "boolean") return null;

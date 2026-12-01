@@ -5,11 +5,13 @@ import { useRepoStream } from "./repo-stream";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
+import { agentStateLabel, agentTaskState } from "./agent-overview.mjs";
 import { FAVORITES_STORAGE_KEY, parseFavoriteIds } from "./home-overview.mjs";
 import {
   PROJECT_SWITCHER_ORDERS,
   RECENT_PROJECT_PATHS_STORAGE_KEY,
   filterProjectSwitcherProjects,
+  findProjectSwitcherAgentReports,
   findProjectSwitcherWorktrees,
   parseRecentProjectPaths,
   projectSwitcherResultIndex,
@@ -19,6 +21,7 @@ import {
 } from "./project-switcher-tools.mjs";
 
 type ProjectSwitcherOrder = typeof PROJECT_SWITCHER_ORDERS[number];
+const CHANGED_FILE_DISPLAY_LIMIT = 5;
 
 const orderLabels: Record<ProjectSwitcherOrder, string> = {
   recent: "最近の活動",
@@ -161,6 +164,7 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
   const filters = useMemo(() => ({ query, favoritesOnly, recentOnly, favoriteIds: favorites, recentPaths }), [query, favoritesOnly, recentOnly, favorites, recentPaths]);
   const matches = useMemo(() => filterProjectSwitcherProjects(orderedProjects, filters), [orderedProjects, filters]);
   const worktreeMatches = useMemo(() => findProjectSwitcherWorktrees(orderedProjects, repos, filters, homeQuery), [orderedProjects, repos, filters, homeQuery]);
+  const reportMatches = useMemo(() => findProjectSwitcherAgentReports(orderedProjects, repos, filters, homeQuery), [orderedProjects, repos, filters, homeQuery]);
 
   const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -204,7 +208,7 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
         ? "最近見たもの"
         : null;
   const emptyMessage = hasQuery
-    ? "一致するプロジェクトや作業ディレクトリがありません。"
+    ? "一致するプロジェクト、作業ディレクトリ、agent報告がありません。"
     : activeFilterLabel !== null
       ? `「${activeFilterLabel}」に一致するプロジェクトがありません。`
       : "一致するプロジェクトがありません。";
@@ -224,8 +228,8 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
     <dialog className="project-switch-dialog" ref={dialog} aria-labelledby="project-switch-title" onCancel={(event) => { event.preventDefault(); closeSwitcher(); }} onClick={(event) => { if (event.target === event.currentTarget) { const rect = event.currentTarget.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeSwitcher(); } }}>
       <div className="project-switch-heading"><div><span className="eyebrow">QUICK SWITCH</span><h2 id="project-switch-title">プロジェクトを切り替え</h2></div><button className="icon-close" type="button" aria-label="プロジェクトの切り替えを閉じる" onClick={closeSwitcher}>×</button></div>
       <div className="project-switch-search">
-        <label><span className="sr-only">プロジェクト・ブランチ・作業ディレクトリを検索</span><input ref={input} type="search" placeholder="プロジェクト名・ブランチ名・パス・リモート・HEADのSHA" aria-describedby={searchHintId} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} /></label>
-        <p className="project-switch-local-note" id={searchHintId}>作業ディレクトリの検索例 <code>git-manager main</code>。HEADのSHAは先頭4桁から検索できます。</p>
+        <label><span className="sr-only">プロジェクト・ブランチ・作業ディレクトリ・変更ファイル・agent報告を検索</span><input ref={input} type="search" placeholder="プロジェクト名・ブランチ名・変更ファイル・agent報告など" aria-describedby={searchHintId} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} /></label>
+        <p className="project-switch-local-note" id={searchHintId}>検索対象は作業パス・リモート・取得済みの変更パス・最新のagent報告（要約と質問）など。HEADのSHAは先頭4桁から検索できます。</p>
       </div>
       <div className="project-switch-options" role="group" aria-label="プロジェクトの絞り込みと並び順">
         <button className="project-switch-filter" type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly((value) => !value)}>{favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入りのみ"}</button>
@@ -237,19 +241,35 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
       {favoritesStorageIssue && <div className="project-switch-storage-issue" role="alert">お気に入りの保存データを読み込めません。ホーム画面で保存を再設定できます。</div>}
       {recentStorageIssue && <div className="project-switch-storage-issue" role="alert">最近見た履歴を保存できないため、この画面では一時的に表示しています。</div>}
       {error && <div className="project-switch-empty" role="alert">プロジェクト一覧を取得できませんでした。{showResults && "前回取得した一覧を表示しています。"}<button className="subtle-button" type="button" onClick={refreshProjects}>再試行</button></div>}
-      <div className="project-switch-count" role="status">{initialLoading ? "プロジェクトを読み込み中…" : showResults ? `${matches.length} プロジェクト${hasQuery ? ` · ${worktreeMatches.length} 作業ディレクトリ` : ""}${loading ? " · 更新中" : ""}` : ""}</div>
+      <div className="project-switch-count" role="status">{initialLoading ? "プロジェクトを読み込み中…" : showResults ? `${matches.length} プロジェクト${hasQuery ? ` · ${worktreeMatches.length} 作業ディレクトリ · ${reportMatches.length} agent報告` : ""}${loading ? " · 更新中" : ""}` : ""}</div>
       {showResults && <div className="project-switch-results">
         {matches.map((project) => project.main_path === null ? <div className="project-switch-unavailable" key={project.id} aria-disabled="true">{project.name}<span>作業パス未取得</span></div> : <Link prefetch={false} href={`/project?path=${encodeURIComponent(project.main_path)}&tab=flow&range=7d${homeQuery ? `&home=${encodeURIComponent(homeQuery)}` : ""}`} key={project.id} data-project-switch-result="true" aria-current={project.main_path === currentPath ? "page" : undefined} onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}><span><strong>{project.name}</strong><code>{project.main_path}</code></span><span>{project.main_path === currentPath ? "表示中" : "→"}</span></Link>)}
-        {worktreeMatches.map(({ project, path, branch, href, statusHref }) => (
+        {worktreeMatches.map(({ project, path, branch, matchedEntries, matchedHead, href, statusHref }) => (
           <div key={path} className="project-switch-worktree">
             <Link prefetch={false} href={href} className="project-switch-worktree-main" data-project-switch-result="true" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>
-              <span><strong>{branch === null ? "HEAD切り離し（ブランチなし）" : branch}</strong><span>{project.name}</span><code>{path}</code></span>
+              <span>
+                <strong>{branch === null ? "HEAD切り離し（ブランチなし）" : branch}</strong><span>{project.name}</span><code>{path}</code>
+                {matchedHead !== null && <code title={matchedHead}>HEAD {matchedHead.slice(0, 7)}<span className="sr-only">（完全値 {matchedHead}）</span></code>}
+                {matchedEntries.slice(0, CHANGED_FILE_DISPLAY_LIMIT).map((entry) => <code key={entry.xy + entry.path}>{entry.xy} {entry.original_path !== null && `${entry.original_path} → `}{entry.path}</code>)}
+                {matchedEntries.length > CHANGED_FILE_DISPLAY_LIMIT && <span>他 {matchedEntries.length - CHANGED_FILE_DISPLAY_LIMIT} 件</span>}
+              </span>
               <span aria-hidden="true">→</span>
             </Link>
             <Link prefetch={false} href={statusHref} aria-label={`Git状態を開く（${path}）`} data-project-switch-result="true" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>Git状態</Link>
           </div>
         ))}
-        {matches.length === 0 && worktreeMatches.length === 0 && <div className="project-switch-empty">
+        {reportMatches.map(({ key, project, task, href }) => {
+          const branch = task.branch === "(detached)" ? "HEAD切り離し（ブランチなし）" : task.branch;
+          const content = <span>
+            <strong>{branch}</strong><span>{project.name} · {agentStateLabel(agentTaskState(task))}</span>
+            {task.summary && <span>{task.summary}</span>}
+            {task.decision?.question && <span>質問: {task.decision.question}</span>}
+          </span>;
+          return href === null
+            ? <div key={key} className="project-switch-report project-switch-report-unavailable" aria-disabled="true">{content}<small>報告先の作業パスまたはレーンを特定できません</small></div>
+            : <Link key={key} prefetch={false} href={href} className="project-switch-report" data-project-switch-result="true" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>{content}<span aria-hidden="true">→</span></Link>;
+        })}
+        {matches.length === 0 && worktreeMatches.length === 0 && reportMatches.length === 0 && <div className="project-switch-empty">
           {emptyMessage}
           {(hasQuery || (activeFilterLabel !== null && projects.length > 0)) && <button className="subtle-button" type="button" onClick={handleEmptyReset}>
             {hasQuery ? "検索をクリア" : `「${activeFilterLabel}」の絞り込みを解除`}

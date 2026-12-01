@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { contentSearchContext } from '../app/content-search-tools.mjs';
 import {
+  compareContentSearchPaths,
   contentSearchContextBlocks,
   contentSearchExtension,
   contentSearchExtensions,
@@ -21,6 +22,22 @@ const matches = [
   { path: 'scripts/check', line: 30, text: 'Needle active' },
 ];
 const conditions = (overrides) => ({ extension: null, lineFrom: '', lineTo: '', excludedQuery: '', hideReviewed: false, reviewedKeys: new Set(), ...overrides });
+
+test('content comparison uses distinct paths and ignores line changes within a shared file', () => {
+  const base = { truncated: false, matches: matches.slice(0, 3) };
+  const target = { truncated: false, matches: [{ ...matches[0], line: 42 }, ...matches.slice(3)] };
+  assert.deepEqual(compareContentSearchPaths(base, target), {
+    added: ['.gitignore', 'scripts/check'],
+    removed: ['docs/guide.md'],
+  });
+});
+
+test('content comparison leaves the path differences unknown if either result is truncated', () => {
+  const full = { truncated: false, matches: [] };
+  const partial = { truncated: true, matches };
+  assert.equal(compareContentSearchPaths(full, partial), null);
+  assert.equal(compareContentSearchPaths(partial, full), null);
+});
 
 test('content extensions distinguish extensionless dotfiles and normalize suffix case', () => {
   assert.deepEqual(contentSearchExtensions(matches), ['', '.md', '.ts']);

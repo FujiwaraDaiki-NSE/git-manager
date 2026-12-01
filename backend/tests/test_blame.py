@@ -62,6 +62,7 @@ def test_blame_pins_revision_and_attributes_range_with_exact_metadata(tmp_path: 
     assert [line["final_line"] for line in result["lines"]] == [2, 3]
     assert result["lines"][0]["original_line"] == 2
     assert result["lines"][0]["commit"] == second
+    assert result["lines"][0]["previous"] == {"commit": first, "path": "src/example.ts"}
     assert result["lines"][0]["author"] == "Second Author"
     assert result["lines"][0]["email"] == "second@example.test"
     assert result["lines"][0]["summary"] == "change second line"
@@ -111,6 +112,21 @@ def test_blame_rename_metadata_reports_original_path(tmp_path: Path) -> None:
     assert result is not None
     assert [line["commit"] for line in result["lines"]] == [base, base]
     assert {line["path"] for line in result["lines"]} == {old_name}
+    assert all(line["previous"] is None for line in result["lines"])
+
+
+def test_blame_reports_previous_path_when_a_line_changes_in_a_rename(tmp_path: Path) -> None:
+    configure(tmp_path)
+    old_name = "old\tname.txt"
+    new_name = "new name.txt"
+    unchanged = "enough unchanged text to detect the rename\n"
+    base = commit_file(tmp_path, old_name, f"before\n{unchanged}", "base")
+    git(tmp_path, "mv", "--", old_name, new_name)
+    latest = commit_file(tmp_path, new_name, f"after\n{unchanged}", "rename and edit")
+
+    result = blame.get_blame(str(tmp_path), latest, new_name, 1, 1)
+    assert result is not None
+    assert result["lines"][0]["previous"] == {"commit": base, "path": old_name}
 
 
 def test_blame_rejects_binary_symlink_and_gitlink_objects(tmp_path: Path) -> None:
@@ -172,7 +188,7 @@ def test_blame_range_and_path_validation_are_explicit(tmp_path: Path) -> None:
     for start, end in ((0, 1), (2, 1), (1, blame.MAX_LINES + 1)):
         with pytest.raises(blame.BlameInputError):
             blame.get_blame(str(tmp_path), head, "safe.txt", start, end)
-    with pytest.raises(blame.BlameGitError):
+    with pytest.raises(blame.BlameInputError, match="最終行は2"):
         blame.get_blame(str(tmp_path), head, "safe.txt", 1, 3)
     for unsafe in ("", "/tmp/outside", "../outside", "dir/../outside", "safe.txt\x00x"):
         with pytest.raises(blame.BlameInputError):
@@ -181,6 +197,19 @@ def test_blame_range_and_path_validation_are_explicit(tmp_path: Path) -> None:
     option_result = blame.get_blame(str(tmp_path), option_path_head, "--all", 1, 1)
     assert option_result is not None and option_result["lines"][0]["content"] == "option path"
     assert blame.get_blame(str(tmp_path), "--all", "safe.txt", 1, 1) is None
+
+
+def test_blame_counts_only_git_line_boundaries(tmp_path: Path) -> None:
+    configure(tmp_path)
+    head = commit_file(tmp_path, "sample.txt", "one\ntwo\vstill two", "no final newline")
+    result = blame.get_blame(str(tmp_path), head, "sample.txt", 2, 2)
+    assert result is not None and result["lines"][0]["content"] == "two\vstill two"
+    with pytest.raises(blame.BlameInputError, match="最終行は2"):
+        blame.get_blame(str(tmp_path), head, "sample.txt", 2, 3)
+
+    empty_head = commit_file(tmp_path, "sample.txt", "", "empty")
+    with pytest.raises(blame.BlameInputError, match="最終行は0"):
+        blame.get_blame(str(tmp_path), empty_head, "sample.txt", 1, 1)
 
 
 def test_blame_does_not_mutate_repository(tmp_path: Path) -> None:

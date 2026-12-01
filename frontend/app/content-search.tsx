@@ -1,8 +1,9 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import CopyButton from "./copy-button";
 import { blameQuery } from "./blame-explorer-tools.mjs";
+import { findRepositoryTextMatches } from "./repository-text-tools.mjs";
 import {
   CONTENT_SEARCH_SORTS,
   adjacentContentSearchMatches,
@@ -10,6 +11,7 @@ import {
   contentSearchContext,
   contentSearchCsv,
   contentSearchFileQuery,
+  contentSearchGrepCommand,
   contentSearchInvestigationMarkdown,
   contentSearchJson,
   contentSearchMatchKey,
@@ -21,6 +23,7 @@ import {
   contentSearchVisibleMatches,
 } from "./content-search-tools.mjs";
 import {
+  compareContentSearchPaths,
   contentSearchContextBlocks,
   contentSearchExtensions,
   contentSearchExtraConditionsMarkdown,
@@ -72,7 +75,21 @@ type ContentSearchContext = {
   lines: { line: number; text: string; highlight: boolean }[];
 };
 
-function FileMatchContext({ blocks, selectedLine }: { blocks: ContentSearchContext[]; selectedLine: number }) {
+function highlightSearchText(text: string, query: string, caseSensitive: boolean) {
+  const pieces: ReactNode[] = [];
+  let cursor = 0;
+  for (const { offset, end } of findRepositoryTextMatches(text, query, caseSensitive).slice(0, 100)) {
+    pieces.push(text.slice(cursor, offset), <mark key={offset}>{text.slice(offset, end)}</mark>);
+    cursor = end;
+  }
+  return [...pieces, text.slice(cursor)];
+}
+
+function FileMatchContext({ blocks, selectedLine, search }: {
+  blocks: ContentSearchContext[];
+  selectedLine: number;
+  search: ContentSearchResponse;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -94,7 +111,7 @@ function FileMatchContext({ blocks, selectedLine }: { blocks: ContentSearchConte
         return <div key={line.line} ref={selected ? selectedRef : null} aria-current={selected ? "true" : undefined}
           className={`content-search-context-line${line.highlight ? " is-match" : ""}`} data-line={line.line} data-highlighted={line.highlight ? "true" : "false"}>
           <span className="content-search-context-number" aria-hidden="true">{line.line}</span>
-          <code>{line.text}</code>
+          <code>{line.highlight ? highlightSearchText(line.text, search.query, search.case_sensitive) : line.text}</code>
           {line.highlight && <span className="content-search-highlight-label">{selected ? "選択した一致" : "一致"}</span>}
         </div>;
       })}
@@ -156,7 +173,7 @@ function isSearchResponse(value: unknown): value is ContentSearchResponse {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<ContentSearchResponse>;
   return isString(item.revision)
-    && isString(item.pinned_hash)
+    && isString(item.pinned_hash) && /^[0-9a-f]{40,64}$/u.test(item.pinned_hash)
     && isString(item.query)
     && typeof item.case_sensitive === "boolean"
     && isString(item.directory)
@@ -191,8 +208,76 @@ async function responseError(response: Response) {
   return `HTTP ${response.status}`;
 }
 
+async function fetchContentSearch(params: string, signal: AbortSignal) {
+  const response = await fetch(`/api/repo/content-search?${params}`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error(await responseError(response));
+  const value: unknown = await response.json();
+  if (!isSearchResponse(value)) throw new Error("内容検索の応答形式が不正です。");
+  return value;
+}
+
 function shortHash(value: string) {
   return value.slice(0, 12);
+}
+
+type ComparisonState =
+  | { status: "idle" | "loading" }
+  | { status: "ready"; target: ContentSearchResponse }
+  | { status: "error"; message: string };
+
+function ContentSearchComparison({ path, base }: { path: string; base: ContentSearchResponse }) {
+  const [revision, setRevision] = useState("");
+  const [state, setState] = useState<ComparisonState>({ status: "idle" });
+  const controllerRef = useRef<AbortController | null>(null);
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  async function compare() {
+    if (revision.trim() === "" || state.status === "loading") return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setState({ status: "loading" });
+    try {
+      const params = contentSearchQuery(path, revision, base.query, base.case_sensitive, base.directory);
+      const target = await fetchContentSearch(params, controller.signal);
+      if (target.query !== base.query || target.case_sensitive !== base.case_sensitive || target.directory !== base.directory) {
+        throw new Error("比較元と異なる検索条件の応答が返されました。");
+      }
+      if (!controller.signal.aborted) setState({ status: "ready", target });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setState({ status: "error", message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+
+  const target = state.status === "ready" ? state.target : null;
+  const changes = target === null ? null : compareContentSearchPaths(base, target);
+
+  return <section className="content-search-comparison" aria-label="2つの版の一致ファイルを比較">
+    <div className="content-search-inputs">
+      <label><span>比較先のリビジョン</span><input type="text" value={revision} onChange={(event) => {
+        controllerRef.current?.abort();
+        setRevision(event.target.value);
+        setState({ status: "idle" });
+      }} /></label>
+      <button type="button" className="subtle-button" disabled={revision.trim() === "" || state.status === "loading"} onClick={() => void compare()}>一致ファイルを比較</button>
+    </div>
+    {state.status === "loading" && <p className="content-search-status" role="status">比較先を検索中…</p>}
+    {state.status === "error" && <p className="content-search-error" role="alert">比較先を検索できませんでした。（{state.message}）</p>}
+    {target !== null && <>
+      <p className="content-search-status" role="status">
+        比較元 <code title={base.pinned_hash}>{shortHash(base.pinned_hash)}</code> → 比較先 <code title={target.pinned_hash}>{shortHash(target.pinned_hash)}</code>
+      </p>
+      {changes === null ? <p className="content-search-truncated" role="status">
+        {base.truncated && target.truncated ? "両方の版" : base.truncated ? "比較元" : "比較先"}の検索結果が上限に達したため、一致ファイルの増減は未確定です。
+      </p> : <div className="content-search-path-changes">
+        {([["比較先だけで一致", changes.added], ["比較元だけで一致", changes.removed]] as const).map(([label, paths]) => <div key={label}>
+          <h4>{label} · {paths.length.toLocaleString()} ファイル</h4>
+          {paths.length > 0 && <ul>{paths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>}
+        </div>)}
+      </div>}
+    </>}
+  </section>;
 }
 
 type LineOrigin = { final_line: number; commit: string; summary: string; author: string | null };
@@ -410,12 +495,7 @@ export default function ContentSearch({ path }: { path: string }) {
     setPreviewError(null);
     setOpen(true);
     const params = contentSearchQuery(path, revision, query, caseSensitive, directory);
-    void fetch(`/api/repo/content-search?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
-      if (!response.ok) throw new Error(await responseError(response));
-      const value: unknown = await response.json();
-      if (!isSearchResponse(value)) throw new Error("内容検索の応答形式が不正です。");
-      return value;
-    }).then((value) => {
+    void fetchContentSearch(params, controller.signal).then((value) => {
       if (controller.signal.aborted || searchKeyRef.current !== activeKey) return;
       setMatches(value.matches);
       setPinnedHash(value.pinned_hash);
@@ -615,6 +695,10 @@ export default function ContentSearch({ path }: { path: string }) {
           {exportStatus && <span>{exportStatus}</span>}
         </div>
         {result.truncated && <p className="content-search-truncated" role="status">結果は上限 {result.limit.toLocaleString()} 行または {formatBytes(result.byte_limit)} に達したため一部だけを表示しています。</p>}
+        <div className="content-search-grep">
+          <CopyButton value={contentSearchGrepCommand(path, result)} label="検索を再現する git grep をコピー" />
+        </div>
+        <ContentSearchComparison key={path} path={path} base={result} />
         <div className="content-search-tools" role="group" aria-label="内容検索結果の操作">
           <label className="content-search-local-search"><span>取得済み一致行を検索（path / 内容）</span><input type="search" value={localQuery} onChange={(event) => setLocalQuery(event.target.value)} placeholder="pathまたは内容" aria-label="取得済み一致行をpathまたは内容で検索" /></label>
           <label><span>path（完全一致）</span><select value={pathFilter} onChange={(event) => setPathFilter(event.target.value)} aria-label="取得済み一致行をpathで完全一致絞り込み"><option value="">すべて</option>{paths.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
@@ -651,7 +735,7 @@ export default function ContentSearch({ path }: { path: string }) {
           return <tr key={key} className={selected ? "is-selected" : undefined} aria-selected={selected}>
             <td className="content-search-path"><code title={match.path}>{match.path}</code></td>
             <td className="content-search-line"><strong>{match.line}</strong></td>
-            <td className="content-search-text"><code>{match.text}</code></td>
+            <td className="content-search-text"><code>{highlightSearchText(match.text, result.query, result.case_sensitive)}</code></td>
             <td className="content-search-row-actions"><div className="content-search-match-actions"><button type="button" className="table-action" onClick={() => selectMatch(match)} aria-label={`${match.path} ${match.line}行の前後を表示`}>前後を表示</button><button type="button" className="table-action" aria-pressed={reviewed} onClick={() => toggleReviewed(match)} aria-label={`${match.path} ${match.line}行を${reviewed ? "未確認に戻す" : "確認済みにする"}`}>{reviewed ? "✓ 確認済み" : "確認済みにする"}</button></div></td>
           </tr>;
         })}</tbody></table></div>}
@@ -674,7 +758,7 @@ export default function ContentSearch({ path }: { path: string }) {
           {previewState === "loading" && <p className="content-search-status" role="status">ファイル内容を取得中…</p>}
           {previewState === "error" && <p className="content-search-error" role="alert">一致行のファイルを取得できませんでした。{previewError && <span>（{previewError}）</span>}</p>}
           {previewState === "ready" && preview && <>
-            {preview.binary ? <p className="content-search-note" role="status">このファイルはバイナリのため、テキスト前後を表示できません。</p> : preview.text === null ? <p className="content-search-empty" role="status">表示できる本文がありません。</p> : contextBlocks.length > 0 && <FileMatchContext blocks={contextBlocks} selectedLine={selectedMatch.line} />}
+            {preview.binary ? <p className="content-search-note" role="status">このファイルはバイナリのため、テキスト前後を表示できません。</p> : preview.text === null ? <p className="content-search-empty" role="status">表示できる本文がありません。</p> : contextBlocks.length > 0 && <FileMatchContext blocks={contextBlocks} selectedLine={selectedMatch.line} search={result} />}
             {preview.truncated && <p className="content-search-truncated" role="status">ファイル本文が {formatBytes(preview.download_limit)} を超えているため、先頭側のプレビューだけを表示しています。</p>}
             {outsidePreviewCommand !== null && <div className="content-search-note">
               <p role="status">一致行の全文がプレビュー上限に収まりません。ターミナルで前後を確認できます。</p>

@@ -362,26 +362,54 @@ export function openPullRequestSource(pr) {
   return pr.headRepository === null ? null : `${pr.headRepository}:${pr.headRefName}`;
 }
 
+export const openPullRequestSourceOptions = {
+  same: "同一リポジトリ",
+  fork: "fork",
+  unknown: "作成元リポジトリ未取得",
+};
+
+/** @param {boolean | null} isCrossRepository */
+export function openPullRequestSourceKey(isCrossRepository) {
+  if (isCrossRepository === true) return "fork";
+  if (isCrossRepository === false) return "same";
+  return "unknown";
+}
+
 /**
  * @param {import("./types").OpenPullRequest[]} pulls
- * @param {{query: string, target: string, excludeDraft: boolean, review: string, ci: string}} options
+ * @param {{query: string, target: string, excludeDraft: boolean, review: string, ci: string,
+ *   source: string, reviewer: string}} options
  */
-export function filterOpenPullRequests(pulls, { query, target, excludeDraft, review, ci }) {
-  if ([query, target, excludeDraft, review, ci].some((option) => option === undefined)) {
-    throw new TypeError("query, target, excludeDraft, review, and ci must be provided explicitly");
+export function filterOpenPullRequests(pulls, { query, target, excludeDraft, review, ci, source, reviewer }) {
+  if ([query, target, excludeDraft, review, ci, source, reviewer].some((option) => option === undefined)) {
+    throw new TypeError("query, target, excludeDraft, review, ci, source, and reviewer must be provided explicitly");
   }
   const term = query.trim().toLowerCase();
+  const reviewerTerm = reviewer.trim().toLowerCase();
   return pulls.filter((pr) => {
     if (target !== "" && pr.baseRefName !== target) return false;
     if (excludeDraft && pr.isDraft) return false;
     if (review !== "" && openPullRequestReviewKey(pr.reviewDecision) !== review) return false;
     if (ci !== "" && openPullRequestCiKey(pr.ciState) !== ci) return false;
+    if (source !== "" && openPullRequestSourceKey(pr.isCrossRepository) !== source) return false;
+    if (reviewerTerm !== "" && !pr.reviewRequests?.reviewers.some((name) => name.toLowerCase().includes(reviewerTerm))) return false;
     if (term === "") return true;
-    const source = openPullRequestSource(pr);
+    const sourceRef = openPullRequestSource(pr);
     return `#${pr.number}`.includes(term)
       || pr.title.toLowerCase().includes(term)
       || pr.headRefName.toLowerCase().includes(term)
-      || (source !== null && source.toLowerCase().includes(term));
+      || (sourceRef !== null && sourceRef.toLowerCase().includes(term));
+  });
+}
+
+/** @param {import("./types").OpenPullRequest[]} pulls @param {"oldest" | "newest"} order */
+export function sortOpenPullRequestsByUpdate(pulls, order) {
+  return [...pulls].sort((a, b) => {
+    const first = a.updatedAt == null ? NaN : Date.parse(a.updatedAt);
+    const second = b.updatedAt == null ? NaN : Date.parse(b.updatedAt);
+    if (!Number.isFinite(first)) return Number.isFinite(second) ? 1 : 0;
+    if (!Number.isFinite(second)) return -1;
+    return order === "oldest" ? first - second : second - first;
   });
 }
 

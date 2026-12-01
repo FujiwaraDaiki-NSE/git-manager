@@ -3,6 +3,7 @@ export type StashSummary = {
   selector: string;
   subject: string;
   date: string;
+  head_parent: string | null;
 };
 
 export type StashFile = {

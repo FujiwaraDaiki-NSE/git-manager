@@ -168,6 +168,26 @@ def _read(name: str) -> dict[str, Any]:
         return result
 
 
+def _open_review_requests(connection: dict[str, Any] | None) -> dict[str, Any] | None:
+    if connection is None:
+        return None
+    nodes = connection["nodes"]
+    has_next = connection["pageInfo"]["hasNextPage"]
+    if not isinstance(nodes, list) or not isinstance(has_next, bool):
+        raise ValueError("Invalid review requests")
+    reviewers = []
+    for node in nodes:
+        reviewer = None if node is None else node["requestedReviewer"]
+        if reviewer is None:
+            continue
+        if reviewer["__typename"] in ("User", "Bot", "Mannequin"):
+            login = reviewer["login"]
+            if not isinstance(login, str) or not login:
+                raise ValueError("Invalid reviewer login")
+            reviewers.append(login)
+    return {"reviewers": reviewers, "complete": not has_next and len(reviewers) == len(nodes)}
+
+
 def _read_open(name: str) -> dict[str, Any]:
     result = {**unavailable("オープンPRを取得できません。ghの認証・接続を確認してください"),
               "repository": name, "checked_at": time.time()}
@@ -175,8 +195,14 @@ def _read_open(name: str) -> dict[str, Any]:
     query = """query($owner: String!, $name: String!, $endCursor: String) {
       repository(owner: $owner, name: $name) {
         pullRequests(states: OPEN, first: 100, after: $endCursor) {
-          nodes { number url title isDraft headRefName headRefOid baseRefName
-            headRepository { nameWithOwner } reviewDecision
+          nodes { number url title isDraft updatedAt headRefName headRefOid baseRefName baseRefOid
+            headRepository { nameWithOwner } isCrossRepository reviewDecision
+            reviewRequests(first: 20) {
+              pageInfo { hasNextPage }
+              nodes { requestedReviewer {
+                __typename ... on User { login } ... on Bot { login } ... on Mannequin { login }
+              } }
+            }
             commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
           }
           pageInfo { hasNextPage endCursor }
@@ -209,11 +235,15 @@ def _read_open(name: str) -> dict[str, Any]:
             for item in connection["nodes"]:
                 if (not isinstance(item["number"], int) or not isinstance(item["isDraft"], bool)
                     or not all(isinstance(item[key], str) for key in ("url", "title", "headRefName", "headRefOid", "baseRefName"))
+                    or any(item[key] is not None and not isinstance(item[key], str) for key in ("updatedAt", "baseRefOid"))
                     or item["reviewDecision"] not in (None, "APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED")):
                     raise ValueError("Invalid open PR")
                 head_repo = item["headRepository"]
                 if head_repo is not None and not isinstance(head_repo["nameWithOwner"], str):
                     raise ValueError("Invalid head repository")
+                is_cross_repository = item["isCrossRepository"]
+                if is_cross_repository is not None and not isinstance(is_cross_repository, bool):
+                    raise ValueError("Invalid cross-repository flag")
                 commits = item["commits"]["nodes"]
                 if not isinstance(commits, list) or len(commits) > 1:
                     raise ValueError("Invalid latest commit")
@@ -221,8 +251,14 @@ def _read_open(name: str) -> dict[str, Any]:
                 state = rollup["state"] if rollup is not None else None
                 if state not in (None, "SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"):
                     raise ValueError("Invalid CI state")
-                pulls.append({key: item[key] for key in ("number", "url", "title", "isDraft", "headRefName", "headRefOid", "baseRefName", "reviewDecision")} |
-                             {"headRepository": head_repo["nameWithOwner"] if head_repo is not None else None, "ciState": state})
+                pulls.append({
+                    **{key: item[key] for key in ("number", "url", "title", "isDraft", "updatedAt", "headRefName",
+                                                  "headRefOid", "baseRefName", "baseRefOid", "reviewDecision")},
+                    "headRepository": head_repo["nameWithOwner"] if head_repo is not None else None,
+                    "isCrossRepository": is_cross_repository,
+                    "ciState": state,
+                    "reviewRequests": _open_review_requests(item["reviewRequests"]),
+                })
             pages = pages[end:].lstrip()
         if has_next:
             raise ValueError("Incomplete PR pages")

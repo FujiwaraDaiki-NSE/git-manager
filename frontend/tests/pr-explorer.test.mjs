@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import * as projectFlow from "../app/project-flow.mjs";
 import * as prTools from "../app/pr-tools.mjs";
+import * as investigationPresetsTools from "../app/investigation-presets-tools.mjs";
 
 const source = readFileSync(new URL("../app/pr-explorer.tsx", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -21,6 +22,7 @@ runInNewContext(compiled.outputText, {
   require(id) {
     if (id === "react") return { ...require(id), useState: (initial) => openState === null ? useState(initial) : openState.shift() };
     if (id === "./pr-tools.mjs") return prTools;
+    if (id === "./investigation-presets-tools.mjs") return investigationPresetsTools;
     if (id === "./project-flow.mjs") return projectFlow;
     if (id === "next/navigation") return { useSearchParams: () => new URLSearchParams("path=%2Frepo&tab=info&event=old") };
     if (id === "./repo-detail") return {};
@@ -51,9 +53,9 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、ブラ
   const open = { status: "available", checked_at: null, pulls };
   let trackedOnly = false;
   function render(branchRows, query = "") {
-    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}]];
+    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}], ["", () => {}], ["", () => {}], ["newest", () => {}]];
     try {
-      const [component] = exports.default({ project: { github: { open }, branch_rows: branchRows } }).props.children;
+      const [component] = exports.default({ project: { github: { open, repository: "example/repo" }, branch_rows: branchRows } }).props.children;
       return component.type(component.props);
     } finally {
       openState = null;
@@ -80,24 +82,26 @@ test("オープンPRの取得結果から件数と照会時刻を表示する", 
   const checkedAt = Date.parse("2026-10-02T00:00:00Z") / 1000;
   const render = (open) => renderToStaticMarkup(createElement(exports.default, {
     project: {
+      main_path: "/repo",
       branch_rows: [{
         locals: [{ id: "local:ready", branch: "ready" }],
         pull_requests: [],
         open_pull_requests: [{ number: 2 }],
       }],
       observed_at: checkedAt + 7200,
-      github: { status: "available", checked_at: checkedAt + 3600, open },
+      github: { status: "available", repository: "example/repo", checked_at: checkedAt + 3600, open },
     },
   }));
   const open = { status: "available", reason: null, checked_at: checkedAt };
   const passingPr = {
     number: 1, url: "https://github.com/example/repo/pull/1", title: "確認済み",
-    headRefName: "ready", headRepository: "example/first-fork", baseRefName: "main", isDraft: false,
+    headRefName: "ready", headRepository: "example/renamed", isCrossRepository: false, baseRefName: "main", isDraft: false,
+    reviewRequests: { reviewers: ["alice"], complete: false },
     ciState: "SUCCESS", reviewDecision: "APPROVED",
   };
   const failingPr = { ...passingPr, number: 2, url: "https://github.com/example/repo/pull/2", title: "CI修正", ciState: "FAILURE" };
   const reviewPr = { ...passingPr, number: 3, url: "https://github.com/example/repo/pull/3", title: "レビュー依頼", reviewDecision: "REVIEW_REQUIRED" };
-  const draftPr = { ...passingPr, number: 4, url: "https://github.com/example/repo/pull/4", title: "下書き", headRepository: null, isDraft: true, reviewDecision: null, ciState: null };
+  const draftPr = { ...passingPr, number: 4, url: "https://github.com/example/repo/pull/4", title: "下書き", headRepository: null, isCrossRepository: null, isDraft: true, reviewDecision: null, ciState: null };
 
   const empty = render({ ...open, pulls: [] });
   assert.match(empty, /オープンPR 0件中、CI失敗・変更要求 0件/);
@@ -115,7 +119,8 @@ test("オープンPRの取得結果から件数と照会時刻を表示する", 
   assert.match(all, /すべてのオープンPR（4件）.*オープンPRを検索.*4 \/ 4 件表示/);
   assert.match(all, /取り込み先.*<option value="main">main<\/option>.*type="checkbox".*Draftを除く/);
   assert.equal(all.match(/<option value="main">/g).length, 1);
-  assert.match(all, /確認済み.*<code>example\/first-fork:ready<\/code> → <code>main<\/code>.*<dt>レビュー<\/dt><dd>レビュー承認<\/dd>.*<dt>CI<\/dt><dd>CI 成功<\/dd>/);
+  assert.match(all, /確認済み.*同一リポジトリ · <code>example\/renamed:ready<\/code> → <code>main<\/code>.*レビュー依頼先 alice · 一部未取得.*<dt>レビュー<\/dt><dd>レビュー承認<\/dd>.*<dt>CI<\/dt><dd>CI 成功<\/dd>/);
+  assert.match(all, /レビュー依頼先のユーザー名.*placeholder="ユーザー名"/);
   assert.match(all, /PR #2.*<strong>CI修正<\/strong>/);
   assert.match(all, /下書き.*作成元リポジトリ未取得 · <code>ready<\/code>/);
   assert.match(all, /レビュー待ち.*下書き<\/strong> <span>Draft<\/span>.*<dt>CI<\/dt><dd>CI なし<\/dd>/);
@@ -134,7 +139,7 @@ test("照会中のオープンPRとマージ済みPRは進行中の表示を使�
     project: {
       branch_rows: [],
       observed_at: 0,
-      github: { status, reason, open: { status, reason, checked_at: null, pulls: [] } },
+      github: { status, reason, repository: null, open: { status, reason, checked_at: null, pulls: [] } },
     },
   }));
   const pending = render("pending", "GitHubに照会中です。完了すると自動で反映します");
@@ -153,7 +158,7 @@ test("オープンPRを番号・題名・作成元で絞り込み、検索を空
     { number: 34, title: "設定を追加", headRepository: "bob/tool", headRefName: "shared" },
     { number: 56, title: "README", headRepository: null, headRefName: "docs" },
   ];
-  const find = (query) => prTools.filterOpenPullRequests(pulls, { query, target: "", excludeDraft: false, review: "", ci: "" }).map(({ number }) => number);
+  const find = (query) => prTools.filterOpenPullRequests(pulls, { query, target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "" }).map(({ number }) => number);
   assert.deepEqual(find("12"), [12]);
   assert.deepEqual(find("#34"), [34]);
   assert.deepEqual(find(" FIX "), [12]);
@@ -174,7 +179,7 @@ test("オープンPRの取り込み先は完全一致で判定し、Draft除外�
     { ...ready, number: 4, baseRefName: "Develop" },
     { ...ready, number: 5, title: "README", headRefName: "docs" },
   ];
-  const find = (options) => prTools.filterOpenPullRequests(pulls, { review: "", ci: "", ...options }).map(({ number }) => number);
+  const find = (options) => prTools.filterOpenPullRequests(pulls, { review: "", ci: "", source: "", reviewer: "", ...options }).map(({ number }) => number);
   assert.deepEqual(find({ query: "", target: "develop", excludeDraft: false }), [1, 2, 5]);
   assert.deepEqual(find({ query: "", target: "", excludeDraft: true }), [1, 3, 4, 5]);
   assert.deepEqual(find({ query: "timeout", target: "develop", excludeDraft: true }), [1]);
@@ -203,7 +208,7 @@ test("マージ済みPRのカードと表から取り込みSHAを渡す", () => 
 
 test("上限に達したPR履歴は照会件数を表示し、空の結果も照会範囲に限定する", () => {
   const render = (complete) => renderToStaticMarkup(createElement(exports.default, {
-    project: { branch_rows: [], observed_at: 0, github: { status: "available", complete, merged_count: 2000 } },
+    project: { branch_rows: [], observed_at: 0, github: { status: "available", repository: null, complete, merged_count: 2000 } },
   }));
   assert.match(render(false), /PR作成日時.*マージ済みPR 2000件までを照会/);
   assert.match(render(false), /照会範囲内にマージ済みPRの記録はありません/);

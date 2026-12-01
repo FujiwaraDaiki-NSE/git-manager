@@ -360,6 +360,11 @@
   overflow-wrap: anywhere;
 }
 
+.blame-original-source pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .blame-original-source-lines {
   border: 1px solid var(--control-border);
   border-radius: 8px;

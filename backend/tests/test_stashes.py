@@ -50,6 +50,7 @@ def test_multiple_stashes_preserve_git_order_and_allow_each_detail(tmp_path: Pat
     assert inventory is not None
     assert [row["selector"] for row in inventory["stashes"]] == ["stash@{0}", "stash@{1}"]
     assert [row["subject"] for row in inventory["stashes"]] == ["On main: newer", "On main: older"]
+    assert [row["head_parent"] for row in inventory["stashes"]] == [git(repo, "rev-parse", "HEAD").strip()] * 2
     for row in inventory["stashes"]:
         detail = stashes.get_stash(str(repo), row["hash"])
         assert detail is not None
@@ -59,10 +60,15 @@ def test_multiple_stashes_preserve_git_order_and_allow_each_detail(tmp_path: Pat
 
 def test_inventory_separator_does_not_strip_subject_contents():
     first, second = "a" * 40, "b" * 40
-    raw = f"{first}\0stash@{{0}}\0 subject\nline \0date\0\n{second}\0stash@{{1}}\0\nother \0date\0\n"
+    head, index = "c" * 40, "d" * 40
+    raw = (
+        f"{first}\0stash@{{0}}\0 subject\nline \0date\0{head} {index}\0\n"
+        f"{second}\0stash@{{1}}\0\nother \0date\0\0\n"
+    )
     rows = stashes._parse_inventory(raw)
     assert rows is not None
     assert [row["subject"] for row in rows] == [" subject\nline ", "\nother "]
+    assert [row["head_parent"] for row in rows] == [head, None]
 
 
 def test_stash_inventory_and_detail_keep_tracked_and_untracked_parts_separate(tmp_path: Path):
@@ -89,6 +95,9 @@ def test_stash_inventory_and_detail_keep_tracked_and_untracked_parts_separate(tm
     assert result["hash"] == entry["hash"]
     head, index = (result["head_parent"], result["index_parent"])
     assert (head, index) == tuple(git(repo, "rev-parse", "stash@{0}^1", "stash@{0}^2").splitlines())
+    assert result["untracked_parent"] == git(repo, "rev-parse", "stash@{0}^3").strip()
+    for name in untracked_names:
+        assert git(repo, "show", f"{result['untracked_parent']}:{name}") == "untracked\n"
     staged = git(repo, "diff", head, index)
     unstaged = git(repo, "diff", index, result["hash"])
     assert "\n+staged\n" in staged and "\n+unstaged\n" not in staged
@@ -126,6 +135,7 @@ def test_stash_without_untracked_files_has_explicit_empty_untracked_part(tmp_pat
         "command": None,
     }
     assert result["untracked_command"] is None
+    assert result["untracked_parent"] is None
 
 
 def test_invalid_arbitrary_and_vanished_hashes_are_not_inspectable(tmp_path: Path):

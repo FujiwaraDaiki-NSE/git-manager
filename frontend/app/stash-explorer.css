@@ -131,6 +131,7 @@
 .stash-explorer-tools label {
   display: grid;
   flex: 1 1 180px;
+  min-width: 0;
   gap: 5px;
   color: var(--control-muted);
   font: 10px var(--control-mono);
@@ -296,7 +297,15 @@
   font: 700 14px/1.4 var(--control-sans);
 }
 
-.stash-explorer-part .stash-explorer-tools label { min-width: 0; }
+.stash-explorer-source { overflow-wrap: anywhere; }
+.stash-explorer-source pre {
+  max-height: 28rem;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--control-panel-soft);
+}
 .stash-explorer-paths {
   min-width: 0;
   overflow-wrap: anywhere;

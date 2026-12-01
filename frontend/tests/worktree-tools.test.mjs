@@ -12,6 +12,7 @@ import {
   worktreeBranchKey,
   worktreeCdCommands,
   shellQuote,
+  sharedWorktreeUpstreams,
   sortWorktreeInventory,
   summarizeWorktreeInventory,
   worktreeCdCommand,
@@ -77,11 +78,54 @@ function filterOptions(overrides = {}) {
     upstream: "all",
     head: "all",
     agent: "all",
+    cleanup: "all",
     minAhead: null,
     minBehind: null,
     ...overrides,
   };
 }
+
+test("shared upstreams count distinct worktree paths with the same exact known upstream", () => {
+  const rows = [
+    ["/repo/main", "origin/main"], ["/repo/main", "origin/main"], ["/repo/fix", "origin/main"],
+    ["/repo/other", "origin/Main"], ["/repo/solo", "origin/Main"],
+    ["/repo/single", "origin/single"], ["/repo/single", "origin/single"],
+    ["/repo/local-a", null], ["/repo/local-b", null],
+  ].map(([path, upstream]) => ({ worktree: worktree({ path }), lane: lane(path, { upstream }) }));
+  rows.push({ worktree: worktree({ path: "/repo/detached" }), lane: null });
+  assert.deepEqual(sharedWorktreeUpstreams(rows).map(({ key, count }) => [key, count]).sort(), [
+    ["upstream:origin/Main", 2], ["upstream:origin/main", 2],
+  ]);
+});
+
+test("last commit order uses absolute dates and places unknown dates last", () => {
+  const rows = [
+    ["/repo/unknown", null],
+    ["/repo/older", "2026-12-02T09:00:00+09:00"],
+    ["/repo/newer", "2026-12-02T01:00:00Z"],
+    ["/repo/invalid", "invalid"],
+  ].map(([path, date]) => ({ worktree: worktree({ path }), lane: lane(path, { last_commit: { date } }) }));
+  assert.deepEqual(sortWorktreeInventory(rows, "last-commit").map((row) => row.worktree.path), [
+    "/repo/older", "/repo/newer", "/repo/invalid", "/repo/unknown",
+  ]);
+});
+
+test("cleanup requires an available, merged and clean linked worktree", () => {
+  const rows = [
+    ["candidate", {}, {}],
+    ["main", { is_main: true }, {}],
+    ["locked", { state: "locked" }, {}],
+    ["missing", { git_dir_missing: true }, {}],
+    ["unmerged", {}, { merged: false }],
+    ["dirty", {}, { dirty: true }],
+    ["conflict", {}, { conflict: true }],
+    ["unknown", {}, { conflict: null }],
+  ].map(([name, worktreeOverrides, laneOverrides]) => ({
+    worktree: worktree({ path: `/repo/${name}`, is_main: false, ...worktreeOverrides }),
+    lane: lane(`/repo/${name}`, { merged: true, ...laneOverrides }),
+  }));
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ cleanup: "merged-clean" })), [rows[0]]);
+});
 
 test("inventory shows only explicit agent reports attributed to that exact worktree", () => {
   const agent = { worktree: "/repo/main", kind: "status", status: "implementing", summary: "実装しています" };
@@ -123,6 +167,7 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
     upstream: "upstream:origin/main",
     head: "duplicate",
     agent: "decision",
+    cleanup: "merged-clean",
     minAhead: "0",
     minBehind: "2",
   };
@@ -135,8 +180,8 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
   assert.deepEqual(parseWorktreeUrl(url.search), { filters, invalidParams: [] });
   assert.deepEqual(parseWorktreeUrl("?git=behind").filters, WORKTREE_DEFAULT_FILTERS);
   assert.deepEqual(
-    parseWorktreeUrl("?worktreeState=stale&worktreeBranch=branch%3A&worktreeHead=all&worktreeHead=duplicate&worktreeMinBehind=-1").invalidParams,
-    ["worktreeState", "worktreeBranch", "worktreeHead", "worktreeMinBehind"],
+    parseWorktreeUrl("?worktreeState=stale&worktreeBranch=branch%3A&worktreeHead=all&worktreeHead=duplicate&worktreeMinBehind=-1&worktreeCleanup=unknown").invalidParams,
+    ["worktreeState", "worktreeBranch", "worktreeHead", "worktreeCleanup", "worktreeMinBehind"],
   );
 });
 

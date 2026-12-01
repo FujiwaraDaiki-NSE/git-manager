@@ -498,3 +498,22 @@
 .report-age-old .agent-timeline-time { font-weight: 600; }
 .agent-timeline-bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; }
 .agent-timeline-bulk-actions > span { color: var(--control-muted); font: 10px/1.5 var(--control-sans); }
+
+.agent-timeline-history-check {
+  align-items: center;
+  color: var(--control-ink);
+  display: inline-flex;
+  font: 11px var(--control-sans);
+  gap: 4px;
+}
+
+.agent-timeline-history-times {
+  color: var(--control-muted);
+  font: 10px/1.5 var(--control-sans);
+  margin: 0 10px 8px;
+}
+
+.agent-timeline-history-times > summary { cursor: pointer; }
+.agent-timeline-history-times dl { margin: 4px 0 0; }
+.agent-timeline-history-times dl > div { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.agent-timeline-history-times dd { margin: 0; }

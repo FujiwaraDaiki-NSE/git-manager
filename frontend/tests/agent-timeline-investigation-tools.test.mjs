@@ -54,6 +54,7 @@ const filters = (overrides = {}) => ({
   projectId: "",
   historyBranch: null,
   historyWorktree: null,
+  historySession: null,
   status: TIMELINE_STATUS_ALL,
   kind: TIMELINE_KIND_ALL,
   lifecycleAction: null,
@@ -332,6 +333,26 @@ test("lifecycle operations come from loaded lifecycle entries and filter history
   assert.deepEqual(filterTimelineCurrentRows(currentRows, options), currentRows);
 });
 
+test("session history includes only hooks with the exact project and task ID", () => {
+  const start = {
+    ...event("start", "2026-10-01T10:00:00+09:00", { kind: "lifecycle", action: "session_start" }),
+    task_id: "session-1",
+  };
+  const end = { ...start, event_id: "end", action: "session_end" };
+  const events = [
+    start,
+    { ...start, event_id: "different-task", task_id: "session-10" },
+    { ...start, event_id: "missing-task", task_id: null },
+    { ...start, event_id: "different-project", project_id: projectB.id },
+    { ...start, event_id: "explicit-status", kind: "status" },
+    end,
+  ];
+  const options = filters({ historySession: { projectId: projectA.id, taskId: "session-1" } });
+  const rows = filterTimelineHistoryEvents(events, options, new Map());
+  assert.deepEqual(rows, [start, end]);
+  assert.match(timelineHistoryCsv(rows), /"task_id"\r\n.*,"session-1"\r\n.*,"session-1"\r\n$/);
+});
+
 test("kind and local calendar filters include boundaries and reject invalid ranges", () => {
   const status = event("status", "2026-10-01T00:00:00+09:00");
   const lifecycle = event("lifecycle", "2026-10-02T23:59:59+09:00", { kind: "lifecycle", status: null });
@@ -381,11 +402,11 @@ test("CSV appends each event's decision as JSON and preserves an explicit clear"
     event("legacy", "2026-10-01T12:00:00+09:00"),
   ];
   const [header, request, clear, legacy] = timelineHistoryCsv(rows).split("\r\n");
-  assert.equal(header, '\uFEFF"event_id","occurred_at","project_id","branch","worktree","kind","status","run_state","action","summary","decision"');
-  const decisionCell = request.match(/,"((?:""|[^"])*)"$/u)[1];
+  assert.equal(header, '\uFEFF"event_id","occurred_at","project_id","branch","worktree","kind","status","run_state","action","summary","decision","task_id"');
+  const decisionCell = request.match(/,"((?:""|[^"])*)",""$/u)[1];
   assert.deepEqual(JSON.parse(decisionCell.replaceAll('""', '"')), decision);
-  assert.ok(clear.endsWith(',"null"'));
-  assert.ok(legacy.endsWith(',""'));
+  assert.ok(clear.endsWith(',"null",""'));
+  assert.ok(legacy.endsWith(',"",""'));
 });
 
 test("filter parameters and project map are explicit, while invalid values never broaden the result", () => {

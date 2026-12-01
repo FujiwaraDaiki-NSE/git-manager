@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import ScrollShadow from "./scroll-shadow";
 import CopyButton from "./copy-button";
+import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
 import { CommitPane } from "./repo-detail";
 import {
   buildPullRequestExplorerData,
@@ -18,7 +19,10 @@ import {
   openPullRequestsNeedingAttention,
   openPullRequestsToMarkdown,
   openPullRequestSource,
+  openPullRequestSourceKey,
+  openPullRequestSourceOptions,
   pullRequestsToCsv,
+  sortOpenPullRequestsByUpdate,
   targetBranchName,
   validHttpUrl,
 } from "./pr-tools.mjs";
@@ -85,9 +89,10 @@ function githubStatusMessage(status: string) {
   }
 }
 
-function OpenPullRequestAttention({ open, branchRows }: {
+function OpenPullRequestAttention({ open, branchRows, path }: {
   open: ProjectResponse["github"]["open"];
   branchRows: ProjectResponse["branch_rows"];
+  path: string;
 }) {
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState("");
@@ -95,10 +100,15 @@ function OpenPullRequestAttention({ open, branchRows }: {
   const [trackedOnly, setTrackedOnly] = useState(false);
   const [reviewFilter, setReviewFilter] = useState("");
   const [ciFilter, setCiFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [reviewer, setReviewer] = useState("");
+  const [order, setOrder] = useState<"newest" | "oldest">("newest");
   const searchParams = useSearchParams();
   const pulls = open?.status === "available" ? Array.from(new Map(open.pulls.map((pr) => [pr.number, pr])).values()) : [];
   const targets = [...new Set(pulls.map((pr) => pr.baseRefName))].sort();
-  let filtered = filterOpenPullRequests(pulls, { query, target, excludeDraft, review: reviewFilter, ci: ciFilter });
+  let filtered = filterOpenPullRequests(pulls, {
+    query, target, excludeDraft, review: reviewFilter, ci: ciFilter, source: sourceFilter, reviewer,
+  });
   if (trackedOnly && branchRows !== null) {
     const trackedNumbers = new Set<number>();
     for (const row of branchRows) {
@@ -107,6 +117,8 @@ function OpenPullRequestAttention({ open, branchRows }: {
     }
     filtered = filtered.filter((pr) => trackedNumbers.has(pr.number));
   }
+  filtered = sortOpenPullRequestsByUpdate(filtered, order);
+  const incompleteReviewRequests = pulls.some((pr) => pr.reviewRequests?.complete !== true);
   const result = open?.status === "available" ? {
     pulls,
     matches: openPullRequestsNeedingAttention(pulls),
@@ -186,6 +198,24 @@ function OpenPullRequestAttention({ open, branchRows }: {
                       {Object.entries(openPullRequestCiOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  <label className="pr-explorer-select">
+                    <span>作成元リポジトリ</span>
+                    <select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}>
+                      <option value="">すべての作成元</option>
+                      {Object.entries(openPullRequestSourceOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label className="pr-explorer-search">
+                    <span>レビュー依頼先のユーザー名</span>
+                    <input type="search" value={reviewer} onChange={(event) => setReviewer(event.target.value)} placeholder="ユーザー名" />
+                  </label>
+                  <label className="pr-explorer-select">
+                    <span>PR更新日時順</span>
+                    <select value={order} onChange={(event) => setOrder(event.target.value as typeof order)}>
+                      <option value="newest">新しい順</option>
+                      <option value="oldest">古い順</option>
+                    </select>
+                  </label>
                   <label><input type="checkbox" checked={excludeDraft} onChange={(event) => setExcludeDraft(event.target.checked)} /> Draftを除く</label>
                   <label><input type="checkbox" checked={trackedOnly && branchRows !== null} disabled={branchRows === null} onChange={(event) => setTrackedOnly(event.target.checked)} /> ローカル追跡ブランチあり</label>
                   <div className="pr-explorer-copy-urls">
@@ -195,18 +225,34 @@ function OpenPullRequestAttention({ open, branchRows }: {
                   </div>
                 </div>
                 {branchRows === null && <p className="pr-explorer-inline-note" role="status">ブランチ行が未取得のため、ローカル追跡ブランチの有無を判定できません。</p>}
+                {reviewer.trim() !== "" && incompleteReviewRequests && <p className="pr-explorer-inline-note" role="status">検索対象は取得済みのユーザー名です。チームへの依頼は「一部未取得」と表示します。</p>}
                 <p className="pr-explorer-inline-note" role="status">{filtered.length} / {result.pulls.length} 件表示</p>
                 {filtered.length === 0 ? <p className="pr-explorer-inline-note">検索条件に一致するオープンPRはありません</p> : <ul className="pr-explorer-open-list pr-explorer-open-all">
                   {filtered.map((pr) => {
                     const href = validHttpUrl(pr.url);
                     const source = openPullRequestSource(pr);
+                    const sourceKey = openPullRequestSourceKey(pr.isCrossRepository);
                     const { review, ci } = openPullRequestStatusLabels(pr);
+                    const reviewRequests = pr.reviewRequests;
+                    const compareHref = pr.baseRefOid && /^[a-f0-9]{40}$/i.test(pr.baseRefOid) && /^[a-f0-9]{40}$/i.test(pr.headRefOid)
+                      ? buildInvestigationShareUrl(`/project?${new URLSearchParams({ path, tab: "info" })}#commit-compare`, "compare", {
+                        base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base",
+                      })
+                      : null;
                     return (
                       <li key={pr.number}>
                         <div>
                           {href ? <a href={href} target="_blank" rel="noreferrer">{recordNumber(pr.number)} <span aria-hidden="true">↗</span></a> : <strong>{recordNumber(pr.number)}</strong>}
                           {" "}<strong>{pr.title}</strong>{pr.isDraft && <> <span>Draft</span></>}
-                          <div>{source === null ? <>作成元リポジトリ未取得 · <code>{pr.headRefName}</code></> : <code>{source}</code>} → <code>{pr.baseRefName}</code></div>
+                          <div>{openPullRequestSourceOptions[sourceKey]} · <code>{source === null ? pr.headRefName : source}</code> → <code>{pr.baseRefName}</code></div>
+                          <div>PR更新日時 {pr.updatedAt != null && Number.isFinite(Date.parse(pr.updatedAt))
+                            ? <time dateTime={pr.updatedAt} title={pr.updatedAt}>{new Date(pr.updatedAt).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "medium" })}</time>
+                            : "未取得"}</div>
+                          <div>レビュー依頼先 {reviewRequests == null ? "未取得"
+                            : reviewRequests.reviewers.length === 0 && reviewRequests.complete ? "依頼なし"
+                            : <>{reviewRequests.reviewers.join("、")}{!reviewRequests.complete && <> {reviewRequests.reviewers.length > 0 && "· "}一部未取得</>}</>}</div>
+                          <div>{compareHref === null ? "PR比較用のSHA未取得"
+                            : <a href={compareHref} target="_blank" rel="noreferrer">ローカルGitでPR差分を比較 <span aria-label="新しいタブで開く">↗</span></a>}</div>
                         </div>
                         <dl className="pr-explorer-open-status">
                           <div><dt>レビュー</dt><dd>{review}</dd></div>
@@ -526,7 +572,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
 export default function PullRequestExplorer({ project }: { project: ProjectResponse }) {
   return (
     <>
-      <OpenPullRequestAttention open={project.github.open} branchRows={project.branch_rows} />
+      <OpenPullRequestAttention open={project.github.open} branchRows={project.branch_rows} path={project.main_path} />
       <MergedPullRequestExplorer key={project.main_path} project={project} />
     </>
   );

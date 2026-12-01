@@ -19,7 +19,7 @@ from app import detail, gitinfo
 # and do not provide a stable command that can be copied and rerun.
 FULL_HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$", re.IGNORECASE)
 
-LIST_FORMAT = "%H%x00%gd%x00%gs%x00%cI%x00"
+LIST_FORMAT = "%H%x00%gd%x00%gs%x00%cI%x00%P%x00"
 LIST_COMMAND = f"git stash list --format='{LIST_FORMAT}'"
 PATCH_MAX_BYTES = detail.PATCH_MAX_BYTES
 
@@ -34,7 +34,7 @@ def valid_hash(value: str) -> bool:
     return FULL_HASH_RE.fullmatch(value) is not None
 
 
-def _parse_inventory(raw: str) -> list[dict[str, str]] | None:
+def _parse_inventory(raw: str) -> list[dict[str, str | None]] | None:
     """Parse the NUL-delimited stash-list format without touching paths.
 
     ``git stash list`` adds a line ending after each format record. The format
@@ -47,17 +47,20 @@ def _parse_inventory(raw: str) -> list[dict[str, str]] | None:
     fields = raw.split("\0")
     if fields and fields[-1] in {"", "\n"}:
         fields.pop()
-    if len(fields) % 4 != 0:
+    if len(fields) % 5 != 0:
         return None
 
-    entries: list[dict[str, str]] = []
-    for offset in range(0, len(fields), 4):
-        commit_hash, selector, subject, date = fields[offset:offset + 4]
+    entries: list[dict[str, str | None]] = []
+    for offset in range(0, len(fields), 5):
+        commit_hash, selector, subject, date, parents = fields[offset:offset + 5]
         # Git inserts one record separator after each trailing format NUL.
         # Remove it only from the next hash, preserving field contents.
         if offset > 0:
             commit_hash = commit_hash.removeprefix("\n")
         if not valid_hash(commit_hash) or not selector:
+            return None
+        head_parent = parents.partition(" ")[0]
+        if head_parent and not valid_hash(head_parent):
             return None
         entries.append(
             {
@@ -65,6 +68,7 @@ def _parse_inventory(raw: str) -> list[dict[str, str]] | None:
                 "selector": selector,
                 "subject": subject,
                 "date": date,
+                "head_parent": head_parent.lower() if head_parent else None,
             }
         )
     return entries
@@ -250,10 +254,10 @@ def get_stash(repo: str, fullhash: str) -> dict[str, Any] | None:
     if tracked is None:
         return None
 
-    has_untracked_parent = len(parents) >= 3
+    untracked_parent = parents[2] if len(parents) == 3 else None
     untracked_command: str | None = None
     untracked: dict[str, Any] | None
-    if has_untracked_parent:
+    if untracked_parent is not None:
         untracked_revision = f"{canonical_hash}^3"
         untracked_command = (
             "git -c core.quotepath=false diff-tree -r --root --no-commit-id "
@@ -289,6 +293,7 @@ def get_stash(repo: str, fullhash: str) -> dict[str, Any] | None:
         "date": entry["date"],
         "head_parent": parents[0],
         "index_parent": parents[1],
+        "untracked_parent": untracked_parent,
         "tracked": tracked,
         "untracked": untracked,
         # This is retained as a convenient top-level copy target for clients

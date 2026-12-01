@@ -1,5 +1,6 @@
 import { FAVORITES_STORAGE_KEY, parseFavoriteIds } from "./home-overview.mjs";
-import { projectLatestTime } from "./agent-overview.mjs";
+import { agentReportKey, projectLatestTime } from "./agent-overview.mjs";
+import { agentReportLaneId, currentAgentTasks } from "./agent-timeline-tools.mjs";
 
 export { FAVORITES_STORAGE_KEY };
 
@@ -80,17 +81,13 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
   if (!query) return [];
   const terms = query.split(/\s+/);
 
-  /** @type {Map<string, { path: string, branch: string | null, head: string | null }[]>} */
+  /** @type {Map<string, import("./types").Repo[]>} */
   const matchesByProject = new Map();
   for (const repo of repos.values()) {
     if (repo.pending || repo.worktree_state === "prunable") continue;
-    const branch = repo.detached === true || typeof repo.branch !== "string" || !repo.branch ? null : repo.branch;
-    if (branch === null && repo.detached !== true) continue;
-    const head = typeof repo.head === "string" ? repo.head.toLowerCase() : null;
-    const checkout = { path: repo.path, branch, head };
     const matches = matchesByProject.get(repo.common_dir);
-    if (matches) matches.push(checkout);
-    else matchesByProject.set(repo.common_dir, [checkout]);
+    if (matches) matches.push(repo);
+    else matchesByProject.set(repo.common_dir, [repo]);
   }
 
   return filterProjectSwitcherProjects(projects, { ...filters, query: "" }).flatMap((project) => {
@@ -98,11 +95,24 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
     if (project.main_path === null || matches === undefined) return [];
     const mainPath = project.main_path;
     const projectName = project.name.toLocaleLowerCase();
-    return matches.flatMap(({ path, branch, head }) => {
+    return matches.flatMap((repo) => {
+      const { path } = repo;
+      const branch = repo.detached === true || typeof repo.branch !== "string" || !repo.branch ? null : repo.branch;
+      if (branch === null && repo.detached !== true) return [];
       const checkoutPath = path.toLocaleLowerCase();
       const branchName = branch?.toLocaleLowerCase();
-      if (!terms.every((term) => projectName.includes(term) || checkoutPath.includes(term) || branchName?.includes(term)
-        || (head !== null && /^[0-9a-f]{4,64}$/.test(term) && head.startsWith(term)))) return [];
+      const head = typeof repo.head === "string" ? repo.head : null;
+      const normalizedHead = head?.toLowerCase();
+      const headTerms = terms.filter((term) => /^[0-9a-f]{4,64}$/.test(term) && normalizedHead?.startsWith(term));
+      const fileTerms = terms.filter((term) => !projectName.includes(term) && !checkoutPath.includes(term)
+        && !branchName?.includes(term) && !headTerms.includes(term));
+      const matchedEntries = repo.entries === undefined ? [] : repo.entries.filter(({ path, original_path }) => {
+        const currentPath = path.toLocaleLowerCase();
+        const originalPath = original_path?.toLocaleLowerCase();
+        const matchesPath = (term) => currentPath.includes(term) || originalPath?.includes(term);
+        return terms.some(matchesPath) && fileTerms.every(matchesPath);
+      });
+      if (fileTerms.length > 0 && matchedEntries.length === 0) return [];
       const lane = branch === null ? `worktree:${path}` : `branch:${branch}`;
       const params = new URLSearchParams({ path: mainPath, tab: "flow", range: "7d" });
       if (homeQuery) params.set("home", homeQuery);
@@ -110,8 +120,39 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
       statusParams.set("gitPath", path);
       statusParams.set("gitTab", "status");
       params.set("lane", lane);
-      return [{ project, path, branch, href: `/project?${params}`, statusHref: `/project?${statusParams}` }];
+      return [{
+        project, path, branch, matchedEntries,
+        matchedHead: headTerms.length > 0 ? head : null,
+        href: `/project?${params}`, statusHref: `/project?${statusParams}`,
+      }];
     });
+  });
+}
+
+/**
+ * @param {import("./types").ProjectSummary[]} projects
+ * @param {Map<string, import("./types").Repo>} repos
+ * @param {Parameters<typeof filterProjectSwitcherProjects>[1]} filters
+ * @param {string | null} homeQuery
+ */
+export function findProjectSwitcherAgentReports(projects, repos, filters, homeQuery) {
+  const query = filters.query.trim().toLocaleLowerCase();
+  if (!query) return [];
+  const terms = query.split(/\s+/);
+  const filteredProjects = filterProjectSwitcherProjects(projects, { ...filters, query: "" });
+  /** @type {{ project: import("./types").ProjectSummary, task: import("./types").AgentTask }[]} */
+  const reports = currentAgentTasks(filteredProjects);
+  return reports.flatMap(({ project, task }) => {
+    const text = [task.summary, task.decision?.question];
+    if (!terms.every((term) => text.some((value) => value?.toLocaleLowerCase().includes(term)))) return [];
+    const lane = agentReportLaneId(project.id, task, repos);
+    let href = null;
+    if (project.main_path !== null && lane !== null) {
+      const params = new URLSearchParams({ path: project.main_path, tab: "flow", range: "7d", lane });
+      if (homeQuery) params.set("home", homeQuery);
+      href = `/project?${params}`;
+    }
+    return [{ key: agentReportKey(task), project, task, href }];
   });
 }
 

@@ -1,0 +1,41 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-02</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>Ctrl K の変更ファイル・agent報告検索、PRの更新順・作成元・依頼先・固定SHA比較、worktree台帳の棚卸し、内容検索の版比較、blameの直前版、stashの未追跡原文ほか — 2026-12-02</h1>
+<p>開始時30点 + 検証済み加点 = 30 + 85 + 6 + 1 + 1 = 123点 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みです。残っている再起動後の遅延窓は今回も計測しましたが、原因を特定できず変更は入れていません（高速化の加点なし。末尾参照）。</p>
+
+<h2>機能追加（+5 × 17）</h2>
+<table><tr><th>内容</th><th>本番画面での確認（実データ）</th></tr>
+<tr><td>Ctrl K: 変更中のファイル名から作業場所を探す（一致は先頭5件＋他N件）</td><td><code>backend/uv.lock</code> → git-manager main ほかに <code>?? backend/uv.lock</code></td></tr>
+<tr><td>Ctrl K: 最新のagent報告（要約・質問）からブランチを開く</td><td>「感情スプライト」→ design_db <code>feat/beaver-autonomy</code>・完了の1件、リンク先は同ブランチのレーン</td></tr>
+<tr><td>agent履歴: 同じhookセッションの履歴だけを追う</td><td>git-manager のセッション終了行 → 13行が同一セッションの行だけに</td></tr>
+<tr><td>agent履歴: 作業状態が変わった報告のみ</td><td>design_db <code>feat/data-split-2-object-columns</code> の 調査中→実装中→テスト中→レビュー待ち だけが残る</td></tr>
+<tr><td>オープンPR: PR更新日時順（照会時刻と区別）</td><td>design_db 古い順 #353 … #514。#514 の更新 12/02 03:27:04 は GitHub の <code>updatedAt</code> と一致</td></tr>
+<tr><td>オープンPR: 同一リポジトリ / fork の絞り込み（GitHubの <code>isCrossRepository</code> で判定）</td><td>thinkplatform 同一 95/95・fork 0/95、design_db 同一 10/10</td></tr>
+<tr><td>オープンPR: レビュー依頼先（ユーザー名）で絞り込み</td><td>thinkplatform <code>spirithere</code> → #2694 #2638 #2662 の3件。チームへの依頼は「一部未取得」と表示</td></tr>
+<tr><td>オープンPR: GitHubが報告した両端のSHAでローカル比較を開く</td><td>design_db #514 → base <code>7fb97e8</code>・head <code>b2965c8</code>・merge-base。ローカル差分17ファイル = GitHub 17</td></tr>
+<tr><td>worktree台帳: 同じ追跡先を使う複数worktree</td><td>design_db <code>origin/development</code>（2件）→ development と fix/agent-log-calendar-date</td></tr>
+<tr><td>worktree台帳: 最終コミットが古い順</td><td>git-manager 先頭 codex/issues-1-4（9/3）… 末尾 main（12/1）、各行に日時</td></tr>
+<tr><td>worktree台帳: 統合済み・変更なしの追加worktreeを抽出</td><td>git-manager 25件。main と変更ありの detached worktree は対象外</td></tr>
+<tr><td>内容検索: 2つの版で一致ファイルの増減を比較</td><td><code>cffdd49</code> → <code>1427dfe</code>、<code>buildRepositoryFileHistoryHref</code>: 比較先だけ <code>frontend/app/tree-sizes.tsx</code> 1件</td></tr>
+<tr><td>内容検索: 検索を再現する <code>git grep</code> をコピー</td><td>コピーしたコマンドを別ディレクトリで実行 → 画面と同じ7行</td></tr>
+<tr><td>blame: 変更直前の原文を開く</td><td><code>1427dfe</code> README.md 12行目 → 直前版 <code>13946b0</code> の README.md。1〜11行目（最初のコミット）には出ない</td></tr>
+<tr><td>stash: 退避した未追跡ファイルの原文を読む</td><td>thinkplatform <code>a32e80a70</code> → 第3親 <code>525baf448…</code> の native-workspace-reply-summary.html</td></tr>
+<tr><td>stash: 同じ退避元から作ったstashを見つける</td><td><code>0e04fe7b…</code> · 2件 → d440109a98 と 3121731bb2</td></tr>
+<tr><td>stash: 退避元を含む現在のブランチを調べる</td><td>退避元 <code>90b70bb7…</code> が入力済み → 6参照、local は feat/personal-bot-mixed-reply</td></tr>
+</table>
+
+<h2>リッチ化（+2 × 3）・バグ修正（+1）・文言（+1）</h2>
+<table><tr><th>分類</th><th>内容</th><th>確認</th></tr>
+<tr><td>リッチ</td><td>Ctrl K: SHA検索で一致したHEADを表示</td><td><code>d8a9240</code> → codex/agent-timeline 行に HEAD と完全値。ブランチ名検索では出ない</td></tr>
+<tr><td>リッチ</td><td>agent履歴: 発生時刻と受信時刻を並べて表示</td><td>「時刻の詳細」に両時刻（秒まで）</td></tr>
+<tr><td>リッチ</td><td>内容検索: 一致行の検索語を強調（1行100箇所まで）</td><td>7行すべてで検索語だけが強調</td></tr>
+<tr><td>バグ</td><td>blameの終了行が末尾を超えると502 → 422と最終行の案内</td><td>README.md 380〜390 →「最終行は383」</td></tr>
+<tr><td>文言</td><td>blameの日付を「作成日時」と明記</td><td>列・期間・並び順の表示</td></tr>
+</table>
+
+<h2>レビュー</h2>
+<p>Codexレビュー10件のうち4件を採用して修正しました：チーム名の取得は read:org の無いトークンでPR一覧全体を失敗させるため外した／強調数の上限／fork判定を <code>isCrossRepository</code> に／変更ファイル表示の上限。不採用は6件（削除済みブランチへの報告リンク、forkのheadが手元に無い場合の案内、同名プロジェクトの区別、Enterprise team、非UTF-8パス、ロケール差）。</p>
+<p>テスト: frontend 627件、型検査、backend 498件すべて成功。</p>
+
+<h2>再起動後の遅延窓（未解決）</h2>
+<p>fetch対象84件の再起動で、+19〜123秒の間 design_db の <code>/api/project</code> が 3.0〜4.3秒、git-manager が 0.5〜3.5秒（平常時 0.3秒 / 0.05秒）。<code>/api/health</code> は終始 0.03秒以下でした。fetch一巡は +120秒で完了。この間 backend の Python プロセス自体が平均 CPU 約150% を使い、ワーカースレッドに均等に分散していました。checkoutごとの状態収集は1件あたり Python CPU 約5ms（41件で0.2秒）で、これが主因ではありません。どの処理が CPU を使っているかはスタック採取が必要ですが、今回は採取手段が実行権限で止められたため未特定です。</p>

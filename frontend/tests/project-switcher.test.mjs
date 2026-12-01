@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
-import {parseRecentProjectPaths, recordRecentProjectPath, serializeRecentProjectPaths, filterProjectSwitcherProjects, findProjectSwitcherWorktrees, sortProjectSwitcherProjects, projectSwitcherResultIndex} from '../app/project-switcher-tools.mjs';
+import {parseRecentProjectPaths, recordRecentProjectPath, serializeRecentProjectPaths, filterProjectSwitcherProjects, findProjectSwitcherAgentReports, findProjectSwitcherWorktrees, sortProjectSwitcherProjects, projectSwitcherResultIndex} from '../app/project-switcher-tools.mjs';
 
 const require = createRequire(new URL('../app/project-switcher.tsx', import.meta.url));
 const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 };
@@ -142,13 +142,56 @@ test("HEAD search returns every matching checkout by full SHA or prefix", () => 
     ["/b-pending", { path: "/b-pending", common_dir: "/b", branch: "pending", head, pending: true }],
     ["/b-removed", { path: "/b-removed", common_dir: "/b", branch: "removed", head, worktree_state: "prunable" }],
   ]);
-  const searchPaths = (query) => findProjectSwitcherWorktrees(projects, repos, {
+  const search = (query) => findProjectSwitcherWorktrees(projects, repos, {
     query, favoritesOnly: false, recentOnly: false, favoriteIds: new Set(), recentPaths: [],
-  }, null).map(({ path }) => path);
+  }, null);
+  const searchPaths = (query) => search(query).map(({ path }) => path);
 
   assert.deepEqual(searchPaths(head), ["/a", "/b-detached"]);
   assert.deepEqual(searchPaths(" D8A9240 "), ["/a", "/b-detached"]);
   assert.deepEqual(searchPaths("beta d8a9240"), ["/b-detached"]);
   assert.deepEqual(searchPaths("8a9240"), []);
   assert.deepEqual(searchPaths("d8a"), []);
+  assert.deepEqual(search(" D8A9240 ").map(({ matchedHead }) => matchedHead), [head, head]);
+  assert.equal(search("main")[0].matchedHead, null);
+});
+
+test("changed paths match the current or original path and use the checkout's Git status link", () => {
+  const project = { id: "/alpha", name: "Alpha", main_path: "/alpha" };
+  const renamed = { xy: "R.", path: "backend/new name.py", original_path: "legacy/old name.py" };
+  const untracked = { xy: "??", path: "scratch/", original_path: null };
+  const repos = new Map([
+    ["/linked", { path: "/linked", common_dir: project.id, branch: "feature", entries: [renamed, untracked] }],
+    ["/other", { path: "/other", common_dir: project.id, branch: "other" }],
+  ]);
+  const search = (query) => findProjectSwitcherWorktrees([project], repos, {
+    query, favoritesOnly: false, recentOnly: false, favoriteIds: new Set(), recentPaths: [],
+  }, null);
+
+  const [current] = search("Alpha backend/new name.py");
+  assert.deepEqual(current.matchedEntries, [renamed]);
+  assert.equal(new URL(current.statusHref, "http://localhost").searchParams.get("gitPath"), "/linked");
+  assert.deepEqual(search("LEGACY/OLD")[0].matchedEntries, [renamed]);
+  assert.deepEqual(search("scratch/")[0].matchedEntries, [untracked]);
+  assert.deepEqual(search("scratch/child.py"), []);
+  assert.deepEqual(search("old scratch/"), []);
+});
+
+test("report search matches summaries and questions, preserving the reported branch after a checkout change", () => {
+  const task = { kind: "status", status: "waiting_for_user", branch: "feature/reported", worktree: "/linked", summary: "Review the snapshot", decision: { question: "Which column?" } };
+  const projects = ["/alpha", "/beta"].map((id) => ({ id, name: "same", main_path: id, agent_tasks: [{ ...task, project_id: id }] }));
+  const repos = new Map([["/linked", { path: "/linked", common_dir: "/alpha", branch: "current", detached: false }]]);
+  const search = (query, favoritesOnly = false) => findProjectSwitcherAgentReports(projects, repos, {
+    query, favoritesOnly, recentOnly: false, favoriteIds: new Set(["/beta"]), recentPaths: [],
+  }, "git=dirty");
+
+  const matches = search("SNAPSHOT column");
+  assert.equal(matches.length, 2);
+  assert.notEqual(matches[0].key, matches[1].key);
+  assert.deepEqual(matches.map(({ href }) => Object.fromEntries(new URL(href, "http://localhost").searchParams)), [
+    { path: "/alpha", tab: "flow", range: "7d", lane: "branch:feature/reported", home: "git=dirty" },
+    { path: "/beta", tab: "flow", range: "7d", lane: "branch:feature/reported", home: "git=dirty" },
+  ]);
+  assert.deepEqual(search("column", true), [matches[1]]);
+  assert.deepEqual(search("feature/reported"), []);
 });

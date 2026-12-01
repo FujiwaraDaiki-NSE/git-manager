@@ -206,7 +206,8 @@ def test_empty_and_expired_cache_refresh_without_waiting(monkeypatch, kind, load
 def test_open_pr_graphql_pages_and_nulls(monkeypatch):
     item = dict(number=2, url="https://github.com/o/r/pull/2", title="変更", isDraft=True,
                 headRefName="feature", headRefOid="a" * 40, baseRefName="main",
-                headRepository={"nameWithOwner": "o/r"}, reviewDecision=None,
+                baseRefOid="b" * 40, updatedAt="2026-12-02T01:02:03Z", reviewRequests=None,
+                headRepository={"nameWithOwner": "o/r"}, isCrossRepository=False, reviewDecision=None,
                 commits={"nodes": [{"commit": {"statusCheckRollup": None}}]})
     def page(nodes, more):
         return json.dumps({"data": {"repository": {"pullRequests": {
@@ -215,6 +216,11 @@ def test_open_pr_graphql_pages_and_nulls(monkeypatch):
     def run(args, **kwargs):
         assert args[:5] == ["gh", "api", "--hostname", "github.com", "graphql"]
         assert "--paginate" in args
+        query = next(arg for arg in args if arg.startswith("query="))
+        assert "isCrossRepository" in query
+        assert "__typename" in query
+        assert "... on Team" not in query
+        assert "... on EnterpriseTeam" not in query
         assert kwargs["timeout"] == 15
         return SimpleNamespace(returncode=0, stdout=output[0])
     monkeypatch.setattr(github.subprocess, "run", run)
@@ -223,13 +229,37 @@ def test_open_pr_graphql_pages_and_nulls(monkeypatch):
     assert result["pulls"][0]["reviewDecision"] is None
     assert result["pulls"][0]["ciState"] is None
     assert result["pulls"][0]["headRepository"] == "o/r"
+    assert result["pulls"][0]["isCrossRepository"] is False
+    assert result["pulls"][0]["baseRefOid"] == "b" * 40
+    assert result["pulls"][0]["updatedAt"] == "2026-12-02T01:02:03Z"
+    assert result["pulls"][0]["reviewRequests"] is None
     item["reviewDecision"] = "APPROVED"
     item["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = {"state": "SUCCESS"}
     output[0] = page([item], False)
     assert github._read_open("o/r")["pulls"][0]["ciState"] == "SUCCESS"
+    item["isCrossRepository"] = None
+    output[0] = page([item], False)
+    assert github._read_open("o/r")["pulls"][0]["isCrossRepository"] is None
     for invalid in [page([item], True), page([item], False) + '\n{broken', '{"errors":[{"message":"secret"}]}']:
         output[0] = invalid
         failed = github._read_open("o/r")
         assert failed["status"] == "unavailable"
         assert failed["pulls"] == []
         assert "secret" not in json.dumps(failed)
+
+
+def test_open_review_requests_keeps_known_reviewers_and_marks_partial_results():
+    nodes = [
+        {"requestedReviewer": {"__typename": "User", "login": "alice"}},
+        {"requestedReviewer": {"__typename": "Team"}},
+        {"requestedReviewer": {"__typename": "EnterpriseTeam"}},
+    ]
+    assert github._open_review_requests({"nodes": nodes, "pageInfo": {"hasNextPage": False}}) == {
+        "reviewers": ["alice"], "complete": False,
+    }
+    assert github._open_review_requests({"nodes": [{"requestedReviewer": None}], "pageInfo": {"hasNextPage": False}}) == {
+        "reviewers": [], "complete": False,
+    }
+    assert github._open_review_requests({"nodes": [], "pageInfo": {"hasNextPage": False}}) == {
+        "reviewers": [], "complete": True,
+    }

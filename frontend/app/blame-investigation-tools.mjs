@@ -78,10 +78,10 @@ export function parseBlameCalendarDate(value, label) {
 
 /** Resolve inclusive calendar dates into Unix-second filtering boundaries. */
 export function resolveBlameDateRange(from, to) {
-  const resolvedFrom = parseBlameCalendarDate(from, "コミット日時の開始日");
-  const resolvedTo = parseBlameCalendarDate(to, "コミット日時の終了日");
+  const resolvedFrom = parseBlameCalendarDate(from, "作成日時の開始日");
+  const resolvedTo = parseBlameCalendarDate(to, "作成日時の終了日");
   if (resolvedFrom !== null && resolvedTo !== null && resolvedTo.start < resolvedFrom.start) {
-    throw new Error("コミット日時の終了日は開始日以降で指定してください。");
+    throw new Error("作成日時の終了日は開始日以降で指定してください。");
   }
   return {
     from: resolvedFrom === null ? null : resolvedFrom.start,
@@ -128,7 +128,7 @@ export function orderBlameLines(lines, order) {
     if (resolvedOrder === "original-ascending") difference = left.line.original_line - right.line.original_line;
     if (resolvedOrder === "newest" || resolvedOrder === "oldest") {
       if (typeof left.line.time !== "number" || !Number.isFinite(left.line.time) || typeof right.line.time !== "number" || !Number.isFinite(right.line.time)) {
-        throw new TypeError("日時の並び替えには有限なUnix時刻が必要です。");
+        throw new TypeError("作成日時の並び替えには有限なUnix時刻が必要です。");
       }
       difference = resolvedOrder === "newest" ? right.line.time - left.line.time : left.line.time - right.line.time;
     }

@@ -14,6 +14,7 @@ export type TimelineFilterOptions = {
   projectId: string | null;
   historyBranch: { projectId: string; branch: string } | null;
   historyWorktree: { projectId: string; worktree: string } | null;
+  historySession: { projectId: string; taskId: string } | null;
   status: string | null;
   kind: "all" | "status" | "lifecycle" | null;
   lifecycleAction: string | null;

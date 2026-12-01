@@ -259,8 +259,8 @@ def _object_size(repo: str, object_hash: str) -> int | None:
     return int(value)
 
 
-def _probe_text_blob(repo: str, object_hash: str) -> None:
-    """Read a bounded committed blob and reject binary or invalid UTF-8."""
+def _probe_text_blob(repo: str, object_hash: str) -> int:
+    """Count Git lines in a bounded committed UTF-8 text blob."""
     size = _object_size(repo, object_hash)
     if size is None:
         raise BlameGitError("Gitのファイルサイズを取得できませんでした")
@@ -280,6 +280,7 @@ def _probe_text_blob(repo: str, object_hash: str) -> None:
         output.decode("utf-8", errors="strict")
     except UnicodeDecodeError as error:
         raise BlameUnsupportedError("UTF-8ではないバイナリファイルの行帰属には対応していません") from error
+    return output.count(b"\n") + (1 if output and not output.endswith(b"\n") else 0)
 
 
 def _decode_git_quoted_path(value: str) -> str:
@@ -376,6 +377,12 @@ def _parse_blame(raw: str, expected_lines: int, start: int) -> list[dict[str, An
             raise BlameGitError("git blame のコミット情報が不足しています")
         author_mail = metadata.get("author-mail", "")
         email = author_mail[1:-1] if len(author_mail) >= 2 and author_mail[0] == "<" and author_mail[-1] == ">" else author_mail
+        previous = None
+        if "previous" in metadata:
+            previous_commit, _, previous_path = metadata["previous"].partition(" ")
+            if not _HASH_RE.fullmatch(previous_commit) or not previous_path:
+                raise BlameGitError("git blame の直前版を解釈できませんでした")
+            previous = {"commit": previous_commit, "path": _decode_git_quoted_path(previous_path)}
         records.append(
             {
                 "original_line": original,
@@ -387,6 +394,7 @@ def _parse_blame(raw: str, expected_lines: int, start: int) -> list[dict[str, An
                 "content": content,
                 "summary": metadata["summary"],
                 "path": metadata["filename"],
+                "previous": previous,
             }
         )
 
@@ -427,7 +435,9 @@ def get_blame(
         raise BlameUnsupportedError("Gitリンクの行帰属には対応していません")
     if entry["type"] != "blob":
         raise BlameUnsupportedError("通常のファイル以外の行帰属には対応していません")
-    _probe_text_blob(repo, entry["hash"])
+    last_line = _probe_text_blob(repo, entry["hash"])
+    if end > last_line:
+        raise BlameInputError(f"終了行がファイルの行数を超えています（最終行は{last_line}）")
 
     result = _run_bytes_limited(
         repo,

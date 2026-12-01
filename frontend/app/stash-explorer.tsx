@@ -4,11 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps,
 import CopyButton from "./copy-button";
 import CommitFiles from "./commit-files";
 import CommitCompare from "./commit-compare";
+import CommitContainment from "./commit-containment";
 import PatchView from "./patch-view";
+import RepositoryFileSource from "./repository-file-source";
 import { fileStatusDescription } from "./file-status.mjs";
 import { useRepoStream } from "./repo-stream";
 import type { Numstat, ProjectWorktree, Repo } from "./types";
 import * as stashTools from "./stash-explorer-tools.mjs";
+import type { StashSummary } from "./stash-explorer-tools.mjs";
 import "./stash-explorer.css";
 
 const {
@@ -31,13 +34,6 @@ const {
   } | null;
 };
 
-type StashSummary = {
-  hash: string;
-  selector: string;
-  subject: string;
-  date: string;
-};
-
 type StashInventory = {
   stashes: StashSummary[];
   command: string;
@@ -54,6 +50,7 @@ type StashPart = {
 type StashDetail = StashSummary & {
   head_parent: string;
   index_parent: string;
+  untracked_parent: string | null;
   tracked: StashPart;
   untracked: StashPart;
   command: string;
@@ -171,13 +168,17 @@ function StashPartView({
   path,
   part,
   kind,
+  sourceRevision,
 }: {
   hash: string;
   path: string;
   part: StashPart;
   kind: "tracked" | "untracked";
+  sourceRevision: string | null;
 }) {
   const command = stashCommand(path, part.command);
+  const [sourcePath, setSourcePath] = useState<string | null>(null);
+  const sourceFile = part.files.find((file) => file.path === sourcePath);
   return (
     <section className="stash-explorer-part" aria-labelledby={`stash-${kind}-title`}>
       <div className="stash-explorer-part-heading">
@@ -190,6 +191,22 @@ function StashPartView({
       {part.available ? (
         <>
           <CommitFiles key={`${hash}-${kind}-files`} files={part.files} downloadName={`stash-${hash}-${kind}-files.tsv`} />
+          {kind === "untracked" && part.files.length > 0 && (
+            sourceRevision ? (
+              <div className="stash-explorer-source">
+                <div className="stash-explorer-tools">
+                  <label>
+                    <span>原文を読む未追跡ファイル</span>
+                    <select value={sourceFile ? sourceFile.path : ""} onChange={(event) => setSourcePath(event.target.value === "" ? null : event.target.value)}>
+                      <option value="">ファイルを選択</option>
+                      {part.files.map((file) => <option key={file.path} value={file.path}>{file.path}</option>)}
+                    </select>
+                  </label>
+                </div>
+                {sourceFile && <RepositoryFileSource key={sourceFile.path} label="退避した未追跡ファイル" path={path} revision={sourceRevision} file={sourceFile.path} />}
+              </div>
+            ) : <p className="stash-explorer-note">未追跡ファイルの保存元は未取得です。</p>
+          )}
           <div className="stash-explorer-patch">
             <PatchView key={`${hash}-${kind}-patch`} patch={part.patch} patchComplete={!part.patch_truncated} />
             {part.patch_truncated && (
@@ -213,6 +230,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   const [startDate, setStartDate] = useState<string | null>(null);
   const [endDate, setEndDate] = useState<string | null>(null);
   const [order, setOrder] = useState<StashOrder>("git");
+  const [headParent, setHeadParent] = useState<string | null>(null);
   const [inventory, setInventory] = useState<StashInventory | null>(null);
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
   const [worktreePath, setWorktreePath] = useState<string | null>(null);
@@ -242,6 +260,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
       if (!Array.isArray(result.stashes)) throw new Error("stash一覧の形式が不正です。");
       setInventory(result);
       setSelectedHash((current) => result.stashes.some((stash) => stash.hash === current) ? current : null);
+      setHeadParent((current) => current !== null && result.stashes.filter((stash) => stash.head_parent === current).length > 1 ? current : null);
     } catch (caught) {
       if (controller.signal.aborted) return;
       setInventoryError(caught instanceof Error ? caught.message : "stash一覧を取得できませんでした。");
@@ -258,6 +277,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
     detailControllerRef.current?.abort();
     inventoryAttemptRef.current = null;
     setInventory(null);
+    setHeadParent(null);
     setSelectedHash(null);
     setWorktreePath(null);
     setInventoryError(null);
@@ -306,9 +326,17 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   }, [path, selectedHash]);
 
   const dateRangeError = useMemo(() => stashDateRangeError(startDate, endDate), [endDate, startDate]);
+  const sharedHeadParents = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const stash of inventory?.stashes ?? []) {
+      if (stash.head_parent) counts.set(stash.head_parent, (counts.get(stash.head_parent) ?? 0) + 1);
+    }
+    return [...counts].filter(([, count]) => count > 1);
+  }, [inventory]);
   const filteredStashes = useMemo(
-    () => filterStashes(inventory?.stashes ?? [], query, startDate, endDate),
-    [endDate, inventory?.stashes, query, startDate],
+    () => filterStashes(inventory?.stashes ?? [], query, startDate, endDate)
+      .filter((stash) => headParent === null || stash.head_parent === headParent),
+    [endDate, headParent, inventory?.stashes, query, startDate],
   );
   const visibleStashes = useMemo(() => sortStashes(filteredStashes, order), [filteredStashes, order]);
   const navigation = useMemo(() => adjacentStashes(visibleStashes, selectedHash), [selectedHash, visibleStashes]);
@@ -326,16 +354,17 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
 
   useEffect(() => {
     setExportStatus("");
-  }, [endDate, order, query, startDate]);
+  }, [endDate, headParent, order, query, startDate]);
 
   const clearFilters = () => {
     setQuery("");
     setStartDate(null);
     setEndDate(null);
     setOrder("git");
+    setHeadParent(null);
   };
 
-  const hasFilters = query.trim() !== "" || startDate !== null || endDate !== null || order !== "git";
+  const hasFilters = query.trim() !== "" || startDate !== null || endDate !== null || order !== "git" || headParent !== null;
 
   const exportCsv = () => {
     if (!visibleStashes.length) return;
@@ -400,6 +429,13 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                   <option value="newest">新しい順</option>
                   <option value="oldest">古い順</option>
                   <option value="subject">subject順</option>
+                </select>
+              </label>
+              <label>
+                <span>同じ退避元のstash</span>
+                <select value={headParent === null ? "" : headParent} onChange={(event) => setHeadParent(event.target.value === "" ? null : event.target.value)} disabled={sharedHeadParents.length === 0}>
+                  <option value="">{sharedHeadParents.length > 0 ? "絞り込まない" : "同じ退避元の組なし"}</option>
+                  {sharedHeadParents.map(([hash, count]) => <option key={hash} value={hash}>{hash} · {count}件</option>)}
                 </select>
               </label>
               <div className="stash-explorer-filter-actions">
@@ -467,6 +503,12 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                 <CopyButton value={stashInvestigationMarkdown(detail, path)} label="選択したstashの調査レポートをコピー" />
               </div>
             </div>
+            <section className="stash-explorer-part" aria-labelledby="stash-containment-title">
+              <div className="stash-explorer-part-heading">
+                <h4 id="stash-containment-title">退避元を含むブランチ</h4>
+              </div>
+              <CommitContainment key={detail.hash} path={path} initialRevision={detail.head_parent} />
+            </section>
             <section className="stash-explorer-part" aria-labelledby="stash-worktree-overlap-title">
               <div className="stash-explorer-part-heading">
                 <h4 id="stash-worktree-overlap-title">同じパスの未コミット変更</h4>
@@ -524,7 +566,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                 <CopyButton value={detailCommand} label="stash確認コマンドをコピー" />
               </div>
             )}
-            <StashPartView hash={detail.hash} path={path} part={detail.tracked} kind="tracked" />
+            <StashPartView hash={detail.hash} path={path} part={detail.tracked} kind="tracked" sourceRevision={null} />
             <CommitCompare key={`${detail.hash}:staged`} path={path} laneComparison={{
               base: detail.head_parent,
               target: detail.index_parent,
@@ -539,7 +581,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
               directLabel: "index → 作業ツリー（未ステージ）",
               supportsMergeBase: false,
             }} />
-            <StashPartView hash={detail.hash} path={path} part={detail.untracked} kind="untracked" />
+            <StashPartView key={detail.hash} hash={detail.hash} path={path} part={detail.untracked} kind="untracked" sourceRevision={detail.untracked_parent} />
           </section>
         )}
       </div>

@@ -14,6 +14,7 @@ import {
   contentSearchContext,
   contentSearchCsv,
   contentSearchFileQuery,
+  contentSearchGrepCommand,
   contentSearchInvestigationMarkdown,
   contentSearchJson,
   contentSearchOutsidePreviewCommand,
@@ -27,6 +28,17 @@ import {
 } from '../app/content-search-tools.mjs';
 
 const HASH = '0123456789abcdef0123456789abcdef01234567';
+
+test('git grep command quotes literal inputs and uses the resolved hash and case setting', () => {
+  const response = { revision: 'main', pinned_hash: HASH, query: "-a'b.*", case_sensitive: false, directory: "src/a'b[1]" };
+  assert.equal(
+    contentSearchGrepCommand("/repos/o'neil", response),
+    `git -C '/repos/o'\\''neil' --literal-pathspecs grep --no-ext-grep --no-textconv --fixed-strings --no-color --line-number --full-name -I --ignore-case -e '-a'\\''b.*' '${HASH}' -- 'src/a'\\''b[1]'`,
+  );
+  const rootCommand = contentSearchGrepCommand('/repos/project', { ...response, case_sensitive: true, directory: '' });
+  assert.equal(rootCommand.includes('--ignore-case'), false);
+  assert.ok(rootCommand.endsWith(`'${HASH}' --`));
+});
 
 test('selected match requests blame only on click for the pinned file and exactly one line', async () => {
   const source = readFileSync(new URL('../app/content-search.tsx', import.meta.url), 'utf8').replace(/^import .*\.css";$/gm, '');

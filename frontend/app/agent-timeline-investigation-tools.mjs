@@ -57,7 +57,7 @@ function assertOptions(options) {
   if (options === null || typeof options !== "object") {
     throw new TypeError("timeline filter options must be provided explicitly");
   }
-  const required = ["query", "projectId", "historyBranch", "historyWorktree", "status", "kind", "lifecycleAction", "startDate", "endDate", "sort"];
+  const required = ["query", "projectId", "historyBranch", "historyWorktree", "historySession", "status", "kind", "lifecycleAction", "startDate", "endDate", "sort"];
   if (required.some((key) => options[key] === undefined)) {
     throw new TypeError(`${required.join(", ")} must be provided explicitly; use null or an empty string for no filter`);
   }
@@ -239,11 +239,14 @@ export function filterTimelineHistoryEvents(events, options, projectById) {
   const projectId = options.projectId === null ? "" : options.projectId;
   const branch = options.historyBranch;
   const worktree = options.historyWorktree;
+  const session = options.historySession;
   const action = options.lifecycleAction;
   return events.filter((event) => (
     matchesProject(typeof event?.project_id === "string" ? event.project_id : null, projectId)
     && (branch === null || (event?.project_id === branch.projectId && event?.branch === branch.branch))
     && (worktree === null || (event?.project_id === worktree.projectId && event?.worktree === worktree.worktree))
+    && (session === null || (event?.kind === TIMELINE_KIND_LIFECYCLE
+      && event.project_id === session.projectId && event.task_id === session.taskId))
     && matchesStatus(event, options.status)
     && matchesKind(event, options.kind)
     && (action === null || (event?.kind === TIMELINE_KIND_LIFECYCLE && event?.action === action))
@@ -358,6 +361,7 @@ const TIMELINE_CSV_COLUMNS = [
   "action",
   "summary",
   "decision",
+  "task_id",
 ];
 
 function timelineCsvRow(event) {
@@ -373,6 +377,7 @@ function timelineCsvRow(event) {
     event?.action,
     event?.summary,
     JSON.stringify(event?.decision),
+    event?.task_id,
   ];
 }
 

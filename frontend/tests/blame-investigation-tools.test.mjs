@@ -45,8 +45,8 @@ test("calendar date filters use local inclusive days and reject invalid or rever
   assert.equal(range.from, dayOne.start);
   assert.equal(range.toExclusive, dayTwo.endExclusive);
   assert.deepEqual(filterBlameInvestigationLines(lines, explicitFilters({ dateFrom: "2024-01-11", dateTo: "2024-01-11" })).map((line) => line.commit), [commitA, commitA]);
-  assert.throws(() => resolveBlameDateRange("2024-01-12", "2024-01-11"), /終了日は開始日以降/);
-  assert.throws(() => resolveBlameDateRange("2024-02-30", ""), /実在する日付/);
+  assert.throws(() => resolveBlameDateRange("2024-01-12", "2024-01-11"), /作成日時の終了日は開始日以降/);
+  assert.throws(() => resolveBlameDateRange("2024-02-30", ""), /作成日時の開始日は実在する日付/);
   assert.throws(() => resolveBlameDateRange("2024-1-01", ""), /YYYY-MM-DD/);
 });
 

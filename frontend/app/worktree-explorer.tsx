@@ -29,7 +29,9 @@ import {
   worktreePathHeadJson,
   worktreePrunePreviewCommand,
   parseWorktreeSyncThreshold,
+  sharedWorktreeUpstreams,
   summarizeWorktreeHeads,
+  worktreeLastCommitDate,
   worktreeUpstreamKey,
   worktreeUrlFilters,
   worktreeState,
@@ -46,7 +48,7 @@ import {
 type WorktreeHealthFilter = "all" | "dirty" | "conflict" | "clean" | "unknown";
 type WorktreeBranchFilter = "all" | "detached" | "unknown" | `branch:${string}`;
 type WorktreeUpstreamFilter = "all" | "no-upstream" | "unknown" | `upstream:${string}`;
-type WorktreeOrder = "status" | "branch" | "path";
+type WorktreeOrder = "status" | "branch" | "path" | "last-commit";
 type WorktreeDensity = "comfortable" | "compact";
 type WorktreeInventoryRow = {
   worktree: ProjectResponse["worktrees"][number];
@@ -73,6 +75,7 @@ const orderOptions: Array<{ key: WorktreeOrder; label: string }> = [
   { key: "status", label: "状態順" },
   { key: "branch", label: "ブランチ順" },
   { key: "path", label: "パス順" },
+  { key: "last-commit", label: "最終コミットが古い順" },
 ];
 
 function healthLabel(health: string) {
@@ -212,7 +215,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
 
   const {
     query, state: stateFilter, health: healthFilter, sync: syncFilter, branch: branchFilter,
-    upstream: upstreamFilter, head: headFilter, agent: agentFilter,
+    upstream: upstreamFilter, head: headFilter, agent: agentFilter, cleanup: cleanupFilter,
     minAhead: minAheadInput, minBehind: minBehindInput,
   } = filters;
   const updateFilters = (updates: Partial<typeof filters>) => {
@@ -234,6 +237,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
 
   const inventory = useMemo<WorktreeInventoryRow[]>(() => buildWorktreeInventory(project), [project]);
   const summary = useMemo(() => summarizeWorktreeInventory(inventory), [inventory]);
+  const sharedUpstreams = useMemo(() => sharedWorktreeUpstreams(inventory), [inventory]);
   const branchOptions = useMemo<Array<{ key: WorktreeBranchFilter; label: string }>>(() => {
     const branches = [...new Set(inventory
       .map((row) => row.worktree.branch)
@@ -293,7 +297,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const prunePreview = worktreePrunePreviewCommand(project.main_path);
   const summaryFilterContextClear = !invalidUrl && query.trim().length === 0
     && syncFilter === "all" && branchFilter === "all" && upstreamFilter === "all"
-    && headFilter === "all" && agentFilter === "all"
+    && headFilter === "all" && agentFilter === "all" && cleanupFilter === "all"
     && minAheadInput.trim().length === 0 && minBehindInput.trim().length === 0;
   const hasActiveFilters = !summaryFilterContextClear || stateFilter !== "all" || healthFilter !== "all";
   const resetFilters = (updates: Partial<typeof filters> = {}) => {
@@ -413,6 +417,20 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <button type="button" aria-pressed={headFilter === "all"} onClick={() => updateFilters({ head: "all" })}>すべて</button>
           <button type="button" aria-pressed={headFilter === "duplicate"} onClick={() => updateFilters({ head: "duplicate" })}>同じHEADのみ（{matchingDuplicateRows.length}件）</button>
         </div>
+        <div className="worktree-explorer-filter-group" role="group" aria-label="同じ追跡先を持つworktreeで絞り込み">
+          <span className="worktree-explorer-filter-title">共通の追跡先</span>
+          {sharedUpstreams.length === 0 && <span>該当なし</span>}
+          {sharedUpstreams.map(({ key, count }) => (
+            <button type="button" key={key} aria-pressed={upstreamFilter === key} onClick={() => updateFilters({ upstream: upstreamFilter === key ? "all" : key })}>
+              {upstreamOptionLabel(key)}（全台帳で{count}件）
+            </button>
+          ))}
+        </div>
+        <div className="worktree-explorer-filter-group" role="group" aria-label="整理候補で絞り込み">
+          <span className="worktree-explorer-filter-title">整理候補</span>
+          <button type="button" aria-pressed={cleanupFilter === "all"} onClick={() => updateFilters({ cleanup: "all" })}>すべて</button>
+          <button type="button" aria-pressed={cleanupFilter === "merged-clean"} onClick={() => updateFilters({ cleanup: "merged-clean" })}>統合済み・変更なしの追加worktree</button>
+        </div>
       </div>
 
       <section className="worktree-explorer-head-summary" aria-label="同じHEADの比較">
@@ -444,6 +462,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           const tokens = worktreeStateTokens(row.worktree);
           const cd = worktreeCdCommand(row.worktree);
           const lane = row.lane;
+          const lastCommitDate = worktreeLastCommitDate(row);
           const agent = worktreeAgentReport(row);
           const path = row.worktree.path;
           const canSelectHead = canCompareWorktreeHead(row);
@@ -471,6 +490,9 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
                 )}
                 <div className="worktree-explorer-facts">
                   <span><b>HEAD</b> {worktreeHeadLabel(row)}</span>
+                  <span className={lastCommitDate === null ? "is-unknown" : undefined}><b>最終コミット</b> {lastCommitDate === null
+                    ? "日時未取得"
+                    : <time dateTime={lastCommitDate.toISOString()}>{lastCommitDate.toLocaleString("ja-JP")}</time>}</span>
                   {lane ? <span title={lane.path ?? undefined}><b>作業ブランチ</b> {lane.name}</span> : <span className="is-unknown"><b>作業ブランチ</b> 対応する作業情報なし</span>}
                   <span className={sync === "unknown" ? "is-unknown" : undefined}><b>同期</b> {upstreamFactLabel(row)}</span>
                   {agent !== null && <span className="worktree-explorer-agent"><b>agent</b> {agentStateLabel(agent.status)}{agent.summary && <> · {agent.summary}</>}</span>}

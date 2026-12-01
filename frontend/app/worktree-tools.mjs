@@ -85,6 +85,7 @@ export const WORKTREE_DEFAULT_FILTERS = Object.freeze({
   upstream: "all",
   head: "all",
   agent: "all",
+  cleanup: "all",
   minAhead: "",
   minBehind: "",
 });
@@ -99,6 +100,7 @@ export const worktreeUrlFilters = [
   ["worktreeUpstream", "upstream", (value) => /^(all|no-upstream|unknown|upstream:\S+)$/u.test(value)],
   ["worktreeHead", "head", (value) => Object.hasOwn(WORKTREE_HEAD_FILTER_LABELS, value)],
   ["worktreeAgent", "agent", (value) => value === "all" || value === "decision"],
+  ["worktreeCleanup", "cleanup", (value) => value === "all" || value === "merged-clean"],
   ["worktreeMinAhead", "minAhead", (value) => parseWorktreeSyncThreshold(value).valid],
   ["worktreeMinBehind", "minBehind", (value) => parseWorktreeSyncThreshold(value).valid],
 ];
@@ -272,13 +274,34 @@ export function worktreeSyncMatches(row, filter) {
   return filter === "all" || worktreeSync(row) === filter;
 }
 
-/** Preserve the distinction between an explicit null upstream and an absent fact. */
+/**
+ * Preserve the distinction between an explicit null upstream and an absent fact.
+ * @returns {"unknown" | "no-upstream" | `upstream:${string}`}
+ */
 export function worktreeUpstreamKey(row) {
   const lane = row.lane;
   if (!lane) return "unknown";
   if (lane.upstream === null) return "no-upstream";
   if (typeof lane.upstream !== "string" || lane.upstream.length === 0) return "unknown";
   return `upstream:${lane.upstream}`;
+}
+
+/** @param {ReturnType<typeof buildWorktreeInventory>} rows */
+export function sharedWorktreeUpstreams(rows) {
+  /** @type {Map<`upstream:${string}`, Set<string>>} */
+  const pathsByUpstream = new Map();
+  for (const row of rows) {
+    const key = worktreeUpstreamKey(row);
+    const path = row.worktree.path;
+    if (key === "unknown" || key === "no-upstream" || typeof path !== "string" || path.length === 0) continue;
+    const paths = pathsByUpstream.get(key) ?? new Set();
+    paths.add(path);
+    pathsByUpstream.set(key, paths);
+  }
+  return [...pathsByUpstream]
+    .filter(([, paths]) => paths.size >= 2)
+    .map(([key, paths]) => ({ key, count: paths.size }))
+    .sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export function worktreeUpstreamFilterValue(upstream) {
@@ -449,6 +472,12 @@ export function filterWorktreeInventory(rows, options) {
     && worktreeUpstreamMatches(row, upstream)
     && worktreeHeadMatches(row, head, duplicateHeads)
     && (agent === "all" || (agent === "decision" && AGENT_DECISION_STATUSES.includes(worktreeAgentReport(row)?.status)))
+    && (options.cleanup === "all" || (options.cleanup === "merged-clean"
+      && row.worktree.is_main === false
+      && row.worktree.state === "ok"
+      && row.worktree.git_dir_missing === false
+      && row.lane?.merged === true
+      && worktreeHealthMatches(row, "clean")))
     && worktreeSyncThresholdsMatch(row, minAhead, minBehind)
   ));
 }
@@ -480,6 +509,14 @@ function statusRank(row) {
   return 7;
 }
 
+/** @param {{ lane: import("./types").ProjectLane | null }} row */
+export function worktreeLastCommitDate(row) {
+  const value = row.lane?.last_commit?.date;
+  if (typeof value !== "string") return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 /** Return a sorted copy; the caller's authoritative array is never mutated. */
 export function sortWorktreeInventory(rows, order) {
   return [...rows].sort((a, b) => {
@@ -492,6 +529,15 @@ export function sortWorktreeInventory(rows, order) {
     } else if (order === "status") {
       const status = statusRank(a) - statusRank(b);
       if (status !== 0) return status;
+    } else if (order === "last-commit") {
+      const aDate = worktreeLastCommitDate(a);
+      const bDate = worktreeLastCommitDate(b);
+      if (aDate === null && bDate !== null) return 1;
+      if (aDate !== null && bDate === null) return -1;
+      if (aDate !== null && bDate !== null) {
+        const date = aDate.getTime() - bDate.getTime();
+        if (date !== 0) return date;
+      }
     }
     const path = compareNullableText(a.worktree.path, b.worktree.path);
     if (path !== 0) return path;

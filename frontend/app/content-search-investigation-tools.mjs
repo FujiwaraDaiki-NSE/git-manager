@@ -1,4 +1,15 @@
-import { contentSearchPreviewLines } from "./content-search-tools.mjs";
+import { contentSearchPaths, contentSearchPreviewLines } from "./content-search-tools.mjs";
+
+/** A partial match list cannot establish which paths are absent. */
+export function compareContentSearchPaths(base, target) {
+  if (base.truncated !== false || target.truncated !== false) return null;
+  const basePaths = new Set(contentSearchPaths(base.matches));
+  const targetPaths = new Set(contentSearchPaths(target.matches));
+  return {
+    added: [...targetPaths].filter((path) => !basePaths.has(path)),
+    removed: [...basePaths].filter((path) => !targetPaths.has(path)),
+  };
+}
 
 function requiredString(value, name) {
   if (typeof value !== "string") throw new TypeError(`${name} must be provided explicitly`);

@@ -540,4 +540,8 @@ export type OpenPullRequest = {
   number: number; url: string; title: string; isDraft: boolean;
   headRefName: string; headRefOid: string; baseRefName: string;
   headRepository: string | null; reviewDecision: string | null; ciState: string | null;
+  isCrossRepository: boolean | null;
+  updatedAt: string | null;
+  baseRefOid: string | null;
+  reviewRequests: { reviewers: string[]; complete: boolean } | null;
 };
