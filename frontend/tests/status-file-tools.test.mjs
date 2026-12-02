@@ -21,6 +21,7 @@ import {
   statusFileDirectory,
   statusFileExtension,
   statusFilesCsv,
+  statusHeadFile,
   statusStagePaths,
 } from "../app/status-file-tools.mjs";
 
@@ -193,6 +194,25 @@ test("CSV includes visible status and path columns and neutralizes formula prefi
   assert.equal(csv, '\uFEFF"status","path"\r\n"M.","\'=HYPERLINK(""x"")"\r\n".M","\'+danger\nname"\r\n');
 });
 
+test("HEAD file uses the complete snapshot hash and the path before a rename", () => {
+  const head = "7b414152b4c31decc5b845df026d49da8aa5c702";
+  const entry = { xy: ".M", path: "new.txt", original_path: null };
+  for (const xy of [".M", ".D", "D."]) {
+    assert.deepEqual(statusHeadFile(head, { ...entry, xy }), { revision: head, file: "new.txt" });
+  }
+  for (const xy of ["RM", ".R"]) {
+    assert.deepEqual(statusHeadFile(head, { ...entry, xy, original_path: "old.txt" }), { revision: head, file: "old.txt" });
+  }
+  for (const xy of ["??", "UU", "AM", ".A", "R."]) {
+    assert.equal(statusHeadFile(head, { ...entry, xy }), null);
+  }
+  for (const xy of ["C.", "RR"]) {
+    assert.equal(statusHeadFile(head, { ...entry, xy, original_path: "old.txt" }), null);
+  }
+  assert.equal(statusHeadFile(null, entry), null);
+  assert.equal(statusHeadFile(head.slice(0, 8), entry), null);
+});
+
 test("diff commands match staged and unstaged XY independently and exclude unsafe status rows", () => {
   const result = buildStatusDiffCommands("/tmp/it's repo", [
     { xy: "MM", path: "src/$() [glob].ts" },
@@ -211,6 +231,8 @@ test("diff commands match staged and unstaged XY independently and exclude unsaf
     result.unstaged,
     "git -C '/tmp/it'\\''s repo' diff -- ':(literal)src/$() [glob].ts' ':(literal)deleted.txt'",
   );
+  assert.equal(result.stagedCheck, result.staged.replace(" diff --cached -- ", " diff --cached --check -- "));
+  assert.equal(result.unstagedCheck, result.unstaged.replace(" diff -- ", " diff --check -- "));
   assert.deepEqual(result.excluded.untracked.map((entry) => entry.path), ["untracked $(touch nope).txt"]);
   assert.deepEqual(result.excluded.conflicts.map((entry) => entry.path), ["conflict.txt"]);
   assert.deepEqual(result.excluded.unsupported.map((entry) => entry.path), ["unknown.txt"]);
@@ -223,6 +245,8 @@ test("diff commands are absent when no visible tracked change matches a side", (
   ]);
   assert.equal(result.staged, null);
   assert.equal(result.unstaged, null);
+  assert.equal(result.stagedCheck, null);
+  assert.equal(result.unstagedCheck, null);
 });
 
 
@@ -257,6 +281,8 @@ test("rename/copy commands use literal source and destination on the reported si
       const paths = "':(literal)旧 名前[1].txt' ':(literal)新 名前*.txt'";
       assert.equal(result.staged, xy[0] === code ? `git -C '/repo' diff --cached -- ${paths}` : null);
       assert.equal(result.unstaged, xy[1] === code ? `git -C '/repo' diff -- ${paths}` : xy[1] === "M" ? "git -C '/repo' diff -- ':(literal)新 名前*.txt'" : null);
+      assert.equal(result.stagedCheck, result.staged === null ? null : result.staged.replace(" diff --cached -- ", " diff --cached --check -- "));
+      assert.equal(result.unstagedCheck, result.unstaged === null ? null : result.unstaged.replace(" diff -- ", " diff --check -- "));
       assert.deepEqual(result.excluded.unsupported, []);
     }
   }

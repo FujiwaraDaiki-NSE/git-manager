@@ -16,6 +16,8 @@ import {
   reflogOperationKind,
   reflogOperationKinds,
   reflogRecordIdentity,
+  reflogRecordRange,
+  reflogWorktreeOptions,
   sortReflog,
   withReflogRecordIdentities,
 } from "../app/reflog-investigation-tools.mjs";
@@ -135,6 +137,26 @@ test("adjacent navigation follows visible record identities, including duplicate
   assert.deepEqual(adjacentReflogRecords(visible, visible[0].recordId).next, visible[1]);
   assert.deepEqual(adjacentReflogRecords(visible, null), { index: -1, count: 3, previous: null, next: null });
   assert.throws(() => adjacentReflogRecords(visible), /provided explicitly/);
+});
+
+test("reflog worktree options exclude the main path and unavailable worktrees", () => {
+  const main = { path: "/repo/main", state: "ok", git_dir_missing: false };
+  const linked = { path: "/repo/linked", state: "ok", git_dir_missing: false };
+  const locked = { path: "/repo/locked", state: "locked", git_dir_missing: false };
+  const prunable = { path: "/repo/prunable", state: "prunable", git_dir_missing: false };
+  const missing = { path: "/repo/missing", state: "ok", git_dir_missing: true };
+  const unknown = { path: "/repo/unknown", state: null, git_dir_missing: false };
+  assert.deepEqual(reflogWorktreeOptions([main, linked, locked, prunable, missing, unknown], main.path), [linked, locked]);
+});
+
+test("reflog range includes both operations at the same SHA and all rows between them in Git order", () => {
+  const inventory = withReflogRecordIdentities([records[0], records[1], records[2], records[1], records[4]]);
+  const start = inventory[3].recordId;
+  const end = inventory[1].recordId;
+  assert.deepEqual(reflogRecordRange(inventory, start, end), inventory.slice(1, 4));
+  assert.deepEqual(reflogRecordRange(inventory, end, start), inventory.slice(1, 4));
+  assert.deepEqual(reflogRecordRange(inventory, null, end), []);
+  assert.deepEqual(reflogRecordRange(inventory, "missing", end), []);
 });
 
 test("selected operation Markdown carries exact ref metadata and escapes content", () => {

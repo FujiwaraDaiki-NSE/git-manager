@@ -10,8 +10,10 @@ import {
   filterPullRequests,
   filterPullRequestDetails,
   localCalendarDate,
+  openPullRequestBasePulls,
   openPullRequestLabels,
   openPullRequestLocalLanes,
+  openPullRequestMatchingWorktrees,
   openPullRequestStatusLabels,
   openPullRequestsNeedingAttention,
   openPullRequestsToMarkdown,
@@ -320,6 +322,37 @@ test("PR番号が対応付けられた行のローカルレーンをすべて返
   assert.deepEqual(openPullRequestLocalLanes(rows, 2), [fork, second]);
   assert.deepEqual(openPullRequestLocalLanes(rows, 3), []);
   assert.deepEqual(openPullRequestLocalLanes(null, 2), []);
+});
+
+test("PRの完全な先端SHAと一致する利用可能なworktreeだけを返す", () => {
+  const sha = "e3ec5804ca5d0b4bd6f666a5a7ff5a75d16a65ce";
+  const branch = { path: "/repo/topic", branch: "another-topic", head: sha, state: "ok", git_dir_missing: false };
+  const detached = { ...branch, path: "/repo/detached", branch: null, detached: true, state: "locked" };
+  const worktrees = [
+    branch,
+    detached,
+    { ...branch, path: "/repo/other", head: `${sha.slice(0, -1)}f` },
+    { ...branch, path: "/repo/prunable", state: "prunable" },
+    { ...branch, path: "/repo/missing", git_dir_missing: true },
+    { ...branch, path: "/repo/unknown", state: null },
+    { ...branch, path: "" },
+  ];
+  assert.deepEqual(openPullRequestMatchingWorktrees(sha, worktrees), [branch, detached]);
+  assert.deepEqual(openPullRequestMatchingWorktrees(sha.slice(0, 8), worktrees), []);
+});
+
+test("取り込み先ブランチと一致する同一リポジトリの別PRだけを返す", () => {
+  const pull = pr(4, { headRefName: "topic", baseRefName: "topic", isCrossRepository: false });
+  const base = pr(1, { headRefName: "topic", isCrossRepository: false });
+  const pulls = [
+    pull,
+    base,
+    pr(2, { headRefName: "topic", isCrossRepository: true }),
+    pr(3, { headRefName: "Topic", isCrossRepository: false }),
+    pr(5, { headRefName: "topic", isCrossRepository: null }),
+  ];
+  assert.deepEqual(openPullRequestBasePulls(pull, pulls), [base]);
+  assert.deepEqual(openPullRequestBasePulls({ ...pull, baseRefName: "main" }, pulls), []);
 });
 
 test("対応が必要なオープンPRを番号ごとに表示し、両方の理由を残す", () => {

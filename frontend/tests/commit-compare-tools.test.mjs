@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import {
   buildComparisonFilesCsv,
   buildComparisonMarkdown,
+  comparisonBaseSideRequest,
   comparisonEmptyMessage,
   comparisonFileLineChanges,
   comparisonPathChanges,
   comparisonStatChanges,
+  comparisonTargetChangeRequest,
   comparisonTextLineCounts,
   pinnedComparisonUrl,
   buildComparisonQuery,
@@ -65,9 +67,31 @@ test("reproduction commands include a safely quoted host path and preserve backe
   assert.throws(() => comparisonReproductionCommand("/tmp/repo", "git\nrm -rf ."), RangeError);
 });
 
-test("partial downloads are named and described as partial", () => {
-  const comparison = { base: "a".repeat(40), target: "b".repeat(40), patch_truncated: true };
-  assert.equal(comparisonPatchDownloadName(comparison), `${"a".repeat(12)}-${"b".repeat(12)}-partial.patch`);
+test("only merge-base comparisons offer the difference from the ancestor to the resolved base", () => {
+  const base = "a".repeat(40);
+  const comparison_base = "b".repeat(40);
+  assert.deepEqual(comparisonBaseSideRequest({ base, comparison_base, mode: "merge-base" }), {
+    base: comparison_base, target: base,
+  });
+  assert.equal(comparisonBaseSideRequest({ base, comparison_base: base, mode: "direct" }), null);
+});
+
+test("target changes compare the two resolved targets only when they differ", () => {
+  const previous = { target: "a".repeat(40) };
+  const current = { target: "b".repeat(40) };
+  assert.deepEqual(comparisonTargetChangeRequest(previous, current), { base: previous.target, target: current.target });
+  assert.equal(comparisonTargetChangeRequest(previous, previous), null);
+  assert.equal(comparisonTargetChangeRequest(null, current), null);
+});
+
+test("patch download names identify the actual endpoints, mode, and partial content", () => {
+  const base = "a".repeat(40);
+  const target = "b".repeat(40);
+  const ancestor = "c".repeat(40);
+  assert.equal(comparisonPatchDownloadName({ comparison_base: base, target, mode: "direct", patch_truncated: false }),
+    `${base.slice(0, 12)}-${target.slice(0, 12)}-direct.patch`);
+  assert.equal(comparisonPatchDownloadName({ comparison_base: ancestor, target, mode: "merge-base", patch_truncated: true }),
+    `${ancestor.slice(0, 12)}-${target.slice(0, 12)}-merge-base-partial.patch`);
   assert.match(comparisonPatchDownloadStatus(true), /部分/);
   assert.match(comparisonPatchDownloadStatus(false), /完全/);
   assert.equal(comparisonModeLabel("merge-base"), "共通祖先（merge-base）から比較");

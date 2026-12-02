@@ -38,6 +38,7 @@ import {
   worktreeStateTokens,
   worktreeSync,
   worktreeSyncLabel,
+  worktreeUnpushedCommits,
   WORKTREE_DEFAULT_FILTERS,
   WORKTREE_STATE_FILTERS,
   WORKTREE_STATE_LABELS,
@@ -54,6 +55,25 @@ type WorktreeInventoryRow = {
   worktree: ProjectResponse["worktrees"][number];
   lane: ProjectLane | null;
 };
+
+function WorktreeUnpushedCommits({ lane, commitSubjects }: {
+  lane: ProjectLane | null;
+  commitSubjects: ReadonlyMap<string, string>;
+}) {
+  const [open, setOpen] = useState(false);
+  const hashes = lane?.unpushed_commits;
+  if (!Array.isArray(hashes)) return <span><b>追跡先にないコミット</b> 未取得</span>;
+  if (hashes.length === 0) return <span><b>追跡先にないコミット</b> 0件</span>;
+
+  return (
+    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>追跡先にないコミット（{hashes.length}件）</summary>
+      {open && <ul>
+        {worktreeUnpushedCommits(lane, commitSubjects)?.map(({ hash, subject }) => <li key={hash}><code>{hash}</code>{subject && <> {subject}</>}</li>)}
+      </ul>}
+    </details>
+  );
+}
 
 export type WorktreeExplorerProps = {
   project: ProjectResponse;
@@ -158,11 +178,20 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
 
 function upstreamFactLabel(row: WorktreeInventoryRow) {
   const lane = row.lane;
-  if (!lane) return "対応する作業情報なし";
-  if (lane.upstream === null) return "追跡先なし";
-  if (typeof lane.upstream !== "string" || lane.upstream.length === 0) return "追跡先未取得";
-  if (worktreeSync(row) === "unknown") return `追跡先 ${lane.upstream} · 同期数未取得`;
-  return `追跡先 ${lane.upstream} · ahead ${lane.upstream_ahead} · behind ${lane.upstream_behind}`;
+  if (lane?.upstream === null) return "なし";
+  if (!lane?.upstream) return "未取得";
+  if (worktreeSync(row) === "unknown") return `${lane.upstream} · 同期数未取得`;
+  return `${lane.upstream} · ahead ${lane.upstream_ahead} · behind ${lane.upstream_behind}`;
+}
+
+function defaultBranchFactLabel(lane: ProjectLane | null, defaultBranch: string | null) {
+  if (!defaultBranch) return "未取得";
+  // The project API measures this relation against refs/remotes/origin/<default_branch>.
+  const ref = `origin/${defaultBranch}`;
+  const ahead = lane?.default_ahead;
+  const behind = lane?.default_behind;
+  if (!Number.isInteger(ahead) || !Number.isInteger(behind)) return `${ref} · 同期数未取得`;
+  return `${ref} · ahead ${ahead} · behind ${behind}`;
 }
 
 function downloadTsv(projectName: string, value: string) {
@@ -215,7 +244,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
 
   const {
     query, state: stateFilter, health: healthFilter, sync: syncFilter, branch: branchFilter,
-    upstream: upstreamFilter, head: headFilter, agent: agentFilter, cleanup: cleanupFilter,
+    upstream: upstreamFilter, head: headFilter, agent: agentFilter, operation: operationFilter, cleanup: cleanupFilter,
     minAhead: minAheadInput, minBehind: minBehindInput,
   } = filters;
   const updateFilters = (updates: Partial<typeof filters>) => {
@@ -236,6 +265,11 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const setTargetPath = (path: string) => setComparison((current) => ({ ...current, targetPath: path }));
 
   const inventory = useMemo<WorktreeInventoryRow[]>(() => buildWorktreeInventory(project), [project]);
+  const commitSubjects = useMemo(() => {
+    const subjects = new Map<string, string>();
+    project.branch_commits?.forEach(({ hash, subject }) => subjects.set(hash, subject));
+    return subjects;
+  }, [project.branch_commits]);
   const summary = useMemo(() => summarizeWorktreeInventory(inventory), [inventory]);
   const sharedUpstreams = useMemo(() => sharedWorktreeUpstreams(inventory), [inventory]);
   const branchOptions = useMemo<Array<{ key: WorktreeBranchFilter; label: string }>>(() => {
@@ -297,7 +331,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const prunePreview = worktreePrunePreviewCommand(project.main_path);
   const summaryFilterContextClear = !invalidUrl && query.trim().length === 0
     && syncFilter === "all" && branchFilter === "all" && upstreamFilter === "all"
-    && headFilter === "all" && agentFilter === "all" && cleanupFilter === "all"
+    && headFilter === "all" && agentFilter === "all" && operationFilter === "all" && cleanupFilter === "all"
     && minAheadInput.trim().length === 0 && minBehindInput.trim().length === 0;
   const hasActiveFilters = !summaryFilterContextClear || stateFilter !== "all" || healthFilter !== "all";
   const resetFilters = (updates: Partial<typeof filters> = {}) => {
@@ -403,6 +437,10 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <span className="worktree-explorer-filter-title">Git 状態</span>
           {healthFilters.map((option) => <button type="button" key={option.key} aria-pressed={healthFilter === option.key} onClick={() => updateFilters({ health: option.key })}>{option.label}</button>)}
         </div>
+        <div className="worktree-explorer-filter-group" role="group" aria-label="Git操作の途中状態で絞り込み">
+          <span className="worktree-explorer-filter-title">Git操作</span>
+          <button type="button" aria-pressed={operationFilter === "in-progress"} onClick={() => updateFilters({ operation: operationFilter === "in-progress" ? "all" : "in-progress" })}>操作途中のみ</button>
+        </div>
         <div className="worktree-explorer-filter-group" role="group" aria-label="upstream の同期状態で絞り込み">
           <span className="worktree-explorer-filter-title">upstream</span>
           {WORKTREE_SYNC_FILTERS.map((key) => <button type="button" key={key} aria-pressed={syncFilter === key} onClick={() => updateFilters({ sync: key })}>{WORKTREE_SYNC_LABELS[key]}</button>)}
@@ -462,6 +500,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           const tokens = worktreeStateTokens(row.worktree);
           const cd = worktreeCdCommand(row.worktree);
           const lane = row.lane;
+          const operations = lane?.operations;
           const lastCommitDate = worktreeLastCommitDate(row);
           const agent = worktreeAgentReport(row);
           const path = row.worktree.path;
@@ -494,8 +533,16 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
                     ? "日時未取得"
                     : <time dateTime={lastCommitDate.toISOString()}>{lastCommitDate.toLocaleString("ja-JP")}</time>}</span>
                   {lane ? <span title={lane.path ?? undefined}><b>作業ブランチ</b> {lane.name}</span> : <span className="is-unknown"><b>作業ブランチ</b> 対応する作業情報なし</span>}
-                  <span className={sync === "unknown" ? "is-unknown" : undefined}><b>同期</b> {upstreamFactLabel(row)}</span>
+                  {operations == null ? <span className="is-unknown"><b>Git操作</b> 未取得</span>
+                    : operations.map(({ kind, marker, step, total }) => (
+                      <span key={marker}><b>Git操作</b> {kind === "unknown" ? "操作途中（種別未取得）" : `${kind}途中`}{step != null && total != null && `（${step}/${total}）`}</span>
+                    ))}
                   {agent !== null && <span className="worktree-explorer-agent"><b>agent</b> {agentStateLabel(agent.status)}{agent.summary && <> · {agent.summary}</>}</span>}
+                  <div className="worktree-explorer-sync-facts">
+                    <span><b>追跡先</b> {upstreamFactLabel(row)}</span>
+                    <span><b>既定ブランチ</b> {defaultBranchFactLabel(lane, project.default_branch)}</span>
+                    <WorktreeUnpushedCommits lane={lane} commitSubjects={commitSubjects} />
+                  </div>
                 </div>
               </div>
               <div className="worktree-explorer-card-actions">

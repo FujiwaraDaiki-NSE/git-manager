@@ -10,6 +10,7 @@ import {
   mergeAgentEvents,
   timelineDecisionCopy,
   timelineProjectId,
+  timelineWorktreeChanges,
   timelineWorktreeLocation,
 } from "../app/agent-timeline-tools.mjs";
 
@@ -30,6 +31,25 @@ test("detached reports select a worktree lane only for a matching detached workt
   }
   assert.equal(agentReportLaneId(project, { branch: "(detached)", worktree }, null), null);
   assert.equal(agentReportLaneId(project, { branch: "feature", worktree }, repos), "branch:feature");
+});
+
+test("decision cards use Git changes only from the report's exact project and worktree", () => {
+  const worktree = "/worktrees/feature";
+  const report = { project_id: "/workspace/project", worktree, branch: "reported-branch" };
+  const entries = [{ xy: " M", path: "file.txt", original_path: null }];
+  const repo = { path: worktree, common_dir: report.project_id, branch: "current-branch", entries, checked_at: 1 };
+  const changes = (snapshot) => timelineWorktreeChanges(report, new Map([[worktree, snapshot]]));
+
+  assert.deepEqual(changes(repo), { entries, observedAt: "1970-01-01T00:00:01.000Z" });
+  assert.deepEqual(changes({ ...repo, entries: [], checked_at: undefined }), { entries: [], observedAt: null });
+  assert.match(timelineWorktreeChanges(report, new Map()).note, /台帳に報告時のworktreeがありません/);
+  assert.match(timelineWorktreeChanges({ ...report, project_id: null }, new Map([[worktree, repo]])).note, /未取得/);
+  assert.equal(changes({ ...repo, common_dir: "/workspace/other" }).entries, null);
+  assert.equal(changes({ ...repo, path: worktree + "-other" }).entries, null);
+  assert.match(changes({ ...repo, worktree_state: "prunable" }).note, /存在しません/);
+  assert.match(changes({ ...repo, pending: true }).note, /取得中/);
+  assert.match(changes({ ...repo, entries: [], error: "timeout" }).note, /取得できませんでした/);
+  assert.match(changes({ ...repo, entries: undefined }).note, /未取得/);
 });
 
 const event = (event_id, occurred_at, extra = {}) => ({

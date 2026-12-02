@@ -3,6 +3,33 @@ import { AGENT_DECISION_STATUSES, agentReportFreshness } from "./agent-timeline-
 import { agentTaskState, projectLatestTime, sortProjects } from "./agent-overview.mjs";
 import { githubRepositoryKey } from "./remote-label.mjs";
 
+/** @param {Iterable<import("./types").Repo>} repos */
+export function divergedWorktreesByProject(repos) {
+  /** @type {Map<string, import("./types").Repo[]>} */
+  const groups = new Map();
+  for (const repo of repos) {
+    if (repo.pending === true || repo.diverged !== true) continue;
+    const group = groups.get(repo.common_dir);
+    if (group === undefined) groups.set(repo.common_dir, [repo]);
+    else group.push(repo);
+  }
+  return groups;
+}
+
+/**
+ * @param {import("./types").ProjectSummary[]} projects
+ * @param {ReadonlyMap<string, import("./types").Repo>} repos
+ */
+export function projectsWithStashes(projects, repos) {
+  return projects.flatMap(({ id, name, main_path }) => {
+    if (main_path === null) return [];
+    const repo = repos.get(main_path);
+    if (!repo || repo.path !== main_path || repo.pending || repo.error) return [];
+    const { stashes } = repo;
+    return typeof stashes === "number" && stashes > 0 ? [{ id, name, path: main_path, stashes }] : [];
+  });
+}
+
 /** @typedef {Pick<import("./types").ProjectSummary, "id" | "git" | "git_status_available" | "git_status_failed" | "worktree_count"> & { main_path: string }} HomeCloneSummary */
 
 /** @param {import("./types").ProjectSummary[]} projects */

@@ -413,6 +413,29 @@ export function sortOpenPullRequestsByUpdate(pulls, order) {
   });
 }
 
+/**
+ * @param {string} headRefOid
+ * @param {import("./types").ProjectWorktree[]} worktrees
+ */
+export function openPullRequestMatchingWorktrees(headRefOid, worktrees) {
+  if (!/^[a-f0-9]{40}$/i.test(headRefOid)) return [];
+  return worktrees.filter((worktree) => worktree.head === headRefOid
+    && worktree.path.length > 0
+    && (worktree.state === "ok" || worktree.state === "locked")
+    && worktree.git_dir_missing === false);
+}
+
+/**
+ * @param {import("./types").OpenPullRequest} pull
+ * @param {import("./types").OpenPullRequest[]} pulls
+ */
+export function openPullRequestBasePulls(pull, pulls) {
+  // この一覧の取り込み先はすべて同じリポジトリに属する。
+  return pulls.filter((base) => base.number !== pull.number
+    && base.isCrossRepository === false
+    && base.headRefName === pull.baseRefName);
+}
+
 /** GitHubの明示値を表示し、nullを待機状態と混同しない。 */
 export function openPullRequestStatusLabels(pr) {
   return {

@@ -12,8 +12,10 @@ import {
   filterOpenPullRequests,
   limitedMergedPullRequestCoverage,
   localCalendarDate,
+  openPullRequestBasePulls,
   openPullRequestCiOptions,
   openPullRequestLocalLanes,
+  openPullRequestMatchingWorktrees,
   openPullRequestReviewOptions,
   openPullRequestStatusLabels,
   openPullRequestsNeedingAttention,
@@ -89,10 +91,11 @@ function githubStatusMessage(status: string) {
   }
 }
 
-function OpenPullRequestAttention({ open, branchRows, path }: {
+function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
   open: ProjectResponse["github"]["open"];
   branchRows: ProjectResponse["branch_rows"];
   path: string;
+  worktrees: ProjectResponse["worktrees"];
 }) {
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState("");
@@ -106,10 +109,11 @@ function OpenPullRequestAttention({ open, branchRows, path }: {
   const searchParams = useSearchParams();
   const pulls = open?.status === "available" ? Array.from(new Map(open.pulls.map((pr) => [pr.number, pr])).values()) : [];
   const targets = [...new Set(pulls.map((pr) => pr.baseRefName))].sort();
-  let filtered = filterOpenPullRequests(pulls, {
+  const trackingPending = trackedOnly && branchRows === null;
+  let filtered = trackingPending ? null : filterOpenPullRequests(pulls, {
     query, target, excludeDraft, review: reviewFilter, ci: ciFilter, source: sourceFilter, reviewer,
   });
-  if (trackedOnly && branchRows !== null) {
+  if (filtered !== null && trackedOnly && branchRows !== null) {
     const trackedNumbers = new Set<number>();
     for (const row of branchRows) {
       if (row.remote_ref === null || row.locals.length === 0 || !row.open_pull_requests) continue;
@@ -117,7 +121,7 @@ function OpenPullRequestAttention({ open, branchRows, path }: {
     }
     filtered = filtered.filter((pr) => trackedNumbers.has(pr.number));
   }
-  filtered = sortOpenPullRequestsByUpdate(filtered, order);
+  if (filtered !== null) filtered = sortOpenPullRequestsByUpdate(filtered, order);
   const incompleteReviewRequests = pulls.some((pr) => pr.reviewRequests?.complete !== true);
   const result = open?.status === "available" ? {
     pulls,
@@ -217,23 +221,25 @@ function OpenPullRequestAttention({ open, branchRows, path }: {
                     </select>
                   </label>
                   <label><input type="checkbox" checked={excludeDraft} onChange={(event) => setExcludeDraft(event.target.checked)} /> Draftを除く</label>
-                  <label><input type="checkbox" checked={trackedOnly && branchRows !== null} disabled={branchRows === null} onChange={(event) => setTrackedOnly(event.target.checked)} /> ローカル追跡ブランチあり</label>
+                  <label><input type="checkbox" checked={trackedOnly} disabled={branchRows === null && !trackedOnly} onChange={(event) => setTrackedOnly(event.target.checked)} /> ローカル追跡ブランチあり</label>
                   <div className="pr-explorer-copy-urls">
-                    {filtered.length > 0
+                    {filtered !== null && filtered.length > 0
                       ? <CopyButton value={openPullRequestsToMarkdown(filtered)} label={openPullRequestCopyLabel} />
                       : <button className="copy-button" type="button" disabled>{openPullRequestCopyLabel}</button>}
                   </div>
                 </div>
-                {branchRows === null && <p className="pr-explorer-inline-note" role="status">ブランチ行が未取得のため、ローカル追跡ブランチの有無を判定できません。</p>}
+                {branchRows === null && !trackingPending && <p className="pr-explorer-inline-note" role="status">ブランチ行が未取得のため、ローカル追跡ブランチの有無を判定できません。</p>}
                 {reviewer.trim() !== "" && incompleteReviewRequests && <p className="pr-explorer-inline-note" role="status">検索対象は取得済みのユーザー名です。チームへの依頼は「一部未取得」と表示します。</p>}
-                <p className="pr-explorer-inline-note" role="status">{filtered.length} / {result.pulls.length} 件表示</p>
-                {filtered.length === 0 ? <p className="pr-explorer-inline-note">検索条件に一致するオープンPRはありません</p> : <ul className="pr-explorer-open-list pr-explorer-open-all">
+                <p className="pr-explorer-inline-note" role="status">{filtered === null ? "追跡情報を確認中" : `${filtered.length} / ${result.pulls.length} 件表示`}</p>
+                {filtered === null ? null : filtered.length === 0 ? <p className="pr-explorer-inline-note">検索条件に一致するオープンPRはありません</p> : <ul className="pr-explorer-open-list pr-explorer-open-all">
                   {filtered.map((pr) => {
                     const href = validHttpUrl(pr.url);
                     const source = openPullRequestSource(pr);
                     const sourceKey = openPullRequestSourceKey(pr.isCrossRepository);
                     const { review, ci } = openPullRequestStatusLabels(pr);
                     const reviewRequests = pr.reviewRequests;
+                    const matchingWorktrees = openPullRequestMatchingWorktrees(pr.headRefOid, worktrees);
+                    const basePulls = openPullRequestBasePulls(pr, pulls);
                     const compareHref = pr.baseRefOid && /^[a-f0-9]{40}$/i.test(pr.baseRefOid) && /^[a-f0-9]{40}$/i.test(pr.headRefOid)
                       ? buildInvestigationShareUrl(`/project?${new URLSearchParams({ path, tab: "info" })}#commit-compare`, "compare", {
                         base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base",
@@ -245,6 +251,14 @@ function OpenPullRequestAttention({ open, branchRows, path }: {
                           {href ? <a href={href} target="_blank" rel="noreferrer">{recordNumber(pr.number)} <span aria-hidden="true">↗</span></a> : <strong>{recordNumber(pr.number)}</strong>}
                           {" "}<strong>{pr.title}</strong>{pr.isDraft && <> <span>Draft</span></>}
                           <div>{openPullRequestSourceOptions[sourceKey]} · <code>{source === null ? pr.headRefName : source}</code> → <code>{pr.baseRefName}</code></div>
+                          {basePulls.map((base) => {
+                            const baseHref = validHttpUrl(base.url);
+                            return <div key={base.number}>取り込み先ブランチのオープンPR{" "}
+                              {baseHref === null ? recordNumber(base.number)
+                                : <a href={baseHref} target="_blank" rel="noreferrer">{recordNumber(base.number)} <span aria-hidden="true">↗</span></a>}
+                              {" · "}<code>{pr.baseRefName}</code>
+                            </div>;
+                          })}
                           <div>PR更新日時 {pr.updatedAt != null && Number.isFinite(Date.parse(pr.updatedAt))
                             ? <time dateTime={pr.updatedAt} title={pr.updatedAt}>{new Date(pr.updatedAt).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "medium" })}</time>
                             : "未取得"}</div>
@@ -253,6 +267,13 @@ function OpenPullRequestAttention({ open, branchRows, path }: {
                             : <>{reviewRequests.reviewers.join("、")}{!reviewRequests.complete && <> {reviewRequests.reviewers.length > 0 && "· "}一部未取得</>}</>}</div>
                           <div>{compareHref === null ? "PR比較用のSHA未取得"
                             : <a href={compareHref} target="_blank" rel="noreferrer">ローカルGitでPR差分を比較 <span aria-label="新しいタブで開く">↗</span></a>}</div>
+                          {matchingWorktrees.map((worktree) => (
+                            <div key={worktree.path}>先端SHAが一致するworktree{" "}
+                              <Link href={updateProjectUrl(`/project?${searchParams.toString()}`, {
+                                gitPath: worktree.path, gitTab: "status",
+                              })}><code>{worktree.path}</code> のGit詳細を開く</Link>
+                            </div>
+                          ))}
                         </div>
                         <dl className="pr-explorer-open-status">
                           <div><dt>レビュー</dt><dd>{review}</dd></div>
@@ -572,7 +593,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
 export default function PullRequestExplorer({ project }: { project: ProjectResponse }) {
   return (
     <>
-      <OpenPullRequestAttention open={project.github.open} branchRows={project.branch_rows} path={project.main_path} />
+      <OpenPullRequestAttention open={project.github.open} branchRows={project.branch_rows} path={project.main_path} worktrees={project.worktrees} />
       <MergedPullRequestExplorer key={project.main_path} project={project} />
     </>
   );

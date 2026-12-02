@@ -553,6 +553,16 @@ button.worktree-explorer-metric {
   font-weight: 600;
 }
 
+.worktree-explorer-sync-facts {
+  display: grid;
+  flex-basis: 100%;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.worktree-explorer-sync-facts summary { cursor: pointer; }
+
 .worktree-explorer-agent {
   flex-basis: 100%;
   overflow-wrap: anywhere;

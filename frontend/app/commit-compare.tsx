@@ -11,10 +11,12 @@ import {
   buildComparisonFilesCsv,
   buildComparisonMarkdown,
   COMPARISON_STAT_LABELS,
+  comparisonBaseSideRequest,
   comparisonEmptyMessage,
   comparisonFileLineChanges,
   comparisonPathChanges,
   comparisonStatChanges,
+  comparisonTargetChangeRequest,
   comparisonTextLineCounts,
   pinnedComparisonUrl,
   buildComparisonQuery,
@@ -28,7 +30,7 @@ import "./commit-compare.css";
 
 type ComparisonMode = "direct" | "merge-base";
 type LoadState = "idle" | "loading" | "ready" | "error";
-type ComparisonRequest = { base: string; target: string; mode: ComparisonMode };
+type ComparisonRequest = { base: string; target: string; mode: ComparisonMode; followUp?: true };
 type ComparisonStats = {
   files: number;
   additions: number | null;
@@ -247,6 +249,15 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
     }
   };
 
+  const runDirectComparison = ({ base, target }: Pick<ComparisonRequest, "base" | "target">) => {
+    setBase(base);
+    setTarget(target);
+    setMode("direct");
+    setValidationError(null);
+    setRequest({ base, target, mode: "direct", followUp: true });
+    setRetry(0);
+  };
+
   const exportCsv = () => {
     if (data === null) return;
     try {
@@ -273,9 +284,11 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
 
   const comparisonInput: ComparisonRequest | null = laneComparison === null
     ? { base: base.trim(), target: target.trim(), mode }
-    : request === null ? null : { base: laneComparison.base, target: laneComparison.target, mode: request.mode };
+    : request === null || request.followUp ? request : { base: laneComparison.base, target: laneComparison.target, mode: request.mode };
   const resultIsCurrent = sameRequest(comparisonInput, loadedRequest) || sameRequest(comparisonInput, data);
   const emptyMessage = data === null ? null : comparisonEmptyMessage(data);
+  const baseSideRequest = data === null ? null : comparisonBaseSideRequest(data);
+  const targetChangeRequest = data === null ? null : comparisonTargetChangeRequest(previous, data);
   const body = (
       <div className="commit-compare-body">
         {laneComparison !== null ? (
@@ -346,11 +359,12 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
           <section className={`commit-compare-result${resultIsCurrent ? "" : " is-stale"}`} aria-labelledby={`${titleId}-result`}>
             <div className="commit-compare-result-head">
               <div>
-                <h3 id={`${titleId}-result`}>{laneComparison === null ? "比較結果" : data.mode === "direct" ? laneComparison.directLabel : mergeBaseLabel}</h3>
+                <h3 id={`${titleId}-result`}>{laneComparison === null || loadedRequest?.followUp ? "比較結果" : data.mode === "direct" ? laneComparison.directLabel : mergeBaseLabel}</h3>
                 <p className="commit-compare-label"><span>{comparisonModeLabel(data.mode)}</span> <code>{data.comparison_label}</code></p>
                 {!resultIsCurrent && <p className="commit-compare-stale" role="status">{laneComparison === null ? "入力値が変更されています。表示中の結果は前回の比較です。「この2地点を比較」で更新してください。" : "表示中の結果は前回の比較です。"}</p>}
               </div>
               <div className="commit-compare-actions">
+                {baseSideRequest !== null && <button type="button" disabled={state === "loading"} onClick={() => runDirectComparison(baseSideRequest)}>共通祖先 → 比較元の変更</button>}
                 <button type="button" onClick={exportCsv}>ファイル一覧をCSV保存</button>
                 <button type="button" onClick={downloadPatch}>{data.patch_truncated ? "部分パッチを保存" : "生パッチを保存"}</button>
               </div>
@@ -384,6 +398,15 @@ export default function CommitCompare({ path, laneComparison }: CommitComparePro
             {previous !== null && <details className="commit-compare-evidence">
               <summary>直前の成功結果との集計差</summary>
               <p>前回 {comparisonModeLabel(previous.mode)} <code>{previous.comparison_label}</code></p>
+              {targetChangeRequest !== null && <>
+                <dl>
+                  <dt>前回の比較先</dt><dd><code>{targetChangeRequest.base}</code></dd>
+                  <dt>今回の比較先</dt><dd><code>{targetChangeRequest.target}</code></dd>
+                </dl>
+                <div className="commit-compare-actions">
+                  <button type="button" disabled={state === "loading"} onClick={() => runDirectComparison(targetChangeRequest)}>前回 → 今回の比較先を直接比較</button>
+                </div>
+              </>}
               <div className="commit-compare-metric-wrap" tabIndex={0} role="region" aria-label="前回と今回の比較集計">
                 <table>
                   <thead><tr><th scope="col">項目</th><th scope="col">前回</th><th scope="col">今回</th><th scope="col">増減</th></tr></thead>

@@ -6,6 +6,7 @@ import PatchView from "./patch-view";
 import CommitFiles from "./commit-files";
 import ConflictInspector from "./conflict-inspector";
 import CopyButton from "./copy-button";
+import RepositoryFileSource from "./repository-file-source";
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
 import { commandTarget, worktreeCommand } from "./next-command-tools.mjs";
 import Submodules from "./submodules";
@@ -35,6 +36,7 @@ import {
   searchStatusFiles,
   sortStatusFiles,
   statusFilesCsv,
+  statusHeadFile,
   statusStagePaths,
 } from "./status-file-tools.mjs";
 import WorktreeDiff, { type WorktreeDiffStage } from "./worktree-diff";
@@ -48,7 +50,7 @@ import {
   type GraphSelection,
 } from "./graph-view";
 import { buildBranchRelationSummary } from "./branch-relation.mjs";
-import { BranchesResponse, CommitDetail, GraphResponse, Repo } from "./types";
+import { BranchesResponse, CommitDetail, Entry, GraphResponse, Repo } from "./types";
 import { codeColor, stateBadges, truncationLabel } from "./status";
 
 export type DetailTab = "status" | "graph" | "branches";
@@ -157,6 +159,7 @@ function StatusPane({ repo }: { repo: Repo }) {
   const [order, setOrder] = useState<StatusFileOrder>("asc");
   const [diffStage, setDiffStage] = useState<WorktreeDiffStage>("unstaged");
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+  const [selectedHeadFile, setSelectedHeadFile] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(() => new Set());
   const [downloadStatus, setDownloadStatus] = useState<"idle" | "success" | "error">("idle");
   const filters: { key: StatusFileFilter; label: string }[] = [
@@ -258,6 +261,8 @@ function StatusPane({ repo }: { repo: Repo }) {
             const fileDiffCommand = buildUntrackedFileDiffCommand(repo.path, entry);
             const contentCommand = directoryCommand ?? fileDiffCommand;
             const description = fileStatusDescription(entry.xy);
+            const headFile = statusHeadFile(repo.head, entry);
+            const headFileOpen = selectedHeadFile === key;
             return <div className="status-file-row" key={entry.xy + entry.path}>
               <code className="xy" style={{ color: codeColor(entry.xy) }} title={fileStatusGroups(entry.xy).conflict ? description : xyTitle(entry.xy)}>{display(entry.xy)}</code>
               <label className="status-file-path">
@@ -287,6 +292,12 @@ function StatusPane({ repo }: { repo: Repo }) {
                 <div className="status-file-diff-command"><code>{contentCommand}</code><CopyButton value={contentCommand} label={`${entry.path} の中身を確認するコマンドをコピー`} /></div>
                 {fileDiffCommand !== null && <p className="status-file-diff-note">差分があると終了コード 1 を返します。</p>}
               </details>}
+              {headFile !== null && <div className="status-file-directory-command">
+                <button className="status-file-diff-button" type="button" aria-expanded={headFileOpen} onClick={() => setSelectedHeadFile(headFileOpen ? null : key)}>HEAD版の原文を表示</button>
+                {headFileOpen && <div style={{ overflow: "auto" }}>
+                  <RepositoryFileSource key={headFile.revision} label="HEAD版" path={repo.path} revision={headFile.revision} file={headFile.file} />
+                </div>}
+              </div>}
             </div>;
           })}
           {visible.length === 0 && <div className="status-file-empty">{hasNoUncommittedChanges(repo) ? "未コミットの変更なし" : "条件に一致する変更ファイルはありません。"}{hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}</div>}
@@ -328,9 +339,14 @@ function StatusPane({ repo }: { repo: Repo }) {
             <p className="status-file-diff-empty">コマンドはコピー専用です。この画面では実行しません。</p>
             <div className="status-file-diff-command"><code>{diffCommands?.staged ?? "ステージ済みの差分はありません。"}</code>{diffCommands?.staged && <CopyButton value={diffCommands.staged} label="ステージ済みの差分コマンドをコピー" />}</div>
             <div className="status-file-diff-command"><code>{diffCommands?.unstaged ?? "未ステージの差分はありません。"}</code>{diffCommands?.unstaged && <CopyButton value={diffCommands.unstaged} label="未ステージの差分コマンドをコピー" />}</div>
-            {exclusionParts.length > 0 && <p className="status-file-diff-note" role="status">{exclusionParts.join("、")}は差分コマンドから除外しました。未追跡ファイルはGitの差分対象外で、競合と未対応の状態は安全に対象を確定できないためです。</p>}
+            {exclusionParts.length > 0 && <p className="status-file-diff-note" role="status">{exclusionParts.join("、")}は差分コマンドから除外しました。{excluded !== undefined && excluded.untracked.length > 0 && <>未追跡ファイルは通常の <code>git diff</code> に含まれません。単独ファイルは行の「中身を確認するコマンド」にある <code>git diff --no-index</code> で確認できます。未追跡ディレクトリは同じメニューの <code>git ls-files</code> で中のファイルを一覧できます。</>}{excluded !== undefined && (excluded.conflicts.length > 0 || excluded.unsupported.length > 0) && <>競合と未対応の状態は安全に対象を確定できないためです。</>}</p>}
             {hasMissingOriginalPath && <p className="status-file-diff-note" role="status">名前変更・コピーは元のパスが未取得のため、差分コマンドから除外しています。名前変更前後の差分はターミナルで確認してください。</p>}
           </div>
+          {diffCommands !== null && (diffCommands.stagedCheck !== null || diffCommands.unstagedCheck !== null) && <div className="status-file-command-copy">
+            <h5>表示中の追跡ファイルの空白エラー・競合マーカーを確認</h5>
+            {diffCommands.stagedCheck !== null && <div className="status-file-diff-command"><code>{diffCommands.stagedCheck}</code><CopyButton value={diffCommands.stagedCheck} label="ステージ済みの差分チェックコマンドをコピー" /></div>}
+            {diffCommands.unstagedCheck !== null && <div className="status-file-diff-command"><code>{diffCommands.unstagedCheck}</code><CopyButton value={diffCommands.unstagedCheck} label="未ステージの差分チェックコマンドをコピー" /></div>}
+          </div>}
           <WorktreeDiff path={repo.path} file={selectedDiffFile} stage={diffStage} />
         </div>}
         <details className="status-file-guide"><summary>ステージと状態記号の見方</summary><div className="status-flow" aria-label="作業ディレクトリからステージ、コミットへの流れ"><div className="status-flow-node"><strong>作業ディレクトリ</strong><span>未ステージ</span><code>git diff</code></div><div className="status-flow-arrow"><code>git add</code><span aria-hidden="true">→</span></div><div className="status-flow-node"><strong>ステージ（index）</strong><span>ステージ済み</span><code>git diff --cached</code></div><div className="status-flow-arrow"><code>git commit</code><span aria-hidden="true">→</span></div><div className="status-flow-node"><strong>コミット</strong><span>履歴に保存</span></div></div><p>ステージ済みは次のコミットに含める変更、未ステージは作業ディレクトリだけにある変更です。同じファイルに両方の変更がある場合は、それぞれの絞り込みに表示します。</p><p>通常の変更では左がステージ、右が作業ディレクトリです。M: 変更、A: 追加、D: 削除、R: 名前変更、??: 未追跡。競合の記号は、左がこちら側、右が相手側の状態を示します。</p></details>

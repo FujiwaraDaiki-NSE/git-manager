@@ -32,7 +32,7 @@ runInNewContext(compiled.outputText, {
   },
 });
 
-test("ローカル追跡ブランチの絞り込みはPR番号を使い、ブランチ行の未取得を表示する", () => {
+test("ローカル追跡ブランチの絞り込みはPR番号を使い、追跡情報が戻るまで結果を保留する", () => {
   const pull = {
     number: 1, url: "https://github.com/example/repo/pull/1", title: "追跡あり",
     headRefName: "topic", headRepository: "example/repo", baseRefName: "main",
@@ -55,7 +55,7 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、ブラ
   function render(branchRows, query = "") {
     openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}], ["", () => {}], ["", () => {}], ["newest", () => {}]];
     try {
-      const [component] = exports.default({ project: { github: { open, repository: "example/repo" }, branch_rows: branchRows } }).props.children;
+      const [component] = exports.default({ project: { github: { open, repository: "example/repo" }, branch_rows: branchRows, worktrees: [] } }).props.children;
       return component.type(component.props);
     } finally {
       openState = null;
@@ -67,6 +67,9 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、ブラ
   }
   const all = render(rows);
   assert.match(renderToStaticMarkup(all), /4 \/ 4 件表示/);
+  const unavailableUnchecked = render(null);
+  assert.equal(checkboxes(unavailableUnchecked)[1].props.disabled, true);
+  assert.match(renderToStaticMarkup(unavailableUnchecked), /判定できません.*4 \/ 4 件表示/);
   checkboxes(all)[1].props.onChange({ target: { checked: true } });
   const filtered = renderToStaticMarkup(render(rows));
   assert.match(filtered, /1 \/ 4 件表示.*PR #1/);
@@ -74,8 +77,15 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、ブラ
   assert.match(renderToStaticMarkup(render(rows, "#2")), /0 \/ 4 件表示/);
 
   const unavailable = render(null);
-  assert.equal(checkboxes(unavailable)[1].props.disabled, true);
-  assert.match(renderToStaticMarkup(unavailable), /判定できません.*4 \/ 4 件表示/);
+  assert.equal(checkboxes(unavailable)[1].props.disabled, false);
+  assert.equal(checkboxes(unavailable)[1].props.checked, true);
+  const pending = renderToStaticMarkup(unavailable);
+  assert.match(pending, /追跡情報を確認中/);
+  assert.match(pending, /disabled="">表示中のPRをMarkdownでコピー/);
+  assert.doesNotMatch(pending, /件表示|PR #[1-4]|検索条件に一致するオープンPRはありません/);
+  assert.match(renderToStaticMarkup(render(rows)), /1 \/ 4 件表示.*PR #1/);
+  checkboxes(unavailable)[1].props.onChange({ target: { checked: false } });
+  assert.match(renderToStaticMarkup(render(null)), /判定できません.*4 \/ 4 件表示/);
 });
 
 test("オープンPRの取得結果から件数と照会時刻を表示する", () => {
@@ -83,6 +93,7 @@ test("オープンPRの取得結果から件数と照会時刻を表示する", 
   const render = (open) => renderToStaticMarkup(createElement(exports.default, {
     project: {
       main_path: "/repo",
+      worktrees: [],
       branch_rows: [{
         locals: [{ id: "local:ready", branch: "ready" }],
         pull_requests: [],

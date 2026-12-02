@@ -268,6 +268,27 @@ export function adjacentReflogRecords(records, selectedRecordId) {
   };
 }
 
+/** @param {import("./types").ProjectWorktree[]} worktrees @param {string} mainPath */
+export function reflogWorktreeOptions(worktrees, mainPath) {
+  return worktrees.filter(({ path, state, git_dir_missing }) =>
+    path !== mainPath && (state === "ok" || state === "locked") && git_dir_missing === false,
+  );
+}
+
+/**
+ * @template {{ recordId: string }} T
+ * @param {T[]} records
+ * @param {string | null} baseRecordId
+ * @param {string | null} targetRecordId
+ */
+export function reflogRecordRange(records, baseRecordId, targetRecordId) {
+  if (baseRecordId === null || targetRecordId === null || baseRecordId === targetRecordId) return [];
+  const base = records.findIndex(({ recordId }) => recordId === baseRecordId);
+  const target = records.findIndex(({ recordId }) => recordId === targetRecordId);
+  if (base < 0 || target < 0) return [];
+  return records.slice(Math.min(base, target), Math.max(base, target) + 1);
+}
+
 /** @param {string} href @param {string} base @param {string} target */
 export function reflogDirectCompareUrl(href, base, target) {
   if (!isReflogCommitHash(base) || !isReflogCommitHash(target)) return null;

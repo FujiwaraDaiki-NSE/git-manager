@@ -75,6 +75,28 @@ export function timelineWorktreeLocation(path, projectId, reportedBranch, repos)
 }
 
 /**
+ * @param {Pick<import("./types").AgentTask, "project_id" | "worktree">} report
+ * @param {ReadonlyMap<string, import("./types").Repo> | null} repos
+ */
+export function timelineWorktreeChanges({ project_id, worktree }, repos) {
+  if (!project_id || !worktree) return { entries: null, note: "報告時のプロジェクトまたはworktreeパスが未取得です。" };
+  if (repos === null) return { entries: null, note: "現在の台帳を取得できていません。" };
+  const repo = repos.get(worktree);
+  if (repo?.common_dir !== project_id || repo.path !== worktree) {
+    return { entries: null, note: "現在の台帳に報告時のworktreeがありません。" };
+  }
+  if (repo.worktree_state === "prunable") return { entries: null, note: "作業ディレクトリが存在しません。" };
+  if (repo.pending) return { entries: null, note: "現在のGit状態を取得中…" };
+  if (repo.error) return { entries: null, note: "現在のGit状態を取得できませんでした。" };
+  if (!Array.isArray(repo.entries)) return { entries: null, note: "現在の変更一覧は未取得です。" };
+  const checkedAt = typeof repo.checked_at === "number" && Number.isFinite(repo.checked_at)
+    ? new Date(repo.checked_at * 1000)
+    : null;
+  const observedAt = checkedAt !== null && Number.isFinite(checkedAt.getTime()) ? checkedAt.toISOString() : null;
+  return { entries: repo.entries, observedAt };
+}
+
+/**
  * Merge the persisted replay and live stream into one identity-stable list.
  * Event IDs are the only history identity; malformed rows are left unknown
  * instead of being given a guessed key.

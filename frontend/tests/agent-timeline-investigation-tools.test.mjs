@@ -179,7 +179,7 @@ test("displayed history groups local days across pages and preserves the exporte
 test("decision comparison uses the previous loaded status of the same project and branch", () => {
   const timestamp = "2026-10-01T10:00:00+09:00";
   const before = { question: "続けますか？", options: ["保留"], links: ["https://example.com/decision"] };
-  const after = { ...before, options: ["続行", "中断"] };
+  const after = { question: "進めますか？", options: ["続行", "中断"], links: ["https://example.com/updated"] };
   const report = (id, sequence, decision, extra = {}) => ({ ...event(id, timestamp, { branch: "main", sequence, ...extra }), decision });
   const first = report("first", 1, before);
   const start = report("start", 2, null, { kind: "lifecycle", action: "session_start" });
@@ -196,7 +196,11 @@ test("decision comparison uses the previous loaded status of the same project an
   const decisionChanges = timelineDecisionChanges(events);
 
   assert.deepEqual([...decisionChanges], [
-    ["updated", [{ field: "options", before: before.options, after: after.options }]],
+    ["updated", [
+      { field: "question", before: before.question, after: after.question },
+      { field: "options", before: before.options, after: after.options },
+      { field: "links", before: before.links, after: after.links },
+    ]],
     ["cleared", [
       { field: "question", before: after.question, after: null },
       { field: "options", before: after.options, after: null },
@@ -214,6 +218,24 @@ test("decision comparison uses the previous loaded status of the same project an
     assert.match(html, /<strong>選択肢<\/strong><dl><dt>前回<\/dt><dd><ul><li>保留<\/li><\/ul><\/dd><dt>今回<\/dt><dd><ul><li>続行<\/li><li>中断<\/li>/);
     assert.match(html, /<dt>今回<\/dt><dd>判断依頼なし<\/dd>/);
   }
+});
+
+test("detached decision changes require the same complete worktree path", () => {
+  const detached = (eventId, sequence, worktree, question) => ({
+    ...event(eventId, "2026-10-01T10:00:00+09:00", { branch: "(detached)", sequence, status: "waiting_for_user" }),
+    worktree,
+    decision: { question, options: [], links: [] },
+  });
+  const events = [
+    detached("first-a", 1, "/workspace/a/feature", "質問A"),
+    detached("first-b", 2, "/workspace/b/feature", "質問B"),
+    detached("unknown-1", 3, null, "パスなし"),
+    detached("unknown-2", 4, null, "パスなし・更新"),
+    detached("second-a", 5, "/workspace/a/feature", "質問A・更新"),
+  ];
+  assert.deepEqual([...timelineDecisionChanges(events)], [
+    ["second-a", [{ field: "question", before: "質問A", after: "質問A・更新" }]],
+  ]);
 });
 
 test("history shows explicit status changes within each project and branch, including across pages and filters", () => {

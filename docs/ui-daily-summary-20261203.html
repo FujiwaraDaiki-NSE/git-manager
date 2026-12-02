@@ -1,0 +1,49 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-03</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>再起動後の遅延窓を解消、ホームの分岐worktree・stash一覧、判断カードの未コミット変更、worktree台帳の操作途中・未pushコミット、PRと同じ先端のworktree、HEAD版の原文、共通祖先からの両側比較、worktree別reflog ほか — 2026-12-03</h1>
+<p>開始時30点 + 検証済み加点 = 30 + 5 + 65 + 6 + 1 + 1 = 108点 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みです。今回は、その後も残っていた「再起動後 約100秒間の遅延」の原因を特定して直しました。</p>
+
+<h2>高速化（+5 × 1）: 再起動後の遅延窓</h2>
+<table><tr><th>項目</th><th>変更前</th><th>変更後</th></tr>
+<tr><td>design_db <code>/api/project</code>（再起動後15〜130秒、2秒間隔）</td><td>中央値 2.68秒 / 最大 5.51秒 / 1秒超 19回</td><td>中央値 0.33秒 / 最大 0.98秒 / 1秒超 0回</td></tr>
+<tr><td>git-manager <code>/api/project</code>（同上）</td><td>中央値 0.76秒 / 最大 2.77秒 / 1秒超 15回</td><td>中央値 0.07秒 / 最大 0.34秒 / 1秒超 0回</td></tr>
+<tr><td>backendコンテナの平均CPU（同上）</td><td>204%</td><td>127%</td></tr>
+<tr><td><code>/api/health</code> 最大</td><td>0.66秒</td><td>0.02秒</td></tr>
+</table>
+<p>条件: 本番 backend を再起動し、直後から180秒間計測。どちらもfetch一巡が走っている状態（同時gitプロセス最大 8 / 9）。</p>
+<p>原因: worktreeの行が更新されるたびに「プロジェクトの保存済みスナップショットが古くないか」の確認を投入しており、重複抑止が「投入済み・未開始」の間しか効いていませんでした。design_db（worktree約280件）のように同じプロジェクトの行が続けて更新されると、同じ確認（refs / logs の全走査）が16スレッドで並列に何百回も走っていました。本番データのコピーで backend を py-spy 配下で起動して採取すると、サンプルの36%がこの確認でした。</p>
+<p>変更: 同じプロジェクトの確認は同時に1本だけ実行し、実行中に届いた更新は終了後の1回にまとめる。あわせて走査を <code>os.scandir</code> に替えた（design_db 1回 38ms → 16ms。ハッシュ値は実リポジトリで一致を確認済みで、保存済みスナップショットの作り直しは起きない）。</p>
+
+<h2>機能追加（+5 × 13）</h2>
+<table><tr><th>内容</th><th>本番画面での確認（実データ）</th></tr>
+<tr><td>ホーム: 追跡先と分岐したworktreeの一覧（先行・遅れ付き、Git詳細へ）</td><td>design_db <code>fix/agent-log-calendar-date</code> 先行1・遅れ330 ほか</td></tr>
+<tr><td>ホーム: stashがあるプロジェクトの一覧</td><td>design_db 1件、thinkplatform 49件 ほか。プロジェクト情報へ移動</td></tr>
+<tr><td>agent履歴: 判断依頼が変わった報告のみ</td><td>git-manager main の 11/21 の4件（質問の発生・解除）だけが残る</td></tr>
+<tr><td>判断カード: 報告時のworktreeの「現在のGit状態 · 未コミット変更」</td><td>design_db <code>feat/control-valve-example</code> 12件（<code>git status</code> と一致）。台帳にないworktreeはその旨を表示</td></tr>
+<tr><td>worktree台帳: 「操作途中のみ」の絞り込み</td><td>git-manager 44件 → 1件（main の cherry-pick 途中）</td></tr>
+<tr><td>worktree台帳: 追跡先にないコミットを行で展開</td><td>design_db <code>fix/agent-log-calendar-date</code> → <code>32d85eb8</code> と件名</td></tr>
+<tr><td>オープンPR: 先端SHAが一致するworktreeのGit詳細を開く</td><td>design_db #353 → <code>feat/cfihos-adoption</code> のworktree</td></tr>
+<tr><td>Git詳細・状態: 変更ファイルのHEAD版の原文を表示</td><td>git-manager main の <code>backend/app/main.py</code> → <code>2afc0d3</code> 時点の原文</td></tr>
+<tr><td>Git詳細・状態: 表示中の変更に対する <code>git diff --check</code> コマンドをコピー</td><td>未ステージ側のみ表示。<code>-C</code> と対象パスだけが入る</td></tr>
+<tr><td>2地点比較: 「共通祖先 → 比較元の変更」</td><td>git-manager <code>acf8a83</code> / <code>362090f</code>: 比較先側21ファイル → 比較元側14ファイル（<code>b14f060 → acf8a83</code>）</td></tr>
+<tr><td>2地点比較: 「前回 → 今回の比較先を直接比較」</td><td><code>cffdd49</code> 基準で <code>1427dfe</code> → <code>2afc0d3</code> の順に比較 → 37ファイル</td></tr>
+<tr><td>reflog: 調べる作業ツリーを選ぶ</td><td>git-manager main の HEAD 先頭 <code>2afc0d3</code>、<code>codex/agent-timeline</code> は <code>d8a9240</code></td></tr>
+<tr><td>reflog: 選択した2操作の区間の操作一覧</td><td><code>cffdd49</code>〜<code>2afc0d3</code> → 3操作（始点・終点付き）</td></tr>
+</table>
+
+<h2>UIをリッチにする改善（+2 × 3）</h2>
+<table><tr><th>内容</th><th>確認</th></tr>
+<tr><td>ホームのカード: 最新のブランチ報告と最新コミットを両方表示</td><td>design_db のカードに報告とコミットがそれぞれの日時付きで並ぶ</td></tr>
+<tr><td>worktree台帳: 追跡先との差と既定ブランチとの差を2段で表示</td><td>design_db 同ブランチ: <code>origin/development</code> 先行1・遅れ330、<code>origin/main</code> 先行1・遅れ69</td></tr>
+<tr><td>reflog: 操作の「直前の記録 → この操作後」のSHAを対で表示</td><td><code>711c961</code> の checkout: 両側同じSHAで「コミット位置は同じ」</td></tr>
+</table>
+
+<h2>バグ修正（+1）・文言修正（+1）</h2>
+<table><tr><th>内容</th><th>確認</th></tr>
+<tr><td>バグ: 保存するパッチ名が直接比較と共通祖先比較で同じだった</td><td><code>acf8a83bc4be-362090fbc201-direct.patch</code> と <code>b14f0600e15d-362090fbc201-merge-base.patch</code></td></tr>
+<tr><td>文言: 未追跡ファイルの差分の確認方法を明記</td><td>git-manager main の状態タブ: <code>git diff --no-index</code> / <code>git ls-files</code> の案内</td></tr>
+</table>
+
+<h2>実装したが加点していないもの</h2>
+<p>次の3件は単体テストと実装担当（Codex）の差し替え応答での画面確認は通っていますが、本番の実データに該当がなく、監督側で本番画面の再確認ができなかったため加点していません: 別のdetached worktreeの判断依頼が「前回の質問」に混ざる不具合の修正、別のオープンPRを取り込み先にしているPRの表示（thinkplatform 94件・design_db 5件とも該当0組）、追跡情報の取得中にPRの「ローカル追跡ブランチあり」絞り込みが外れる不具合の修正。</p>
+<p>テスト: frontend 640件、型検査、backend 500件すべて成功。</p>

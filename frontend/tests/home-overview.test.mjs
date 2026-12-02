@@ -5,6 +5,7 @@ import {
   aggregateAgentCounts,
   agentCount,
   countProjectsWithUnknownAgentCounts,
+  divergedWorktreesByProject,
   hasUnknownAgentCounts,
   homeHref,
   homeSearch,
@@ -14,6 +15,7 @@ import {
   parseHomeUrl,
   parseSavedViews,
   projectMatchesView,
+  projectsWithStashes,
   sortHomeProjects,
 } from "../app/home-overview.mjs";
 
@@ -41,6 +43,37 @@ const project = (id, overrides = {}) => ({
   latest_observed_at: 0,
   agent_state: null,
   ...overrides,
+});
+
+test("home groups only explicitly diverged worktrees by common_dir", () => {
+  const first = { path: "/work/one", common_dir: "/repo/alpha", diverged: true, ahead: 1, behind: 330 };
+  const second = { path: "/work/two", common_dir: "/repo/alpha", diverged: true };
+  const other = { path: "/work/other", common_dir: "/repo/beta", diverged: true };
+  const aheadOnly = { common_dir: "/repo/alpha", diverged: false, ahead: 1, behind: 0 };
+  const unknown = { common_dir: "/repo/alpha", ahead: 1, behind: 1 };
+  assert.deepEqual(divergedWorktreesByProject([first, other, aheadOnly, unknown, second]), new Map([
+    ["/repo/alpha", [first, second]],
+    ["/repo/beta", [other]],
+  ]));
+});
+
+test("home skips pending worktrees with a previous divergence", () => {
+  const pending = { path: "/work/pending", common_dir: "/repo/alpha", pending: true, diverged: true, ahead: 1, behind: 1 };
+  assert.equal(divergedWorktreesByProject([pending]).size, 0);
+});
+
+test("home lists only positive stash counts from the exact fetched main path", () => {
+  const projects = [project("alpha"), project("beta"), project("zero"), project("pending"), project("failed"), project("unknown"), project("no-path", { main_path: null })];
+  const repos = new Map([
+    ["/repo/alpha", { path: "/repo/alpha", stashes: 1 }],
+    ["/work/alpha", { path: "/work/alpha", common_dir: "/repo/alpha", stashes: 1 }],
+    ["/work/beta", { path: "/work/beta", common_dir: "/repo/beta", stashes: 2 }],
+    ["/repo/zero", { path: "/repo/zero", stashes: 0 }],
+    ["/repo/pending", { path: "/repo/pending", pending: true, stashes: 1 }],
+    ["/repo/failed", { path: "/repo/failed", error: "Gitエラー", stashes: 1 }],
+    ["/repo/unknown", { path: "/repo/unknown" }],
+  ]);
+  assert.deepEqual(projectsWithStashes(projects, repos), [{ id: "alpha", name: "alpha", path: "/repo/alpha", stashes: 1 }]);
 });
 
 test("agent summary totals sum published counts without converting unknown counts to zero", () => {

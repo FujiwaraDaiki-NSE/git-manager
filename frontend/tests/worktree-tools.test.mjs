@@ -36,6 +36,7 @@ import {
   worktreeStateTokens,
   worktreeSync,
   worktreeSyncLabel,
+  worktreeUnpushedCommits,
   WORKTREE_SYNC_LABELS,
   WORKTREE_DEFAULT_FILTERS,
 } from "../app/worktree-tools.mjs";
@@ -78,6 +79,7 @@ function filterOptions(overrides = {}) {
     upstream: "all",
     head: "all",
     agent: "all",
+    operation: "all",
     cleanup: "all",
     minAhead: null,
     minBehind: null,
@@ -167,6 +169,7 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
     upstream: "upstream:origin/main",
     head: "duplicate",
     agent: "decision",
+    operation: "in-progress",
     cleanup: "merged-clean",
     minAhead: "0",
     minBehind: "2",
@@ -183,6 +186,39 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
     parseWorktreeUrl("?worktreeState=stale&worktreeBranch=branch%3A&worktreeHead=all&worktreeHead=duplicate&worktreeMinBehind=-1&worktreeCleanup=unknown").invalidParams,
     ["worktreeState", "worktreeBranch", "worktreeHead", "worktreeCleanup", "worktreeMinBehind"],
   );
+});
+
+test("operation filter composes with branch, path and state filters on exact lane paths", () => {
+  const paths = ["/repo/main", "/repo/feature", "/repo/idle", "/repo/unknown", "/repo/unlinked"];
+  const operations = [{ kind: "cherry-pick" }];
+  const rows = buildWorktreeInventory({
+    worktrees: paths.map((path, index) => worktree({
+      path, branch: index === 1 ? "feature" : "main", state: index === 1 ? "locked" : "ok",
+    })),
+    lanes: [
+      lane(paths[0], { operations }),
+      lane(paths[1], { operations }),
+      lane(paths[2], { operations: [] }),
+      lane(paths[3], { operations: null }),
+      lane(`${paths[4]}/other`, { operations }),
+    ],
+  });
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ operation: "in-progress" })), rows.slice(0, 2));
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({
+    operation: "in-progress", query: paths[1], branch: "branch:feature", state: "locked",
+  })), [rows[1]]);
+});
+
+test("unpushed commits preserve API order and only attach subjects for full SHA matches", () => {
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const subjects = new Map([[first, "Exact match"], [second.slice(0, 8), "Abbreviated SHA"]]);
+  assert.deepEqual(worktreeUnpushedCommits(lane("/repo/main", { unpushed_commits: [second, first] }), subjects), [
+    { hash: second, subject: undefined },
+    { hash: first, subject: "Exact match" },
+  ]);
+  assert.deepEqual(worktreeUnpushedCommits(lane("/repo/main", { unpushed_commits: [] }), subjects), []);
+  assert.equal(worktreeUnpushedCommits(lane("/repo/main", { unpushed_commits: null }), subjects), null);
 });
 
 test("HEAD comparison accepts complete hashes and excludes missing or unborn tips", () => {

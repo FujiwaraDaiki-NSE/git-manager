@@ -1,4 +1,4 @@
-import type { Entry } from "./types";
+import type { Entry, Repo } from "./types";
 
 export declare const STATUS_FILE_DIRECTORY_ALL: "/";
 export declare const STATUS_FILE_DIRECTORY_ROOT: ".";
@@ -15,6 +15,8 @@ export type StatusFileDiffExclusions = {
 export type StatusFileDiffCommands = {
   staged: string | null;
   unstaged: string | null;
+  stagedCheck: string | null;
+  unstagedCheck: string | null;
   excluded: StatusFileDiffExclusions;
 };
 
@@ -30,6 +32,7 @@ export declare function statusFilesCsv(entries: Entry[]): string;
 export declare function shellQuote(value: string): string;
 export declare function buildUntrackedDirectoryCommand(repoPath: string, entry: Entry): string | null;
 export declare function buildUntrackedFileDiffCommand(repoPath: string, entry: Entry): string | null;
+export declare function statusHeadFile(head: Repo["head"], entry: Entry): { revision: string; file: string } | null;
 export declare function canUnstageStatusFile(hasHead: boolean, entry: Entry): boolean;
 export declare function buildStatusUnstageCommand(repoPath: string, hasHead: boolean, selectedEntries: Entry[], allEntries: Entry[]): string | null;
 export declare function statusStagePaths(entry: Entry): string[];

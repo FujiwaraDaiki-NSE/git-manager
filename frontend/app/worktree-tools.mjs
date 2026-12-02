@@ -85,6 +85,7 @@ export const WORKTREE_DEFAULT_FILTERS = Object.freeze({
   upstream: "all",
   head: "all",
   agent: "all",
+  operation: "all",
   cleanup: "all",
   minAhead: "",
   minBehind: "",
@@ -100,6 +101,7 @@ export const worktreeUrlFilters = [
   ["worktreeUpstream", "upstream", (value) => /^(all|no-upstream|unknown|upstream:\S+)$/u.test(value)],
   ["worktreeHead", "head", (value) => Object.hasOwn(WORKTREE_HEAD_FILTER_LABELS, value)],
   ["worktreeAgent", "agent", (value) => value === "all" || value === "decision"],
+  ["worktreeOperation", "operation", (value) => value === "all" || value === "in-progress"],
   ["worktreeCleanup", "cleanup", (value) => value === "all" || value === "merged-clean"],
   ["worktreeMinAhead", "minAhead", (value) => parseWorktreeSyncThreshold(value).valid],
   ["worktreeMinBehind", "minBehind", (value) => parseWorktreeSyncThreshold(value).valid],
@@ -162,6 +164,17 @@ export function buildWorktreeInventory(project) {
     worktree,
     lane: exactLaneForPath(worktree.path, project.lanes),
   }));
+}
+
+/**
+ * Keep the upstream-only SHA list in API order and enrich it from exact matches.
+ * @param {import("./types").ProjectLane | null} lane
+ * @param {ReadonlyMap<string, string>} subjectsByHash
+ */
+export function worktreeUnpushedCommits(lane, subjectsByHash) {
+  const hashes = lane?.unpushed_commits;
+  if (!Array.isArray(hashes)) return null;
+  return hashes.map((hash) => ({ hash, subject: subjectsByHash.get(hash) }));
 }
 
 /** @param {{ worktree: { path: string }, lane: import("./types").ProjectLane | null }} row */
@@ -472,6 +485,7 @@ export function filterWorktreeInventory(rows, options) {
     && worktreeUpstreamMatches(row, upstream)
     && worktreeHeadMatches(row, head, duplicateHeads)
     && (agent === "all" || (agent === "decision" && AGENT_DECISION_STATUSES.includes(worktreeAgentReport(row)?.status)))
+    && (options.operation === "all" || (options.operation === "in-progress" && row.lane?.operations?.length > 0))
     && (options.cleanup === "all" || (options.cleanup === "merged-clean"
       && row.worktree.is_main === false
       && row.worktree.state === "ok"

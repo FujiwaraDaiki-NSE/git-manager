@@ -13,6 +13,7 @@ import GitGuide from "./git-guide";
 import WorkspaceExport from "./workspace-export";
 import ShortcutHelp from "./shortcut-help";
 import ProjectSwitcher from "./project-switcher";
+import { updateProjectUrl } from "./project-flow.mjs";
 import ThemeControl from "./theme-control";
 import RescanControl from "./rescan-control";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -26,6 +27,7 @@ import {
   countOldActiveReports,
   agentCount,
   countProjectsWithUnknownAgentCounts,
+  divergedWorktreesByProject,
   formatAgentCount,
   githubCloneGroupsByProject,
   homeSearch,
@@ -37,6 +39,7 @@ import {
   parseFavoriteIds,
   parseHomeUrl,
   projectMatchesView,
+  projectsWithStashes,
   sortHomeProjects,
   unknownAgentSummaryKeys,
 } from "./home-overview.mjs";
@@ -248,7 +251,19 @@ function ProjectCard({
         })}
         {expandedStatus === null && maxRemainder > 0 && <span className="agent-remainder">+{maxRemainder} 件</span>}
       </div>}
-      <div className="project-card-event"><span className="eyebrow">{latestAgent ? "最新のブランチ報告" : "最新コミット"}</span>{latestAgent ? <><strong title={latestAgent.summary || undefined}>{latestAgent.summary || "報告内容なし"}</strong><span>{latestAgent.branch || "ブランチ未取得"} · {agentStateLabel(agentTaskState(latestAgent))}</span><time dateTime={latestAgent.occurred_at ?? undefined} title={exactDate(latestAgent.occurred_at)}>{relativeTime(latestAgent.occurred_at)} · {exactDate(latestAgent.occurred_at)}</time></> : latestGit ? <><strong title={latestGit.subject}>{latestGit.subject}</strong><time dateTime={latestGit.date} title={exactDate(latestGit.date)}>{relativeTime(latestGit.date)} · {exactDate(latestGit.date)}</time></> : <strong className="unknown">未取得</strong>}</div>
+      {latestAgent && <div className="project-card-event">
+        <span className="eyebrow">最新のブランチ報告</span>
+        <strong title={latestAgent.summary || undefined}>{latestAgent.summary || "報告内容なし"}</strong>
+        <span>{latestAgent.branch || "ブランチ未取得"} · {agentStateLabel(agentTaskState(latestAgent))}</span>
+        <time dateTime={latestAgent.occurred_at ?? undefined} title={exactDate(latestAgent.occurred_at)}>{relativeTime(latestAgent.occurred_at)} · {exactDate(latestAgent.occurred_at)}</time>
+      </div>}
+      {(latestGit || !latestAgent) && <div className="project-card-event">
+        <span className="eyebrow">最新コミット</span>
+        {latestGit ? <>
+          <strong title={latestGit.subject}>{latestGit.subject}</strong>
+          <time dateTime={latestGit.date} title={exactDate(latestGit.date)}>{relativeTime(latestGit.date)} · {exactDate(latestGit.date)}</time>
+        </> : <strong className="unknown">未取得</strong>}
+      </div>}
       <div className="project-card-facts" aria-label="Git状態">
         {([
           { key: "dirty", label: "変更あり", color: "warn", title: "未コミットの変更がある作業ディレクトリ数" },
@@ -514,6 +529,8 @@ export default function Page() {
     () => [...repos.values()].flatMap((repo) => repo.operations?.length ? [{ repo, operations: repo.operations }] : []),
     [repos],
   );
+  const divergedProjects = useMemo(() => divergedWorktreesByProject(repos.values()), [repos]);
+  const stashProjects = useMemo(() => projectsWithStashes(projects, repos), [projects, repos]);
   const gitProjectCounts = useMemo(() => Object.fromEntries(gitFilters.map(({ key }) => [key, projects.filter((project) => matchesGitFilter(project, key)).length])), [projects]);
   const toggleFavorite = (projectId: string) => {
     setFavorites((current) => {
@@ -568,6 +585,32 @@ export default function Page() {
           })}
         </ul>
       </section>}
+      {divergedProjects.size > 0 && <details className="project-card-extra">
+        <summary>追跡先と分岐したworktree</summary>
+        <ul className="project-card-clones">
+          {[...divergedProjects].map(([commonDir, worktrees]) => <li key={commonDir}>
+            <code>{commonDir}</code>
+            <ul className="project-card-clones">
+              {worktrees.map(({ path, branch, ahead, behind }) => <li key={path}>
+                <Link href={updateProjectUrl(projectHref(path, homeQuery), { gitPath: path, gitTab: "status" })} prefetch={false}>
+                  {branch ?? "ブランチ未取得"} · <code>{path}</code>
+                </Link>
+                {" · "}<span>先行 {ahead ?? "未取得"} · 遅れ {behind ?? "未取得"}</span>
+              </li>)}
+            </ul>
+          </li>)}
+        </ul>
+      </details>}
+      {stashProjects.length > 0 && <details className="project-card-extra">
+        <summary>stashがあるプロジェクト</summary>
+        <ul className="project-card-clones">
+          {stashProjects.map(({ id, name, path, stashes }) => <li key={id}>
+            <Link href={updateProjectUrl(projectHref(path, homeQuery), { tab: "info", range: "current" })} prefetch={false}>{name}</Link>
+            {" · "}<span>{stashes}件</span>
+            {duplicateNames.has(name) && <> · <code>{path}</code></>}
+          </li>)}
+        </ul>
+      </details>}
       {invalidUrlParams.length === 0 && <section className="home-toolbar" aria-label="プロジェクト検索と絞り込み">
         <label className="home-search"><span className="sr-only">プロジェクトを検索</span><span aria-hidden="true">⌕</span><input ref={searchRef} aria-keyshortcuts="/" value={view.query} onChange={(event) => applyView({ query: event.target.value }, "replace")} placeholder="プロジェクト、パス、リモートを検索" type="search" /><kbd aria-hidden="true">/</kbd></label>
         <label>並び順<select value={view.sort} onChange={(event) => applyView({ sort: event.target.value as ProjectSort })} aria-label="プロジェクトの並び順"><option value="priority">優先度</option><option value="name">名前</option><option value="latest">最新更新</option></select></label>

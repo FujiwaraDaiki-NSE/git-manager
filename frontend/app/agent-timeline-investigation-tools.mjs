@@ -274,18 +274,25 @@ export function sortTimelineHistory(events, sort) {
     : compareAgentEvents(left, right));
 }
 
+function timelineReportKey(event) {
+  const branchKey = agentReportKey(event);
+  if (branchKey === null || event.branch !== "(detached)") return branchKey;
+  if (typeof event.worktree !== "string" || event.worktree === "") return null;
+  return JSON.stringify([branchKey, event.worktree]);
+}
+
 /** Compare consecutive status reports before applying any display filters. */
 export function timelineDecisionChanges(events) {
-  const previousByBranch = new Map();
+  const previousByReportKey = new Map();
   const changesByEvent = new Map();
   for (const event of sortTimelineHistory(events, TIMELINE_SORT_OLDEST)) {
     if (event.kind !== "status") continue;
-    const key = agentReportKey(event);
+    const key = timelineReportKey(event);
     if (key === null) continue;
 
-    const previous = previousByBranch.get(key);
+    const previous = previousByReportKey.get(key);
     const current = event.decision;
-    previousByBranch.set(key, current);
+    previousByReportKey.set(key, current);
     // Missing decision data does not establish either presence or clearance.
     if (previous === undefined || current === undefined) continue;
 
@@ -300,22 +307,17 @@ export function timelineDecisionChanges(events) {
   return changesByEvent;
 }
 
-/** Record the previous explicit status only when the branch status changes. */
+/** Record the previous explicit status only when the status changes for the same report key. */
 export function timelinePreviousStatuses(events) {
-  const previousByBranch = new Map();
+  const previousByReportKey = new Map();
   const previousByEvent = new Map();
   for (const event of sortTimelineHistory(events, TIMELINE_SORT_OLDEST)) {
     if (!isExplicitAgentStatus(event)) continue;
-    const branchKey = agentReportKey(event);
-    if (branchKey === null) continue;
-    let key = branchKey;
-    if (event.branch === "(detached)") {
-      if (typeof event.worktree !== "string" || event.worktree === "") continue;
-      key = JSON.stringify([branchKey, event.worktree]);
-    }
-    const previous = previousByBranch.get(key);
+    const key = timelineReportKey(event);
+    if (key === null) continue;
+    const previous = previousByReportKey.get(key);
     if (previous !== undefined && previous !== event.status) previousByEvent.set(event.event_id, previous);
-    previousByBranch.set(key, event.status);
+    previousByReportKey.set(key, event.status);
   }
   return previousByEvent;
 }

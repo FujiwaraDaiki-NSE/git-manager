@@ -20,6 +20,18 @@ export function buildComparisonQuery(path, base, target, mode) {
   return new URLSearchParams({ path, base, target, mode }).toString();
 }
 
+/** @param {{mode: string, comparison_base: string, base: string}} comparison */
+export function comparisonBaseSideRequest(comparison) {
+  if (comparison.mode !== "merge-base") return null;
+  return { base: comparison.comparison_base, target: comparison.base };
+}
+
+/** @param {{target: string}|null} previous @param {{target: string}} current */
+export function comparisonTargetChangeRequest(previous, current) {
+  if (previous === null || previous.target === current.target) return null;
+  return { base: previous.target, target: current.target };
+}
+
 /** @param {{base: string, target: string}} values */
 export function swapComparisonValues(values) {
   if (!values || typeof values.base !== "string" || typeof values.target !== "string") {
@@ -62,11 +74,11 @@ export function buildComparisonFilesCsv(files) {
   return `${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }
 
-/** @param {{base: string, target: string, patch_truncated: boolean}} comparison */
+/** @param {{comparison_base: string, target: string, mode: string, patch_truncated: boolean}} comparison */
 export function comparisonPatchDownloadName(comparison) {
-  const base = comparison.base.slice(0, 12);
+  const base = comparison.comparison_base.slice(0, 12);
   const target = comparison.target.slice(0, 12);
-  return `${base}-${target}${comparison.patch_truncated ? "-partial" : ""}.patch`;
+  return `${base}-${target}-${comparison.mode}${comparison.patch_truncated ? "-partial" : ""}.patch`;
 }
 
 /** @param {boolean} truncated */

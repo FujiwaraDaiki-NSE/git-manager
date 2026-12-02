@@ -169,6 +169,20 @@ export function buildUntrackedFileDiffCommand(repoPath, entry) {
   return `git -C ${shellQuote(repoPath)} diff --no-index -- /dev/null ${shellQuote(path)}`;
 }
 
+export function statusHeadFile(head, entry) {
+  if (typeof head !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(head)
+    || entryKind(entry) !== "tracked") return null;
+
+  const [index, worktree] = entry.xy;
+  // An addition/copy has no previous destination; two moves cannot share one source path.
+  if (/[AC]/.test(index) || worktree === "C" || (index === "R" && worktree === "R")
+    || entry.xy === ".A") return null;
+
+  const file = index === "R" || worktree === "R" ? entry.original_path : entry.path;
+  if (file.endsWith("/") || file.includes("\uFFFD")) return null;
+  return { revision: head, file };
+}
+
 export function canUnstageStatusFile(hasHead, entry) {
   return hasHead && entryKind(entry) === "tracked" && entry.regular_file === true
     && !/[RC]/.test(entry.xy) && fileStatusGroups(entry.xy).staged
@@ -204,10 +218,10 @@ export function buildStatusStageCommands(repoPath, entries) {
   return { dryRun: `${command} --dry-run -- ${pathspecs}`, add: `${command} -- ${pathspecs}` };
 }
 
-function diffCommand(repoPath, mode, paths) {
+function diffCommand(repoPath, mode, paths, check) {
   if (paths.length === 0) return null;
   const cached = mode === "staged" ? " --cached" : "";
-  return `git -C ${shellQuote(repoPath)} diff${cached} -- ${paths.map(literalPathspec).join(" ")}`;
+  return `git -C ${shellQuote(repoPath)} diff${cached}${check ? " --check" : ""} -- ${paths.map(literalPathspec).join(" ")}`;
 }
 
 /**
@@ -258,8 +272,10 @@ export function buildStatusDiffCommands(repoPath, entries) {
   }
 
   return {
-    staged: diffCommand(repoPath, "staged", stagedPaths),
-    unstaged: diffCommand(repoPath, "unstaged", unstagedPaths),
+    staged: diffCommand(repoPath, "staged", stagedPaths, false),
+    unstaged: diffCommand(repoPath, "unstaged", unstagedPaths, false),
+    stagedCheck: diffCommand(repoPath, "staged", stagedPaths, true),
+    unstagedCheck: diffCommand(repoPath, "unstaged", unstagedPaths, true),
     excluded,
   };
 }

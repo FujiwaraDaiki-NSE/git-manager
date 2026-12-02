@@ -29,9 +29,11 @@ import {
   reflogOperationKind,
   reflogOperationKinds,
   reflogRecordIdentity,
+  reflogRecordRange,
+  reflogWorktreeOptions,
   sortReflog,
 } from "./reflog-investigation-tools.mjs";
-import type { CommitDetail } from "./types";
+import type { CommitDetail, ProjectWorktree } from "./types";
 import "./reflog-explorer.css";
 
 type ReflogRecord = {
@@ -143,9 +145,12 @@ function CommitDetailPane({ path, hash }: { path: string; hash: string }) {
   );
 }
 
-export type ReflogExplorerProps = { path: string };
+export type ReflogExplorerProps = { path: string; projectWorktrees?: ProjectWorktree[] };
 
-export default function ReflogExplorer({ path }: ReflogExplorerProps) {
+export default function ReflogExplorer({ path: mainPath, projectWorktrees }: ReflogExplorerProps) {
+  const [path, setPath] = useState(mainPath);
+  const worktrees = projectWorktrees === undefined ? null : reflogWorktreeOptions(projectWorktrees, mainPath);
+  const pathAvailable = path === mainPath || worktrees?.some((worktree) => worktree.path === path) === true;
   const [ref, setRef] = useState("");
   const [query, setQuery] = useState("");
   const [actorFilter, setActorFilter] = useState<string | null>(null);
@@ -166,13 +171,10 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
   const requestKeyRef = useRef<string | null>(null);
   const requestSequenceRef = useRef(0);
 
-  // A path change starts a new explicit investigation.  In particular, do
-  // not carry HEAD or any other ref from the previous checkout as a fallback.
-  useEffect(() => {
+  const clearInvestigation = useCallback(() => {
     controllerRef.current?.abort();
     controllerRef.current = null;
     requestKeyRef.current = null;
-    requestSequenceRef.current += 1;
     setRef("");
     setQuery("");
     setActorFilter(null);
@@ -189,7 +191,11 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
     setState("idle");
     setError(null);
     setExportStatus("");
-  }, [path]);
+  }, []);
+
+  useEffect(() => {
+    if (!pathAvailable) clearInvestigation();
+  }, [clearInvestigation, pathAvailable]);
 
   const dateRangeError = useMemo(() => reflogDateRangeError(startDate, endDate), [endDate, startDate]);
   const filtered = useMemo(
@@ -277,6 +283,7 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
         && typeof value.available === "boolean"
         && typeof value.truncated === "boolean"
         && Array.isArray(value.records);
+      if (controller.signal.aborted) return;
       if (requestKeyRef.current !== requestKey || !validResponse) {
         if (requestKeyRef.current === requestKey && !validResponse) throw new Error("reflog一覧の形式が不正です。");
         return;
@@ -334,9 +341,10 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
   }, [inventory, path, visible]);
 
   const command = inventory ? reflogCommand(path, inventory.ref) : null;
-  const canRun = isValidReflogRef(ref) && state !== "loading";
+  const canRun = pathAvailable && isValidReflogRef(ref) && state !== "loading";
   const baseRecord = inventory?.records.find((record) => record.recordId === baseRecordId);
   const targetRecord = inventory?.records.find((record) => record.recordId === targetRecordId);
+  const operationRange = inventory ? reflogRecordRange(inventory.records, baseRecordId, targetRecordId) : [];
   const compareHref = typeof window !== "undefined" && baseRecord && targetRecord
     ? reflogDirectCompareUrl(window.location.href, baseRecord.hash, targetRecord.hash)
     : null;
@@ -365,10 +373,26 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
             <h3>選択した参照の移動を読み取り専用で確認</h3>
             <p>HEAD または完全な ref 名を選んでから調査します。取得済みの最大1,000件だけが検索対象です。</p>
           </div>
-          {inventory?.truncated && <span className="reflog-explorer-truncated" role="status">古い履歴は1,000件の上限により省略されています。</span>}
+          {pathAvailable && inventory?.truncated && <span className="reflog-explorer-truncated" role="status">古い履歴は1,000件の上限により省略されています。</span>}
         </div>
 
         <div className="reflog-explorer-run" role="group" aria-label="reflogの取得対象">
+          <label className="reflog-explorer-worktree">
+            <span>調べる作業ツリー</span>
+            <select value={path} onChange={(event) => {
+              clearInvestigation();
+              setPath(event.target.value);
+            }}>
+              <option value={mainPath}>メインの作業ツリー — {mainPath}</option>
+              {!pathAvailable && <option value={path} disabled>利用できません — {path}</option>}
+              {worktrees?.map((worktree) => (
+                <option key={worktree.path} value={worktree.path}>
+                  {worktree.branch ?? (worktree.detached ? "detached HEAD" : "ブランチ未取得")} — {worktree.path}
+                </option>
+              ))}
+            </select>
+            {worktrees === null && <span>作業ツリーの一覧は未取得です。</span>}
+          </label>
           <label>
             <span>調べる ref（必須）</span>
             <input
@@ -378,6 +402,7 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
               onChange={(event) => handleRefChange(event.target.value)}
               placeholder="HEAD または refs/heads/main"
               aria-label="reflogを調べるref"
+              disabled={!pathAvailable}
               aria-invalid={ref !== "" && !isValidReflogRef(ref)}
             />
             <datalist id="reflog-ref-suggestions"><option value="HEAD" /><option value="refs/stash" /></datalist>
@@ -387,11 +412,13 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
           </button>
         </div>
 
-        {state === "idle" && !inventory && <p className="reflog-explorer-empty" role="status">refを明示して「このrefを調査」を押すまで、Gitには問い合わせません。</p>}
-        {state === "loading" && <p className="reflog-explorer-state" role="status">reflogを読み込んでいます…</p>}
-        {error && <p className="reflog-explorer-error" role="alert">{error}<button className="subtle-button" type="button" onClick={() => void run()} disabled={!canRun}>再試行</button></p>}
+        <p className="reflog-explorer-path"><code>{path}</code></p>
+        {!pathAvailable && <p className="reflog-explorer-note" role="status">選択した作業ツリーを利用できません。調べる作業ツリーを選び直してください。</p>}
+        {pathAvailable && state === "idle" && !inventory && <p className="reflog-explorer-empty" role="status">refを明示して「このrefを調査」を押すまで、Gitには問い合わせません。</p>}
+        {pathAvailable && state === "loading" && <p className="reflog-explorer-state" role="status">reflogを読み込んでいます…</p>}
+        {pathAvailable && error && <p className="reflog-explorer-error" role="alert">{error}<button className="subtle-button" type="button" onClick={() => void run()} disabled={!canRun}>再試行</button></p>}
 
-        {inventory && (
+        {pathAvailable && inventory && (
           <>
             <div className="reflog-explorer-tools" role="group" aria-label="reflogの絞り込みと表示操作">
               <label className="reflog-explorer-search"><span>操作・メッセージ・hash・actorを検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="空白でAND検索" aria-label="reflogを検索" /></label>
@@ -424,6 +451,22 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
                 {compareHref !== null && <a className="table-action" href={compareHref}>直接比較を開く</a>}
                 {(baseRecord || targetRecord) && <button className="subtle-button" type="button" onClick={() => { setBaseRecordId(null); setTargetRecordId(null); }}>比較選択を解除</button>}
               </div>
+            )}
+            {operationRange.length > 0 && (
+              <details className="reflog-explorer-range" open>
+                <summary>選択区間の操作 {operationRange.length}件（Gitの履歴順）</summary>
+                <ol>
+                  {operationRange.map((record) => (
+                    <li key={record.recordId}>
+                      {record.recordId === targetRecordId && <strong>比較先 </strong>}
+                      {record.recordId === baseRecordId && <strong>比較元 </strong>}
+                      <time dateTime={record.date ?? undefined}>{exactDate(record.date)}</time>{" "}
+                      <code title={record.hash}>{shortHash(record.hash)}</code>{" "}
+                      {messageValue(record)}
+                    </li>
+                  ))}
+                </ol>
+              </details>
             )}
             {inventory.records.length === 0 ? (
               <p className="reflog-explorer-empty" role="status">{inventory.available ? "保存された移動記録は0件です。" : "この参照の移動履歴は保存されていません（参照が存在しない場合もあります）。"}</p>
@@ -470,6 +513,19 @@ export default function ReflogExplorer({ path }: ReflogExplorerProps) {
                   <div><h4 id="reflog-explorer-operation-title">選択した操作</h4><p><code>{selectedRecord.selector || "selector未取得"}</code></p></div>
                   <div className="reflog-explorer-operation-actions"><CopyButton value={reflogInvestigationMarkdown(selectedRecord, path, inventory.ref)} label="選択した操作のMarkdownレポートをコピー" />{isReflogCommitHash(selectedRecord.hash) && <CopyButton value={selectedRecord.hash} label="コミットIDをコピー" />}</div>
                 </div>
+                <dl className="reflog-explorer-movement">
+                  <div>
+                    <dt>直前の記録</dt>
+                    <dd>{olderRecord === null ? "コミットID未取得" : <code>{olderRecord.hash}</code>}</dd>
+                  </div>
+                  <div>
+                    <dt>この操作後</dt>
+                    <dd><code>{selectedRecord.hash}</code></dd>
+                  </div>
+                </dl>
+                {olderRecord !== null && olderRecord.hash === selectedRecord.hash && (
+                  <p className="reflog-explorer-same-position">コミット位置は同じ</p>
+                )}
                 {olderCompareHref !== null ? (
                   <a className="table-action" href={olderCompareHref}>ひとつ前の記録との差分を開く</a>
                 ) : (
