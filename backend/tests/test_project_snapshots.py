@@ -1,10 +1,12 @@
-import threading
+import hashlib
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
-from app import config, github, project, project_snapshots
+from app import config, github, project, project_snapshots, scanner
 from test_project import init_repo, commit, git, git_at
 
 
@@ -29,6 +31,46 @@ def snapshot_repo(tmp_path, monkeypatch):
 
 def read(repo, state, range_name="current", as_of=None):
     return project_snapshots.get(str(repo), str(repo), state, threading.Lock(), range_name, as_of, lambda: github.unavailable("PR情報は未取得です"))
+
+
+def test_fingerprint_matches_legacy_scan(snapshot_repo):
+    def legacy_fingerprint(repo):
+        """Track shared refs/reflogs plus every private HEAD and index, without Git."""
+        layout = scanner.repo_layout(repo)
+        if layout is None:
+            raise RuntimeError("Gitディレクトリを取得できません")
+        common = Path(layout.common_git_dir)
+        files = [common / name for name in ("HEAD", "index", "config", "packed-refs", "shallow", "info/grafts")]
+        for name in ("refs", "logs", "worktrees"):
+            root = common / name
+            if root.exists():
+                files.extend(path for path in root.rglob("*") if path.is_file() and not path.name.endswith(".lock"))
+        values = []
+        for path in sorted(set(files)):
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                values.append((str(path), None))
+            else:
+                values.append((str(path), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
+        return hashlib.sha256(json.dumps([2, values]).encode()).hexdigest()
+
+    repo, _ = snapshot_repo
+    git_dir = repo / ".git"
+    for name in (
+        "refs/heads/topic/child", "refs/heads/topic-other", "refs/heads/ignored.lock",
+        "logs/refs/heads/topic", "worktrees/linked/HEAD", "worktrees/linked/index",
+        "worktrees/linked/index.lock", "worktrees/nested.lock/HEAD",
+    ):
+        path = git_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name)
+    (git_dir / "refs/linked-file").symlink_to("heads/topic-other")
+    (git_dir / "refs/linked-dir").symlink_to("heads", target_is_directory=True)
+    (git_dir / "refs/dangling").symlink_to("missing")
+    assert not (git_dir / "shallow").exists()
+
+    assert project_snapshots.fingerprint(str(repo)) == legacy_fingerprint(str(repo))
 
 
 @pytest.mark.parametrize("range_name", ["current", "24h", "7d", "all"])
@@ -178,7 +220,8 @@ def test_linked_refresh_uses_the_same_representative_as_project_api(snapshot_rep
     monkeypatch.setattr(main, "STATE", state)
     calls = []
     monkeypatch.setattr(project_snapshots, "refresh_existing", lambda *args: calls.append(args))
-    main._refresh_project_snapshot(str(repo), str(linked))
+    monkeypatch.setattr(main, "_pending_snapshot_checks", {str(repo): str(linked)})
+    main._refresh_project_snapshot(str(repo))
     assert calls[0][0] == str(repo)
     assert calls[0][1] == str(repo)
 
@@ -189,7 +232,8 @@ def queued_snapshot_checks(monkeypatch):
 
     queued = []
     monkeypatch.setattr(main, "STATE", {})
-    monkeypatch.setattr(main, "_pending_snapshot_checks", set())
+    monkeypatch.setattr(main, "_pending_snapshot_checks", {})
+    monkeypatch.setattr(main, "_running_snapshot_checks", set())
     monkeypatch.setattr(main.refresh_pool, "submit", lambda *args: queued.append(args))
     monkeypatch.setattr(main.bus, "publish_threadsafe", lambda *args: None)
     return queued
@@ -231,6 +275,32 @@ def test_snapshot_check_can_be_queued_again_after_it_starts(queued_snapshot_chec
     function, *args = queued_snapshot_checks.pop()
     function(*args)
     assert checked_branches == ["main", "updated"]
+
+
+def test_running_snapshot_checks_coalesce_into_one_follow_up(queued_snapshot_checks, monkeypatch):
+    from app import main
+
+    row = {"path": "/initial", "common_dir": "/repo", "is_worktree": True}
+    checked_paths = []
+
+    def refresh_existing(repo, project_id, state_rows, repo_lock):
+        checked_paths.append(repo)
+        if len(checked_paths) == 1:
+            del main.STATE["/initial"]
+            for path in ("/first", "/second", "/latest"):
+                main._upsert_threadsafe({**row, "path": path})
+                assert queued_snapshot_checks == []
+
+    monkeypatch.setattr(project_snapshots, "refresh_existing", refresh_existing)
+    main._upsert(row)
+    function, *args = queued_snapshot_checks.pop()
+    function(*args)
+
+    assert len(queued_snapshot_checks) == 1
+    function, *args = queued_snapshot_checks.pop()
+    function(*args)
+    assert queued_snapshot_checks == []
+    assert checked_paths == ["/initial", "/latest"]
 
 
 def test_all_is_computed_lazily_and_missing_stats_are_saved(snapshot_repo, monkeypatch):

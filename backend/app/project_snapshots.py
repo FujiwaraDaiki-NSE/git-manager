@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import threading
@@ -81,25 +82,50 @@ def load(project_id, *, metadata_only=False):
     return {"fingerprint": fingerprint, "observed_at": observed_at, "facts": facts, "failed_fingerprint": failed_fingerprint, "error": error}
 
 
+def _scan_snapshot_files(root: Path):
+    if not root.is_dir():
+        return
+    directories = [str(root)]
+    while directories:
+        try:
+            with os.scandir(directories.pop()) as entries:
+                children = list(entries)
+        except OSError:
+            continue
+        for entry in children:
+            if entry.is_dir(follow_symlinks=False):
+                directories.append(entry.path)
+            elif not entry.name.endswith(".lock"):
+                if entry.is_symlink():
+                    # DirEntry.is_file() would cache the target stat, hiding a later deletion.
+                    if Path(entry.path).is_file():
+                        yield entry.path, entry
+                elif entry.is_file(follow_symlinks=False):
+                    # A filesystem without d_type can cache stat during the type checks.
+                    yield entry.path, None
+
+
 def fingerprint(repo):
     """Track shared refs/reflogs plus every private HEAD and index, without Git."""
     layout = scanner.repo_layout(repo)
     if layout is None:
         raise RuntimeError("Gitディレクトリを取得できません")
     common = Path(layout.common_git_dir)
-    files = [common / name for name in ("HEAD", "index", "config", "packed-refs", "shallow", "info/grafts")]
+    files: dict[str, os.DirEntry[str] | None] = {
+        str(common / name): None for name in ("HEAD", "index", "config", "packed-refs", "shallow", "info/grafts")
+    }
     for name in ("refs", "logs", "worktrees"):
-        root = common / name
-        if root.exists():
-            files.extend(path for path in root.rglob("*") if path.is_file() and not path.name.endswith(".lock"))
+        files.update(_scan_snapshot_files(common / name))
     values = []
-    for path in sorted(set(files)):
+    # Match Path ordering by comparing components, including when a directory shares a prefix with a file.
+    for path in sorted(files, key=lambda path: path.split(os.sep)):
+        entry = files[path]
         try:
-            stat = path.stat()
+            stat = os.stat(path) if entry is None else entry.stat()
         except FileNotFoundError:
-            values.append((str(path), None))
+            values.append((path, None))
         else:
-            values.append((str(path), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
+            values.append((path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
     return hashlib.sha256(json.dumps([2, values]).encode()).hexdigest()
 
 

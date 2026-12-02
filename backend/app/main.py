@@ -27,7 +27,8 @@ from app.watcher import Watcher
 # ホストパスをキーにした現在の状態
 STATE: dict[str, dict[str, Any]] = {}
 STATE_LOCK = threading.Lock()
-_pending_snapshot_checks: set[str] = set()
+_pending_snapshot_checks: dict[str, str] = {}
+_running_snapshot_checks: set[str] = set()
 
 pool = ThreadPoolExecutor(max_workers=config.WORKERS, thread_name_prefix="git")
 refresh_pool = ThreadPoolExecutor(max_workers=config.WORKERS, thread_name_prefix="refresh")
@@ -304,20 +305,26 @@ def _queue_project_snapshot_check(row: dict[str, Any]) -> None:
     if not isinstance(project_id, str):
         return
     with STATE_LOCK:
-        if project_id in _pending_snapshot_checks:
-            return
-        # The worker takes STATE_LOCK before starting, so it cannot remove
-        # the entry before a successful submission is recorded.
-        refresh_pool.submit(_refresh_project_snapshot, project_id, row["path"])
-        _pending_snapshot_checks.add(project_id)
+        already_pending = project_id in _pending_snapshot_checks
+        _pending_snapshot_checks[project_id] = row["path"]
+        # During a running check, this entry requests one follow-up check.
+        if not already_pending and project_id not in _running_snapshot_checks:
+            refresh_pool.submit(_refresh_project_snapshot, project_id)
 
 
-def _refresh_project_snapshot(project_id: str, host_path: str) -> None:
-    with STATE_LOCK:
-        _pending_snapshot_checks.discard(project_id)
-        siblings = {path: dict(item) for path, item in STATE.items() if item.get("common_dir") == project_id or path == project_id}
-    representative = next((path for path, item in siblings.items() if item.get("is_worktree") is False), host_path)
-    project_snapshots.refresh_existing(paths.to_container(representative), project_id, siblings, _repo_lock(representative))
+def _refresh_project_snapshot(project_id: str) -> None:
+    try:
+        with STATE_LOCK:
+            host_path = _pending_snapshot_checks.pop(project_id)
+            _running_snapshot_checks.add(project_id)
+            siblings = {path: dict(item) for path, item in STATE.items() if item.get("common_dir") == project_id or path == project_id}
+        representative = next((path for path, item in siblings.items() if item.get("is_worktree") is False), host_path)
+        project_snapshots.refresh_existing(paths.to_container(representative), project_id, siblings, _repo_lock(representative))
+    finally:
+        with STATE_LOCK:
+            _running_snapshot_checks.discard(project_id)
+            if project_id in _pending_snapshot_checks:
+                refresh_pool.submit(_refresh_project_snapshot, project_id)
 
 
 def _store_repo(repo: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
