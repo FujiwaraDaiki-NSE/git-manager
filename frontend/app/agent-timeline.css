@@ -81,6 +81,8 @@
 .agent-timeline-export:focus-visible,
 .agent-timeline-decision-controls select:focus-visible,
 .agent-timeline-filters input:focus-visible,
+.agent-timeline-history-form input:focus-visible,
+.agent-timeline-history-form select:focus-visible,
 .agent-timeline-filters select:focus-visible { outline: 2px solid var(--control-blue); outline-offset: 2px; }
 
 .agent-timeline-pause.is-paused {
@@ -190,6 +192,13 @@
   flex-wrap: wrap;
   gap: 6px;
   padding: 3px 4px 0;
+}
+
+.agent-timeline-history-form { padding: 6px 4px; }
+.agent-timeline-history-form .agent-timeline-history-actions { padding: 0; }
+.agent-timeline-session-intervals li {
+  padding: 6px;
+  font: 11px/1.5 var(--control-sans);
 }
 
 .agent-timeline-export-status {
@@ -345,6 +354,7 @@
   font: 9px/1.4 var(--control-mono);
   font-variant-numeric: tabular-nums;
 }
+.agent-timeline-session-intervals .agent-timeline-time { display: inline; }
 
 .agent-timeline-empty {
   color: var(--control-muted);
@@ -517,3 +527,4 @@
 .agent-timeline-history-times dl { margin: 4px 0 0; }
 .agent-timeline-history-times dl > div { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .agent-timeline-history-times dd { margin: 0; }
+.agent-timeline-history-times dd p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

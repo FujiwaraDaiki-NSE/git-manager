@@ -24,6 +24,47 @@ export function repositoryFileQuery(path, revision, file) {
 }
 
 /**
+ * @param {Pick<URLSearchParams, "has" | "getAll">} params
+ * @returns {{path: string, revision: string, file: string} | {error: string} | null}
+ */
+export function readRepositoryFileLink(params) {
+  if (!params.has("fileRevision") && !params.has("filePath")) return null;
+  const projects = params.getAll("path");
+  const revisions = params.getAll("fileRevision");
+  const files = params.getAll("filePath");
+  const [path] = projects;
+  const [revision] = revisions;
+  const [file] = files;
+  if (projects.length !== 1 || !path.startsWith("/") || path.includes("\0")) {
+    return { error: "プロジェクトのパスを1つ指定してください。" };
+  }
+  if (revisions.length !== 1 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(revision)) {
+    return { error: "完全なコミットSHAを1つ指定してください。" };
+  }
+  if (files.length !== 1 || /^(?:[a-z]:)?[\\/]/iu.test(file) || file.includes("\0")
+    || file.split("/").some((part) => part === "" || part === "." || part === "..")
+    || file.split("\\").includes("..")) {
+    return { error: "ファイルの相対パスを1つ指定してください。" };
+  }
+  return { path, revision, file };
+}
+
+/**
+ * @param {string} origin
+ * @param {string} path
+ * @param {string} revision
+ * @param {string} file
+ */
+export function buildRepositoryFileHref(origin, path, revision, file) {
+  const url = new URL("/project", origin);
+  url.searchParams.set("path", requiredString(path, "path"));
+  url.searchParams.set("tab", "files");
+  url.searchParams.set("fileRevision", requiredString(revision, "revision"));
+  url.searchParams.set("filePath", requiredString(file, "file"));
+  return url.href;
+}
+
+/**
  * Show complete Git lines around the requested line, even from a bounded prefix.
  * @param {string} text
  * @param {boolean} truncated

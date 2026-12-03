@@ -15,29 +15,26 @@
   cursor: pointer;
 }
 
-.graph-sha-jump,
-.graph-sha-jump label {
+.graph-commit-search,
+.graph-commit-search label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
-.graph-sha-jump { margin-bottom: 8px; }
-.graph-sha-jump input { min-width: 0; max-width: 100%; }
-.graph-sha-matches { margin-block: 6px 8px; padding-inline-start: 20px; }
-.graph-sha-matches .copy {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: start;
-}
+.graph-commit-search { margin-bottom: 8px; }
+.graph-commit-search input { min-width: 0; max-width: 100%; }
+.graph-search-count { color: var(--muted); font-size: var(--fs-aux); }
+.graph-search-matches { margin-block: 6px 8px; padding-inline-start: 20px; }
 
 .graph-row-first-parent .graph-row-content {
   border-inline-start: 3px solid var(--accent);
   padding-inline-start: 4px;
 }
 
+.graph-search-matches .copy,
+.graph-parent-navigation .copy,
 .graph-child-navigation .copy {
   max-width: 100%;
   white-space: normal;

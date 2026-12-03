@@ -442,6 +442,23 @@
   font-size: 10px;
 }
 
+.pr-explorer-commit-row,
+.pr-explorer-compare-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pr-explorer-commit-row { width: 100%; }
+.pr-explorer-compare-controls button { white-space: nowrap; }
+.pr-explorer-compare-controls button[aria-pressed="true"] {
+  border-color: var(--pr-blue);
+  color: var(--pr-blue);
+  font-weight: 700;
+}
+
 .pr-explorer-merge-hash {
   min-width: 0;
   overflow: hidden;

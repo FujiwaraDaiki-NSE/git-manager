@@ -59,7 +59,16 @@ export function filterTimelineHistoryEvents(events: AgentEvent[], options: Timel
 export function timelineLifecycleActions(events: AgentEvent[]): string[];
 export function sortTimelineHistory(events: AgentEvent[], sort: "newest" | "oldest"): AgentEvent[];
 export function timelineDecisionChanges(events: AgentEvent[]): Map<string, TimelineDecisionChange[]>;
+export function timelineStatusComparisons(events: AgentEvent[]): {
+  previousReports: Map<string, AgentEvent>;
+  previousStatuses: Map<string, string>;
+};
 export function timelinePreviousStatuses(events: AgentEvent[]): Map<string, string>;
+export function timelineSessionIntervals(events: AgentEvent[], session: NonNullable<TimelineFilterOptions["historySession"]>): {
+  start: AgentEvent | null;
+  end: AgentEvent | null;
+  seconds: number | null;
+}[];
 export function timelineHistoryDetails(events: AgentEvent[], options: TimelineFilterOptions, projectById: Map<string, ProjectSummary>): TimelineHistoryDetails;
 export function timelineHistoryCsv(events: AgentEvent[]): string;
 export function filterTimelineSnapshot(snapshot: { currentRows: TimelineCurrentRow[]; history: AgentEvent[] }, options: TimelineFilterOptions, projectById: Map<string, ProjectSummary>): { currentRows: TimelineCurrentRow[]; history: AgentEvent[]; dateWindow: TimelineDateWindow };

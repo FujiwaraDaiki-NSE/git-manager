@@ -8,6 +8,7 @@ import {
   findRepositoryTextMatches,
   indexRepositoryTextMatches,
   parseRepositoryLineNumber,
+  repositoryMarkdownHeadings,
   repositoryTextBlameRangeError,
   repositoryTextLineAtOffset,
   repositoryTextMatchRows,
@@ -72,6 +73,28 @@ test("line and range inputs require explicit valid endpoints", () => {
   assert.equal(validateRepositoryTextRange("2", "", 4), null);
 });
 
+test("Markdown headings keep source line numbers and skip fenced code", () => {
+  const lines = splitRepositoryText([
+    "# gitdash", "", "## 起動 ##", "   ````bash", "## hidden", "```", "## still hidden", "   `````",
+    "~~~text", "## hidden too", "```", "~~~", "    # indented code", "#not-a-heading", "開発", "----",
+  ].join("\r\n"));
+  assert.deepEqual(repositoryMarkdownHeadings(lines), [
+    { lineNumber: 1, title: "gitdash" },
+    { lineNumber: 3, title: "起動" },
+    { lineNumber: 15, title: "開発" },
+  ]);
+});
+
+test("Markdown headings handle long whitespace with and without closing markers", () => {
+  const spaces = " ".repeat(100_000);
+  const lines = splitRepositoryText(`# タイトル${spaces}\n## 見出し${spaces}###${spaces}\n### C###${spaces}`);
+  assert.deepEqual(repositoryMarkdownHeadings(lines), [
+    { lineNumber: 1, title: "タイトル" },
+    { lineNumber: 2, title: "見出し" },
+    { lineNumber: 3, title: "C###" },
+  ]);
+});
+
 test("literal search escapes regex syntax and supports optional case sensitivity", () => {
   const text = "A+B a+b A+B";
   assert.deepEqual(findRepositoryTextMatches(text, "a+b", false).map(({ offset, length }) => [offset, length]), [[0, 3], [4, 3], [8, 3]]);
@@ -97,7 +120,8 @@ test("search indexing clips multiline highlights to displayed rows and preserves
 
 test("search rows group occurrences and keep the first match index and nearby text", () => {
   const text = `needle needle\n${"a".repeat(100)}needle${"b".repeat(100)}\n`;
-  const rows = repositoryTextMatchRows(splitRepositoryText(text), findRepositoryTextMatches(text, "needle", true));
+  const { rows, totalLineCount } = repositoryTextMatchRows(splitRepositoryText(text), findRepositoryTextMatches(text, "needle", true));
+  assert.equal(totalLineCount, 2);
   assert.deepEqual(rows, [
     { lineNumber: 1, matchIndex: 0, excerpt: "needle needle" },
     { lineNumber: 2, matchIndex: 2, excerpt: `…${"a".repeat(20)}needle${"b".repeat(54)}…` },
@@ -107,7 +131,8 @@ test("search rows group occurrences and keep the first match index and nearby te
 test("the search row list is capped without reducing the existing match results", () => {
   const text = "needle needle\n".repeat(REPOSITORY_TEXT_MAX_HIGHLIGHTS + 1);
   const matches = findRepositoryTextMatches(text, "needle", true);
-  const rows = repositoryTextMatchRows(splitRepositoryText(text), matches);
+  const { rows, totalLineCount } = repositoryTextMatchRows(splitRepositoryText(text), matches);
+  assert.equal(totalLineCount, REPOSITORY_TEXT_MAX_HIGHLIGHTS + 1);
   assert.equal(rows.length, REPOSITORY_TEXT_MAX_HIGHLIGHTS);
   assert.equal(rows.at(-1).matchIndex, (REPOSITORY_TEXT_MAX_HIGHLIGHTS - 1) * 2);
   assert.equal(matches.length, (REPOSITORY_TEXT_MAX_HIGHLIGHTS + 1) * 2);

@@ -46,7 +46,8 @@ import {
   timelineHistoryCsv,
   timelineHistoryDetails,
   timelineLifecycleActions,
-  timelinePreviousStatuses,
+  timelineStatusComparisons,
+  timelineSessionIntervals,
 } from "./agent-timeline-investigation-tools.mjs";
 import type { TimelineDecisionChange, TimelineFilterOptions } from "./agent-timeline-investigation-tools.mjs";
 import type { AgentEvent, AgentTask, ProjectResponse, ProjectSummary, Repo } from "./types";
@@ -58,9 +59,10 @@ type HistoryBranch = NonNullable<TimelineFilterOptions["historyBranch"]>;
 type HistoryWorktree = NonNullable<TimelineFilterOptions["historyWorktree"]>;
 type HistorySession = NonNullable<TimelineFilterOptions["historySession"]>;
 type HistoryLocation = HistoryBranch | HistoryWorktree;
+type HistoryTarget = HistoryLocation | { projectId: string; asOf: string };
 type HistoryPageRequest = { before: number | null };
 type ScopedHistory = {
-  location: HistoryLocation;
+  target: HistoryTarget;
   events: AgentEvent[];
   loaded: boolean;
   next: HistoryPageRequest | null;
@@ -251,14 +253,16 @@ function DecisionComparisonValue({ value }: { value: TimelineDecisionChange["bef
   return <ul>{value.map((item, index) => <li key={index}>{item}</li>)}</ul>;
 }
 
-function HistoryRow({ event, project, repos, decisionChanges, previousStatus, onOpenSession }: {
+function HistoryRow({ event, project, repos, decisionChanges, previousStatus, previousReport, onOpenSession }: {
   event: AgentEvent;
   project: TimelineProject | null;
   repos: ReadonlyMap<string, Repo> | null;
   decisionChanges: TimelineDecisionChange[] | undefined;
   previousStatus: string | undefined;
+  previousReport: AgentEvent | undefined;
   onOpenSession: (session: HistorySession) => void;
 }) {
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const name = projectLabel(project, event.project_id);
   const status = historicalStatus(event);
   const { project_id: projectId, task_id: taskId } = event;
@@ -287,6 +291,22 @@ function HistoryRow({ event, project, repos, decisionChanges, previousStatus, on
         <summary>worktree <code>{basename(event.worktree)}</code></summary>
         <code>{event.worktree}</code>
       </details>}
+      {isExplicitAgentStatus(event) && <details className="agent-timeline-history-times" onToggle={(toggle) => setSummaryOpen(toggle.currentTarget.open)}>
+        <summary>前回と今回の作業要約</summary>
+        {summaryOpen && <dl>
+          <div>
+            <dt>前回</dt>
+            <dd>{previousReport === undefined ? "取得範囲内に前回の状態報告がありません。" : <>
+              <TimeValue value={previousReport.occurred_at} showRelative={false} />
+              <p>{historicalSummary(previousReport)}</p>
+            </>}</dd>
+          </div>
+          <div>
+            <dt>今回</dt>
+            <dd><TimeValue value={event.occurred_at} showRelative={false} /><p>{historicalSummary(event)}</p></dd>
+          </div>
+        </dl>}
+      </details>}
       {event.decision != null && <details><summary>当時の判断依頼</summary><AgentDecisionDetails decision={event.decision} /></details>}
       {decisionChanges !== undefined && <details>
         <summary>前回の報告と比較</summary>
@@ -304,12 +324,13 @@ function HistoryRow({ event, project, repos, decisionChanges, previousStatus, on
   );
 }
 
-function HistoryList({ events, projectById, repos, decisionChanges, previousStatuses, onOpenSession }: {
+function HistoryList({ events, projectById, repos, decisionChanges, previousStatuses, previousReports, onOpenSession }: {
   events: AgentEvent[];
   projectById: Map<string, ProjectSummary>;
   repos: ReadonlyMap<string, Repo> | null;
   decisionChanges: Map<string, TimelineDecisionChange[]>;
   previousStatuses: Map<string, string>;
+  previousReports: Map<string, AgentEvent>;
   onOpenSession: (session: HistorySession) => void;
 }) {
   const groups: { date: string | null; events: AgentEvent[] }[] = [];
@@ -323,10 +344,23 @@ function HistoryList({ events, projectById, repos, decisionChanges, previousStat
     <details key={date === null ? events[0].event_id : date} open>
       <summary className="agent-timeline-history-date">{date === null ? "日付未取得" : <time dateTime={date}>{date}</time>} <span>· {events.length}件</span></summary>
       <ol className="agent-timeline-list agent-timeline-history-list">
-        {events.map((event) => <HistoryRow key={event.event_id} event={event} project={event.project_id ? projectById.get(event.project_id) || null : null} repos={repos} decisionChanges={decisionChanges.get(event.event_id)} previousStatus={previousStatuses.get(event.event_id)} onOpenSession={onOpenSession} />)}
+        {events.map((event) => <HistoryRow key={event.event_id} event={event} project={event.project_id ? projectById.get(event.project_id) || null : null} repos={repos} decisionChanges={decisionChanges.get(event.event_id)} previousStatus={previousStatuses.get(event.event_id)} previousReport={previousReports.get(event.event_id)} onOpenSession={onOpenSession} />)}
       </ol>
     </details>
   ));
+}
+
+function SessionIntervals({ intervals }: { intervals: ReturnType<typeof timelineSessionIntervals> }) {
+  return <ul className="agent-timeline-list agent-timeline-session-intervals" aria-label="取得済みのセッション開始・終了">
+    {intervals.map(({ start, end, seconds }) => {
+      const key = start === null ? end?.event_id : start.event_id;
+      return <li key={key}>
+        {start !== null && <div>開始 <TimeValue value={start.occurred_at} showRelative={false} /></div>}
+        {end !== null && <div>終了 <TimeValue value={end.occurred_at} showRelative={false} /></div>}
+        {seconds !== null && <strong>経過時間 {Math.floor(seconds / 60)}分{seconds % 60}秒</strong>}
+      </li>;
+    })}
+  </ul>;
 }
 
 function sortCurrentRows(rows: CurrentRow[], oldestFirst: boolean) {
@@ -452,25 +486,34 @@ export default function AgentTimelineSidebar({
   };
   const [query, setQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
-  const [scopedHistory, setScopedHistory] = useState<ScopedHistory | null>(null);
+  const [requestedHistory, setRequestedHistory] = useState<ScopedHistory | null>(null);
+  const scopedHistory = requestedHistory !== null && "asOf" in requestedHistory.target
+    && scoped && requestedHistory.target.projectId !== scopedProjectId ? null : requestedHistory;
+  const [historyDateTime, setHistoryDateTime] = useState("");
+  const [historyProjectId, setHistoryProjectId] = useState("");
+  const asOfProjectId = scoped ? scopedProjectId : historyProjectId;
+  const [historyDateTimeError, setHistoryDateTimeError] = useState(false);
   const [historySession, setHistorySession] = useState<HistorySession | null>(null);
   const [onlyStatusChanges, setOnlyStatusChanges] = useState(false);
   const [onlyDecisionChanges, setOnlyDecisionChanges] = useState(false);
-  const historyLocation = scopedHistory?.location ?? null;
+  const historyTarget = scopedHistory === null ? null : scopedHistory.target;
+  const historyAsOf = historyTarget !== null && "asOf" in historyTarget ? historyTarget : null;
+  const historyLocation = historyTarget !== null && !("asOf" in historyTarget) ? historyTarget : null;
   const pageRequest = scopedHistory?.request ?? null;
   useEffect(() => {
-    if (historyLocation === null || pageRequest === null) return;
+    if (historyTarget === null || pageRequest === null) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ project_id: historyLocation.projectId, limit: String(HISTORY_PAGE_SIZE + 1) });
-    if ("branch" in historyLocation) query.set("branch", historyLocation.branch);
-    else query.set("worktree", historyLocation.worktree);
+    const query = new URLSearchParams({ project_id: historyTarget.projectId, limit: String(HISTORY_PAGE_SIZE + 1) });
+    if ("asOf" in historyTarget) query.set("as_of", historyTarget.asOf);
+    else if ("branch" in historyTarget) query.set("branch", historyTarget.branch);
+    else query.set("worktree", historyTarget.worktree);
     if (pageRequest.before !== null) query.set("before_sequence", String(pageRequest.before));
     void readAgentEvents(`/api/agent-events?${query}`, controller.signal).then((rows) => {
       if (controller.signal.aborted) return;
       // The endpoint returns the latest requested rows in ascending sequence order.
       const hasMore = rows.length > HISTORY_PAGE_SIZE;
       const page = hasMore ? rows.slice(1) : rows;
-      setScopedHistory((current) => current?.request === pageRequest ? {
+      setRequestedHistory((current) => current?.request === pageRequest ? {
         ...current,
         events: mergeAgentEvents(current.events, page),
         loaded: true,
@@ -479,16 +522,16 @@ export default function AgentTimelineSidebar({
       } : current);
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return;
-      setScopedHistory((current) => current?.request === pageRequest ? {
+      setRequestedHistory((current) => current?.request === pageRequest ? {
         ...current,
         request: null,
         error: reason instanceof Error ? reason.message : String(reason),
       } : current);
     });
     return () => controller.abort();
-  }, [historyLocation, pageRequest]);
+  }, [historyTarget, pageRequest]);
   const loadScopedPage = () => {
-    setScopedHistory((current) => {
+    setRequestedHistory((current) => {
       if (current === null || current.request !== null || current.next === null) return current;
       return { ...current, request: { ...current.next }, error: null };
     });
@@ -509,10 +552,11 @@ export default function AgentTimelineSidebar({
     const scopedEvents = isPaused
       ? scopedHistory.events.filter((event) => (event.sequence as number) <= frozenHistorySequence)
       : scopedHistory.events;
+    if ("asOf" in scopedHistory.target) return scopedEvents;
     return mergeAgentEvents(scopedEvents, displaySnapshot.events);
   }, [displaySnapshot.events, frozenHistorySequence, isPaused, scopedHistory]);
   const decisionChanges = useMemo(() => timelineDecisionChanges(allEvents), [allEvents]);
-  const previousStatuses = useMemo(() => timelinePreviousStatuses(allEvents), [allEvents]);
+  const { previousReports, previousStatuses } = useMemo(() => timelineStatusComparisons(allEvents), [allEvents]);
   const events = useMemo(() => historyLocation === null ? allEvents : allEvents.filter((event) =>
     event.project_id === historyLocation.projectId
     && ("branch" in historyLocation ? event.branch === historyLocation.branch : event.worktree === historyLocation.worktree)
@@ -576,13 +620,26 @@ export default function AgentTimelineSidebar({
     () => classifyCurrentAgentRows(filteredCurrentRows.filter(({ task }) => !AGENT_DECISION_STATUSES.includes(agentTaskState(task)) || !isAcknowledged(task, acknowledgements)), now),
     [filteredCurrentRows, acknowledgements, now],
   );
-  const openHistory = (location: HistoryLocation | null) => {
+  const openHistory = (target: HistoryTarget | null) => {
     const firstPage = { before: isPaused ? frozenHistorySequence + 1 : null };
-    setScopedHistory(location === null ? null : {
-      location, events: [], loaded: false, next: firstPage, request: firstPage, error: null,
+    setRequestedHistory(target === null ? null : {
+      target, events: [], loaded: false, next: firstPage, request: firstPage, error: null,
     });
     setHistorySession(null);
     window.requestAnimationFrame(() => { document.getElementById("agent-timeline-history-title")?.focus(); });
+  };
+  const openHistoryAsOf = () => {
+    if (asOfProjectId === null || asOfProjectId === "" || historyDateTime === "" || isPaused) return;
+    const date = new Date(historyDateTime);
+    const time = date.getTime();
+    if (!Number.isFinite(time)
+      || new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) !== historyDateTime.slice(0, 16)) {
+      setHistoryDateTimeError(true);
+      return;
+    }
+    setHistoryDateTimeError(false);
+    setExportStatus("");
+    openHistory({ projectId: asOfProjectId, asOf: date.toISOString() });
   };
   const openSessionHistory = (session: HistorySession) => {
     setHistorySession(session);
@@ -600,9 +657,15 @@ export default function AgentTimelineSidebar({
     `${labelProject(project)} / ${branchLabel(task.branch)} · ${currentStatus(task)} · ${exactTime(task.occurred_at)}`,
     task,
   )).join("\n\n");
+  const historyProjectScope = !scoped && historyAsOf !== null ? historyAsOf.projectId : filterOptions.projectId;
+  const sessionIntervals = useMemo(
+    () => historySession === null || ((scoped || historyProjectScope !== null) && historySession.projectId !== historyProjectScope)
+      ? [] : timelineSessionIntervals(allEvents, historySession),
+    [allEvents, historySession, historyProjectScope, scoped],
+  );
   const historyDetails = useMemo(
-    () => timelineHistoryDetails(events, filterOptions, projectById),
-    [events, filterOptions, projectById],
+    () => timelineHistoryDetails(events, { ...filterOptions, projectId: historyProjectScope }, projectById),
+    [events, filterOptions, historyProjectScope, projectById],
   );
   const history = scoped && scopedProjectId === null ? []
     : historyDetails.filtered.filter((event) =>
@@ -621,7 +684,7 @@ export default function AgentTimelineSidebar({
     [...projectLabels.entries()].sort((left, right) => left[1].localeCompare(right[1]) || left[0].localeCompare(right[0])),
   [projectLabels]);
 
-  const hasFilters = Boolean(scoped || query.trim() || projectFilter || historyLocation || historySession || onlyStatusChanges || onlyDecisionChanges || statusFilter !== TIMELINE_STATUS_ALL || kindFilter !== TIMELINE_KIND_ALL || startDate || endDate || historySort !== TIMELINE_SORT_NEWEST);
+  const hasFilters = Boolean(scoped || query.trim() || projectFilter || historyTarget || historySession || onlyStatusChanges || onlyDecisionChanges || statusFilter !== TIMELINE_STATUS_ALL || kindFilter !== TIMELINE_KIND_ALL || startDate || endDate || historySort !== TIMELINE_SORT_NEWEST);
   const filteredSummary = `取得済み ${events.length}件の履歴を対象 · 現在 ${filteredCurrentRows.length}件 / 履歴 ${history.length}件を表示`;
 
   const togglePause = () => {
@@ -639,7 +702,10 @@ export default function AgentTimelineSidebar({
     if (scoped) toggleProjectScope();
     setQuery("");
     setProjectFilter("");
-    setScopedHistory(null);
+    setRequestedHistory(null);
+    setHistoryDateTime("");
+    setHistoryProjectId("");
+    setHistoryDateTimeError(false);
     setHistorySession(null);
     setOnlyStatusChanges(false);
     setOnlyDecisionChanges(false);
@@ -721,8 +787,38 @@ export default function AgentTimelineSidebar({
         </section>
 
         <section className="agent-timeline-history" aria-labelledby="agent-timeline-history-title">
-          <div className="agent-timeline-section-heading"><h3 id="agent-timeline-history-title" tabIndex={-1}>履歴{historyLocation !== null && <span title={historyLocation.projectId}> · {projectLabel(projectById.get(historyLocation.projectId), historyLocation.projectId)} · {"branch" in historyLocation ? historyLocation.branch : <code>{historyLocation.worktree}</code>}</span>}</h3><span>{history.length} / {events.length}件</span></div>
+          <div className="agent-timeline-section-heading">
+            <h3 id="agent-timeline-history-title" tabIndex={-1}>履歴
+              {historyTarget !== null && <span title={historyTarget.projectId}> · {projectLabel(projectById.get(historyTarget.projectId), historyTarget.projectId)} · {
+                "asOf" in historyTarget ? <><time dateTime={historyTarget.asOf}>{exactTime(historyTarget.asOf)}</time>以前</>
+                  : "branch" in historyTarget ? historyTarget.branch : <code>{historyTarget.worktree}</code>
+              }</span>}
+            </h3>
+            <span>{history.length} / {events.length}件</span>
+          </div>
           {historyLocation !== null && <button type="button" className="agent-timeline-pause" onClick={() => openHistory(null)}>{"branch" in historyLocation ? "ブランチ条件を解除" : "worktree条件を解除"}</button>}
+          <form className="agent-timeline-filter-grid agent-timeline-history-form" onSubmit={(event) => {
+            event.preventDefault();
+            openHistoryAsOf();
+          }}>
+            <label className="agent-timeline-filter-search"><span>履歴を読み始めるプロジェクト</span>
+              <select required disabled={scoped} value={asOfProjectId === null ? "" : asOfProjectId} onChange={(event) => setHistoryProjectId(event.target.value)}>
+                <option value="">プロジェクトを選択</option>
+                {projectOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+            <label className="agent-timeline-filter-search"><span>基準日時（ブラウザの現地時刻）</span>
+              <input type="datetime-local" required value={historyDateTime} onChange={(event) => {
+                setHistoryDateTime(event.target.value);
+                setHistoryDateTimeError(false);
+              }} />
+            </label>
+            <div className="agent-timeline-history-actions agent-timeline-filter-search">
+              <button type="submit" className="agent-timeline-pause" disabled={isPaused || asOfProjectId === null}>指定日時から読み込む</button>
+              {historyAsOf !== null && <button type="button" className="agent-timeline-pause" onClick={() => openHistory(null)}>指定日時を解除</button>}
+            </div>
+          </form>
+          {historyDateTimeError && <p className="agent-timeline-empty agent-timeline-error" role="alert">基準日時を有効な現地時刻で指定してください。</p>}
           <div className="agent-timeline-history-actions">
             <label className="agent-timeline-history-check"><input type="checkbox" checked={onlyStatusChanges} onChange={(event) => {
               setOnlyStatusChanges(event.target.checked);
@@ -738,7 +834,8 @@ export default function AgentTimelineSidebar({
             }}>セッション条件を解除</button>}
           </div>
           <p className="agent-timeline-caption">
-            {historyLocation === null
+            {historyAsOf !== null ? "指定日時以前の履歴を取得します。"
+              : historyLocation === null
               ? "全体の履歴を新しいものから読み込みます。"
               : "branch" in historyLocation ? "このブランチの履歴を取得します。" : "このworktreeの履歴を取得します。"}
             検索・日付などの条件は、読み込んだ履歴に適用します。ライフサイクルは状態報告と区別しています。
@@ -747,9 +844,10 @@ export default function AgentTimelineSidebar({
           {history.length === 0 && initialHistoryLoading && events.length === 0 && <p className="agent-timeline-empty" role="status">履歴を取得中…</p>}
           {(scopedHistory !== null || history.length === 0) && !initialHistoryLoading && initialHistoryError && <p className="agent-timeline-empty agent-timeline-error" role="alert">履歴を取得できませんでした。</p>}
           {scopedHistory !== null && initialHistoryError && <button type="button" onClick={loadScopedPage}>再取得</button>}
-          {history.length === 0 && !initialHistoryLoading && !initialHistoryError && !historyDetails.dateWindow.error && events.length === 0 && <p className="agent-timeline-empty" role="status">{historyLocation === null ? "保存されたagentイベントはありません。" : "この対象のagentイベントはありません。"}</p>}
+          {history.length === 0 && !initialHistoryLoading && !initialHistoryError && !historyDetails.dateWindow.error && events.length === 0 && <p className="agent-timeline-empty" role="status">{historyTarget === null ? "保存されたagentイベントはありません。" : "この対象のagentイベントはありません。"}</p>}
           {history.length === 0 && !initialHistoryLoading && !initialHistoryError && !historyDetails.dateWindow.error && events.length > 0 && <p className="agent-timeline-empty" role="status">条件に一致する取得済み履歴はありません。</p>}
-          {history.length > 0 && <HistoryList events={history} projectById={projectById} repos={reposLoading ? null : repos} decisionChanges={decisionChanges} previousStatuses={previousStatuses} onOpenSession={openSessionHistory} />}
+          {sessionIntervals.length > 0 && <SessionIntervals intervals={sessionIntervals} />}
+          {history.length > 0 && <HistoryList events={history} projectById={projectById} repos={reposLoading ? null : repos} decisionChanges={decisionChanges} previousStatuses={previousStatuses} previousReports={previousReports} onOpenSession={openSessionHistory} />}
           {olderHistoryError && <p className="agent-timeline-empty agent-timeline-error" role="alert">古い履歴を取得できませんでした。{olderHistoryError}</p>}
           {canLoadOlderHistory && <button type="button" disabled={olderHistoryLoading || isPaused} onClick={scopedHistory === null ? loadOlderEvents : loadScopedPage}>{olderHistoryLoading ? "履歴を取得中…" : "さらに読み込む"}</button>}
           <div className="agent-timeline-history-actions">

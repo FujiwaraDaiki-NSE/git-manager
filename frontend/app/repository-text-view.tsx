@@ -7,6 +7,7 @@ import {
   findRepositoryTextMatches,
   indexRepositoryTextMatches,
   parseRepositoryLineNumber,
+  repositoryMarkdownHeadings,
   repositoryTextBlameRangeError,
   repositoryTextLineAtOffset,
   repositoryTextMatchRows,
@@ -96,6 +97,7 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
   onBlameRange: ((range: { start: number; end: number }) => void) | null;
 }) {
   const lines = useMemo(() => splitRepositoryText(text), [text]);
+  const headings = useMemo(() => /\.md$/iu.test(path) ? repositoryMarkdownHeadings(lines) : [], [lines, path]);
   const searchedBytes = useMemo(() => truncated ? new TextEncoder().encode(text).byteLength : null, [text, truncated]);
   const [searchQuery, setSearchQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -109,11 +111,12 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
   const [pendingNavigation, setPendingNavigation] = useState<{ line: number; kind: "search" | "line" } | null>(null);
   const codeId = `repository-text-code-${useId().replaceAll(":", "")}`;
   const searchRef = useRef<HTMLInputElement>(null);
+  const rangeAnchor = useRef<number | null>(null);
   const lineRefs = useRef(new Map<number, HTMLDivElement>());
   const activeMarkRef = useRef<HTMLElement | null>(null);
 
   const matches = useMemo(() => findRepositoryTextMatches(text, searchQuery, caseSensitive), [caseSensitive, text, searchQuery]);
-  const matchRows = useMemo(() => repositoryTextMatchRows(lines, matches), [lines, matches]);
+  const { rows: matchRows, totalLineCount: matchingLineCount } = useMemo(() => repositoryTextMatchRows(lines, matches), [lines, matches]);
   const lineNumber = lines.length;
   const visibleStart = lineWindow.start;
   const visibleEnd = Math.min(lineWindow.end, lineNumber);
@@ -162,9 +165,15 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
     searchRef.current?.focus();
   };
 
-  const navigateLine = () => {
-    if (goToLineNumber === null) return;
-    setPendingNavigation({ line: goToLineNumber, kind: "line" });
+  const navigateLine = (line: number | null) => {
+    if (line === null) return;
+    setPendingNavigation({ line, kind: "line" });
+  };
+
+  const selectLine = (line: number, extend: boolean) => {
+    if (!extend || rangeAnchor.current === null) rangeAnchor.current = line;
+    setRangeStart(String(Math.min(rangeAnchor.current, line)));
+    setRangeEnd(String(Math.max(rangeAnchor.current, line)));
   };
 
   if (lines.length === 0) {
@@ -188,7 +197,7 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
           setCaseSensitive((value) => !value);
           setActiveMatchIndex(0);
         }}>大文字・小文字を区別</button>
-        <span className="repository-text-search-status" role="status" aria-live="polite">{searchQuery === "" ? "本文を検索できます" : matches.length === 0 ? "一致する文字列はありません" : `${activeMatchIndex + 1} / ${matches.length} 件`}</span>
+        <span className="repository-text-search-status" role="status" aria-live="polite">{searchQuery === "" ? "本文を検索できます" : matches.length === 0 ? "一致する文字列はありません" : `${(activeMatchIndex + 1).toLocaleString()} / ${matches.length.toLocaleString()} 箇所 · ${matchingLineCount.toLocaleString()}行`}</span>
         <select className="repository-text-match-rows" aria-label="一致行へ移動" aria-controls={resultsId} disabled={matchRows.length === 0} value="" onChange={(event) => {
           if (event.target.value !== "") goToMatch(Number(event.target.value));
         }}>
@@ -197,17 +206,30 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
             <option key={lineNumber} value={matchIndex}>{lineNumber}行目 · {excerpt}</option>
           ))}
         </select>
+        {matchingLineCount > matchRows.length && <span className="repository-text-search-status" role="status">一致した全{matchingLineCount.toLocaleString()}行のうち先頭{matchRows.length.toLocaleString()}行を表示</span>}
       </div>
       {searchedBytes !== null && <p className="repository-text-truncated" role="status">取得上限により、本文検索は先頭の取得済み {searchedBytes.toLocaleString()} バイトが対象です。</p>}
 
       <div className="repository-text-controls" role="toolbar" aria-label="本文の表示とコピー">
         <div className="repository-text-line-jump">
-          <label><span>行へ移動</span><input type="text" inputMode="numeric" value={lineQuery} onChange={(event) => setLineQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") navigateLine(); }} placeholder="行番号" aria-label="移動先の行番号" /></label>
-          <button type="button" disabled={goToLineNumber === null} onClick={navigateLine}>移動</button>
+          <label><span>行へ移動</span><input type="text" inputMode="numeric" value={lineQuery} onChange={(event) => setLineQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") navigateLine(goToLineNumber); }} placeholder="行番号" aria-label="移動先の行番号" /></label>
+          <button type="button" disabled={goToLineNumber === null} onClick={() => navigateLine(goToLineNumber)}>移動</button>
           <span className="repository-text-control-status" role="status">{lineQuery === "" ? `1〜${lineNumber}行` : goToLineNumber === null ? `1〜${lineNumber}の整数を指定` : `${goToLineNumber}行目へ移動できます`}</span>
+          {headings.length > 0 && <select className="repository-text-headings" aria-label="見出しへ移動" aria-controls={resultsId} value="" onChange={(event) => {
+            const value = event.target.value;
+            if (value === "") return;
+            setLineQuery(value);
+            navigateLine(Number(value));
+          }}>
+            <option value="" disabled>見出しへ移動</option>
+            {headings.map(({ lineNumber, title }) => <option key={lineNumber} value={lineNumber}>{lineNumber}行目 · {title}</option>)}
+          </select>}
         </div>
         <div className="repository-text-range-copy">
-          <label><span>開始行</span><input type="text" inputMode="numeric" value={rangeStart} onChange={(event) => setRangeStart(event.target.value)} placeholder="行番号" aria-label="範囲の開始行" /></label>
+          <label><span>開始行</span><input type="text" inputMode="numeric" value={rangeStart} onChange={(event) => {
+            setRangeStart(event.target.value);
+            rangeAnchor.current = parseRepositoryLineNumber(event.target.value, lineNumber);
+          }} placeholder="行番号" aria-label="範囲の開始行" /></label>
           <span aria-hidden="true">〜</span>
           <label><span>終了行</span><input type="text" inputMode="numeric" value={rangeEnd} onChange={(event) => setRangeEnd(event.target.value)} placeholder="行番号" aria-label="範囲の終了行" /></label>
           {range ? <CopyButton value={range.text} label={`${range.start}〜${range.end}行目をコピー`} /> : <button type="button" className="copy-button" disabled aria-label="有効な行範囲を指定するとコピーできます">範囲をコピー</button>}
@@ -215,7 +237,7 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
           {onBlameRange && <button type="button" disabled={range === null || blameRangeError !== null} onClick={() => {
             if (range && blameRangeError === null) onBlameRange({ start: range.start, end: range.end });
           }}>この範囲の変更元</button>}
-          <span className="repository-text-control-status" role="status">{rangeStart === "" && rangeEnd === "" ? "開始・終了行を指定してください" : range === null ? `1〜${lineNumber}の有効な範囲を指定` : `${range.start}〜${range.end}行目を選択中`}</span>
+          <span className="repository-text-control-status" role="status">{rangeStart === "" && rangeEnd === "" ? "開始・終了行を入力するか、行番号を選択（Shiftで範囲選択）" : range === null ? `1〜${lineNumber}の有効な範囲を指定` : `${range.start}〜${range.end}行目を選択中`}</span>
           {blameRangeError && <span className="repository-text-control-status" role="status">{blameRangeError}</span>}
         </div>
         <div className="repository-text-display-controls">
@@ -239,7 +261,7 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
             ref={(node) => { if (node) lineRefs.current.set(line.number, node); else lineRefs.current.delete(line.number); }}
             tabIndex={-1}
           >
-            <span className="repository-text-number" aria-label={`${line.number}行目`}>{line.number}</span>
+            <button type="button" className="repository-text-number" tabIndex={-1} aria-label={`${line.number}行目を選択`} aria-pressed={inRange} onClick={(event) => selectLine(line.number, event.shiftKey)}>{line.number}</button>
             <span className="repository-text-content">{renderLineContent(line, matchesForLine, activeMatchId, showWhitespace, line.number === activeMatchLine ? activeMarkRef : null)}</span>
           </div>;
         })}

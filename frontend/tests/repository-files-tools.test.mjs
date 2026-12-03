@@ -4,10 +4,12 @@ import {
   REPOSITORY_FILES_MAX_PREVIEW_BYTES,
   boundedRepositoryText,
   buildRepositoryFileHistoryHref,
+  buildRepositoryFileHref,
   buildRepositoryGitHubRangeHref,
   filterRepositoryFileEntries,
   findRepositorySymlinkTarget,
   listRepositoryDirectoryEntries,
+  readRepositoryFileLink,
   repositoryBase64ToBytes,
   repositoryFileLineContext,
   repositoryFilesQuery,
@@ -30,6 +32,39 @@ test("repository API helpers keep all required filters explicit", () => {
   assert.equal(repositoryFileQuery("/repo", "abc", "src/a [x].ts"), "path=%2Frepo&revision=abc&file=src%2Fa+%5Bx%5D.ts");
   assert.throws(() => repositoryFilesQuery("/repo", "HEAD", ""), /query/);
   assert.throws(() => repositoryFileQuery("/repo", "HEAD"), /file/);
+});
+
+test("fixed file URLs round-trip the project, full commit SHA, and exact file path", () => {
+  const origin = "https://gitdash.example";
+  const path = "/work/日本語 + repo";
+  const file = "src/日本語 +#%\n.bin";
+  for (const revision of ["a".repeat(40), "b".repeat(64)]) {
+    const url = new URL(buildRepositoryFileHref(origin, path, revision, file));
+    assert.equal(url.origin, origin);
+    assert.equal(url.pathname, "/project");
+    assert.equal(url.searchParams.get("tab"), "files");
+    assert.deepEqual(readRepositoryFileLink(url.searchParams), { path, revision, file });
+  }
+});
+
+test("fixed file links reject missing, ambiguous, or invalid parameters", () => {
+  const valid = { path: "/repo", fileRevision: "a".repeat(40), filePath: "src/file.txt" };
+  assert.equal(readRepositoryFileLink(new URLSearchParams({ path: "/repo", tab: "files" })), null);
+  for (const [key, invalidValues] of Object.entries({
+    path: ["", "relative", "/bad\0path"],
+    fileRevision: ["HEAD", "a".repeat(7), "a".repeat(41)],
+    filePath: ["", "/absolute", "C:\\absolute", "src/../file.txt", "src\\..\\file.txt", "src/", "bad\0path"],
+  })) {
+    const missing = new URLSearchParams(valid);
+    missing.delete(key);
+    assert.ok(readRepositoryFileLink(missing)?.error, key);
+    const duplicate = new URLSearchParams(valid);
+    duplicate.append(key, valid[key]);
+    assert.ok(readRepositoryFileLink(duplicate)?.error, key);
+    for (const value of invalidValues) {
+      assert.ok(readRepositoryFileLink(new URLSearchParams({ ...valid, [key]: value }))?.error, value);
+    }
+  }
 });
 
 test("blame excerpts keep Git line numbers and five surrounding lines", () => {

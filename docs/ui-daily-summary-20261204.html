@@ -1,0 +1,38 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-04</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>指定日時からのagent履歴、前回と今回の作業要約、セッション経過時間、PRのレビュー依頼先なし絞り込み・提出側の先端・PR間比較、共通の未pushコミット、グラフの件名検索と戻る、固定版ファイルURL、Markdown見出し移動、行番号での範囲選択 ほか — 2026-12-04</h1>
+<p>開始時30点 + 検証済み加点 = 30 + 75 + 4 + 1 + 2 = 112点 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため、今回は通常の改善です。変更は frontend のみで、backend の変更はありません。</p>
+
+<h2>機能追加（+5 × 15）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>ホーム: 既定ブランチとの差が最大の作業を直接開く</td><td>design_db の管理情報 → <code>feat/signal-io-wiring-model-p7-docs</code> の作業レーンが選択された状態で開く</td></tr>
+<tr><td>agent履歴: 指定日時から過去の報告を読み始める</td><td>git-manager 11/27 08:35 → 08:32 のレビュー報告が先頭、08:37 の完了報告は出ない。08:38 にすると出る</td></tr>
+<tr><td>agent履歴: 前回と今回の作業要約を並べて読む</td><td>git-manager main 08:32「レビュー中」と 08:37「レビュー完了…」が時刻付きで並ぶ</td></tr>
+<tr><td>agent履歴: セッションの開始〜終了の経過時間</td><td>git-manager main 11/27 08:13:06〜08:21:11 → 経過時間 8分5秒</td></tr>
+<tr><td>オープンPR: レビュー依頼先なしを抽出</td><td>thinkplatform 95件 → 92件。#838 は残り、依頼先のある #2638 / #2662 / #2694 が外れる</td></tr>
+<tr><td>マージ済みPR: 提出側の先端コミットを開く</td><td>git-manager #44 → <code>85e1418</code> のコミット詳細（取り込み側は <code>f8af564</code>）</td></tr>
+<tr><td>マージ済みPR: 2件の取り込み後を比較</td><td>git-manager #54 → #55 = <code>57f2ea2</code> → <code>4f5e8ca</code>、backend の3ファイル</td></tr>
+<tr><td>worktree台帳: 同じ未pushコミットを持つ別の作業場所</td><td>thinkplatform <code>feat/personal-bot-p24-workspace-execution</code> の <code>0005021</code> → p36 / p40 のworktreeを表示</td></tr>
+<tr><td>worktree台帳: 追跡先からの遅れが多い順</td><td>thinkplatform: main 3564 → 2747 → 2634 → …、追跡先なしは末尾</td></tr>
+<tr><td>グラフ: 件名・PR番号からコミットへ移動</td><td>git-manager で <code>Merge pull request #55</code> → <code>4f5e8ca</code> を選択・フォーカス（取得済み200件が対象と表示）</td></tr>
+<tr><td>グラフ: 直前の選択へ戻る</td><td><code>4f5e8ca</code> → 第2親 <code>904f4d7</code> → 戻る → <code>4f5e8ca</code> → 第1親 <code>57f2ea2</code></td></tr>
+<tr><td>版のファイル: 固定版のファイルを直接開くURL</td><td>コピーしたURL（完全SHA + パス）を開くと <code>2e21413</code> の README.md（blob <code>2341c46</code>）が直接開く</td></tr>
+<tr><td>版のファイル: 今のディレクトリを別の版で開く</td><td><code>2afc0d3</code> の backend/app → <code>2e21413</code> を指定 → backend/app のまま固定SHAが切り替わる</td></tr>
+<tr><td>原文: Markdownの見出しから行へ移動</td><td>README.md「起動」10行目、「開発」346行目。コード例内の <code>## feat/search…</code> は出ない</td></tr>
+<tr><td>原文: 行番号で引用範囲を選ぶ</td><td>12行目クリック → 16行目 Shift+クリック → 12〜16行。コピー末尾は <code>gitdash-compose up -d --build</code></td></tr>
+</table>
+
+<h2>UIをリッチにする（+2 × 2）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>ホーム: 同名クローンにブランチとHEADを並べる</td><td>thinkplatform の他のクローン4件: <code>test-tp … main @ 1dcd6d9ec</code>、<code>poc … main @ e5383fbb6</code> ほか</td></tr>
+<tr><td>グラフ: 親コミットの移動ボタンに件名</td><td><code>4f5e8ca</code>: 第1親 Merge pull request #54…、第2親 fix(scanner): skip folders…</td></tr>
+</table>
+
+<h2>バグ修正（+1）・文言修正（+1 × 2）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>バグ: 別の一覧へ切り替えた後もCSV保存通知が残る</td><td>backend/app で「38件のCSV保存を開始」→ backend に戻ると消える → 保存し直すと「6件」</td></tr>
+<tr><td>文言: 追跡先なしの「未取得」→「追跡先がないため比較対象なし」</td><td>git-manager の <code>codex/ui-100</code>、<code>claude/branch-merge-arrows-d91d76</code></td></tr>
+<tr><td>文言: 本文検索で選べる一致行の上限を明示</td><td>globals.css を <code>:</code> で検索 →「一致した全2,973行のうち先頭512行を表示」（選択欄の末尾は847行目）</td></tr>
+</table>
+
+<p>テスト: frontend 649件成功、型検査成功。backend は変更なしのため再実行していません。</p>

@@ -224,12 +224,12 @@ test("Home counts dormant projects within the current search and Git filter", ()
   assert.match(hidden, /<article[^>]*aria-label="alpha-active"/);
 });
 
-test("Home describes the largest default-branch difference among checked-out branches", () => {
-  const html = home()({
+test("Home links the largest default-branch difference to the selected work lane", () => {
+  const html = home("?q=design_db&git=dirty")({
     projectSummaries: [{ ...project("/design_db", 0), largest_difference_lane: "feature" }],
     projectsLoading: false, projectsError: null,
   });
-  assert.match(html, /<dt>チェックアウト中で既定との差が最大（ahead \+ behind）<\/dt><dd>feature<\/dd>/);
+  assert.match(html, /<dt>チェックアウト中で既定との差が最大（ahead \+ behind）<\/dt><dd><a href="\/project\?path=%2Fdesign_db&amp;tab=lanes&amp;range=current&amp;lane=branch%3Afeature&amp;home=q%3Ddesign_db%26git%3Ddirty">feature<\/a><\/dd>/);
 });
 
 test("Git status failure details follow common_dir and remove recovered paths", () => {

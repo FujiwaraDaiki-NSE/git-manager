@@ -64,6 +64,46 @@ export function splitRepositoryText(text) {
   return lines;
 }
 
+/** @param {ReturnType<typeof splitRepositoryText>} lines */
+export function repositoryMarkdownHeadings(lines) {
+  const headings = [];
+  let fence = null;
+  let previous = null;
+  for (const line of lines) {
+    if (fence !== null) {
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line.text);
+      if (closing && closing[1][0] === fence[0] && closing[1].length >= fence.length) fence = null;
+      continue;
+    }
+
+    const opening = /^ {0,3}(`{3,}(?!`)(?=[^`]*$)|~{3,})/u.exec(line.text);
+    if (opening) {
+      fence = opening[1];
+      previous = null;
+      continue;
+    }
+
+    const atx = /^ {0,3}#{1,6}(?=[ \t]|$)(.*)$/u.exec(line.text);
+    if (atx) {
+      const heading = atx[1];
+      let end = heading.length;
+      while (end > 0 && (heading[end - 1] === " " || heading[end - 1] === "\t")) end--;
+      const title = heading.slice(0, end).replace(/[ \t]#+$/u, "").trim();
+      if (title !== "") headings.push({ lineNumber: line.number, title });
+      previous = null;
+      continue;
+    }
+
+    if (/^ {0,3}(?:=+|-+)[ \t]*$/u.test(line.text)) {
+      if (previous !== null) headings.push({ lineNumber: previous.number, title: previous.text.trim() });
+      previous = null;
+      continue;
+    }
+    previous = /^(?! {4}| {0,3}(?:\t|>|[-+*][ \t]|\d{1,9}[.)][ \t]))\s*\S/u.test(line.text) ? line : null;
+  }
+  return headings;
+}
+
 /** Parse a 1-based line number, returning null for every invalid or empty value. */
 export function parseRepositoryLineNumber(value, lineCount) {
   requiredLineCount(lineCount);
@@ -144,23 +184,26 @@ export function repositoryTextLineAtOffset(lines, offset) {
   return lines[low].number;
 }
 
-/** List the first match on each row, with an excerpt around that match. */
+/** Count matching rows and list the first match on each selectable row. */
 export function repositoryTextMatchRows(lines, matches) {
   const rows = [];
+  let totalLineCount = 0;
   let previousLine = null;
-  for (let matchIndex = 0; matchIndex < matches.length && rows.length < REPOSITORY_TEXT_MAX_HIGHLIGHTS; matchIndex += 1) {
+  for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
     const match = matches[matchIndex];
     if (previousLine !== null && match.offset < previousLine.rawEnd) continue;
     const lineNumber = repositoryTextLineAtOffset(lines, match.offset);
     if (lineNumber === null) break;
     const line = lines[lineNumber - 1];
+    previousLine = line;
+    totalLineCount += 1;
+    if (rows.length >= REPOSITORY_TEXT_MAX_HIGHLIGHTS) continue;
     const start = Math.max(0, match.offset - line.start - 20);
     const end = start + 80;
     const excerpt = `${start > 0 ? "…" : ""}${line.text.slice(start, end)}${end < line.text.length ? "…" : ""}`;
     rows.push({ lineNumber, matchIndex, excerpt });
-    previousLine = line;
   }
-  return rows;
+  return { rows, totalLineCount };
 }
 
 /** Build only the highlight segments needed for the displayed rows, prioritizing the active match. */

@@ -177,6 +177,26 @@ export function worktreeUnpushedCommits(lane, subjectsByHash) {
   return hashes.map((hash) => ({ hash, subject: subjectsByHash.get(hash) }));
 }
 
+/** Index the full commit hashes from API lists by their exact inventory paths.
+ * @param {ReturnType<typeof buildWorktreeInventory>} rows
+ */
+export function worktreePathsByUnpushedCommit(rows) {
+  /** @type {Map<string, Set<string>>} */
+  const pathsByHash = new Map();
+  for (const { worktree, lane } of rows) {
+    if (!Array.isArray(lane?.unpushed_commits)) continue;
+    for (const hash of lane.unpushed_commits) {
+      let paths = pathsByHash.get(hash);
+      if (paths === undefined) {
+        paths = new Set();
+        pathsByHash.set(hash, paths);
+      }
+      paths.add(worktree.path);
+    }
+  }
+  return pathsByHash;
+}
+
 /** @param {{ worktree: { path: string }, lane: import("./types").ProjectLane | null }} row */
 export function worktreeAgentReport(row) {
   const agent = row.lane?.agent;
@@ -531,6 +551,14 @@ export function worktreeLastCommitDate(row) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/** @param {{ lane: import("./types").ProjectLane | null }} row */
+function worktreeBehindCount(row) {
+  const lane = row.lane;
+  if (!lane?.upstream) return null;
+  const count = lane.upstream_behind;
+  return typeof count === "number" && validSyncThreshold(count) ? count : null;
+}
+
 /** Return a sorted copy; the caller's authoritative array is never mutated. */
 export function sortWorktreeInventory(rows, order) {
   return [...rows].sort((a, b) => {
@@ -552,6 +580,12 @@ export function sortWorktreeInventory(rows, order) {
         const date = aDate.getTime() - bDate.getTime();
         if (date !== 0) return date;
       }
+    } else if (order === "upstream-behind") {
+      const aBehind = worktreeBehindCount(a);
+      const bBehind = worktreeBehindCount(b);
+      if (aBehind === null && bBehind !== null) return 1;
+      if (aBehind !== null && bBehind === null) return -1;
+      if (aBehind !== null && bBehind !== null && aBehind !== bBehind) return bBehind - aBehind;
     }
     const path = compareNullableText(a.worktree.path, b.worktree.path);
     if (path !== 0) return path;

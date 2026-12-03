@@ -53,7 +53,7 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、追跡
   const open = { status: "available", checked_at: null, pulls };
   let trackedOnly = false;
   function render(branchRows, query = "") {
-    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}], ["", () => {}], ["", () => {}], ["newest", () => {}]];
+    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}], ["", () => {}], ["", () => {}], ["newest", () => {}], [false, () => {}]];
     try {
       const [component] = exports.default({ project: { github: { open, repository: "example/repo" }, branch_rows: branchRows, worktrees: [] } }).props.children;
       return component.type(component.props);
@@ -169,7 +169,7 @@ test("オープンPRを番号・題名・作成元で絞り込み、検索を空
     { number: 34, title: "設定を追加", headRepository: "bob/tool", headRefName: "shared" },
     { number: 56, title: "README", headRepository: null, headRefName: "docs" },
   ];
-  const find = (query) => prTools.filterOpenPullRequests(pulls, { query, target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "" }).map(({ number }) => number);
+  const find = (query) => prTools.filterOpenPullRequests(pulls, { query, target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "", withoutReviewRequests: false }).map(({ number }) => number);
   assert.deepEqual(find("12"), [12]);
   assert.deepEqual(find("#34"), [34]);
   assert.deepEqual(find(" FIX "), [12]);
@@ -190,7 +190,7 @@ test("オープンPRの取り込み先は完全一致で判定し、Draft除外�
     { ...ready, number: 4, baseRefName: "Develop" },
     { ...ready, number: 5, title: "README", headRefName: "docs" },
   ];
-  const find = (options) => prTools.filterOpenPullRequests(pulls, { review: "", ci: "", source: "", reviewer: "", ...options }).map(({ number }) => number);
+  const find = (options) => prTools.filterOpenPullRequests(pulls, { review: "", ci: "", source: "", reviewer: "", withoutReviewRequests: false, ...options }).map(({ number }) => number);
   assert.deepEqual(find({ query: "", target: "develop", excludeDraft: false }), [1, 2, 5]);
   assert.deepEqual(find({ query: "", target: "", excludeDraft: true }), [1, 3, 4, 5]);
   assert.deepEqual(find({ query: "timeout", target: "develop", excludeDraft: true }), [1]);
@@ -202,8 +202,9 @@ test("マージ済みPRのカードと表から取り込みSHAを渡す", () => 
   const record = { number: 137, url: "https://github.com/example/repo/pull/137", source: "feature", target: "main", commit_hash: hash, merged_at: null };
   const opened = [];
   const onOpenCommit = (value) => opened.push(value);
-  const renderCard = (entry) => exports.PullRequestCard({ record: entry, onOpenCommit });
-  const renderTable = (entry) => exports.PullRequestTable({ records: [entry], onOpenCommit });
+  const comparison = { selection: { base: null, target: null }, select: () => {} };
+  const renderCard = (entry) => exports.PullRequestCard({ record: entry, onOpenCommit, comparison });
+  const renderTable = (entry) => exports.PullRequestTable({ records: [entry], onOpenCommit, comparison });
   function findAction(element) {
     if (Array.isArray(element)) return element.map(findAction).find(Boolean);
     if (element?.type === "button" && element.props.children === "取り込みコミットを開く") return element;

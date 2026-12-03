@@ -22,6 +22,7 @@ import {
   worktreeInventoryJson,
   worktreeInventoryMarkdown,
   worktreePathHeadJson,
+  worktreePathsByUnpushedCommit,
   worktreePrunePreviewCommand,
   summarizeWorktreeHeads,
   worktreeUpstreamKey,
@@ -219,6 +220,30 @@ test("unpushed commits preserve API order and only attach subjects for full SHA 
   ]);
   assert.deepEqual(worktreeUnpushedCommits(lane("/repo/main", { unpushed_commits: [] }), subjects), []);
   assert.equal(worktreeUnpushedCommits(lane("/repo/main", { unpushed_commits: null }), subjects), null);
+});
+
+test("unpushed commit paths match full hashes across different HEADs", () => {
+  const shared = "00050213095" + "a".repeat(29);
+  const samePrefix = "00050213095" + "b".repeat(29);
+  const rows = buildWorktreeInventory({
+    worktrees: [
+      worktree({ path: "/repo/a", head: shared }),
+      worktree({ path: "/repo/b", head: "c".repeat(40) }),
+      worktree({ path: "/repo/c", head: samePrefix }),
+      worktree({ path: "/repo/unknown", head: shared }),
+    ],
+    lanes: [
+      lane("/repo/a", { unpushed_commits: [shared, shared] }),
+      lane("/repo/b", { unpushed_commits: [shared] }),
+      lane("/repo/c", { unpushed_commits: [samePrefix] }),
+      lane("/repo/unknown", { unpushed_commits: null }),
+      lane(null, { unpushed_commits: [shared] }),
+    ],
+  });
+  assert.deepEqual(worktreePathsByUnpushedCommit(rows), new Map([
+    [shared, new Set(["/repo/a", "/repo/b"])],
+    [samePrefix, new Set(["/repo/c"])],
+  ]));
 });
 
 test("HEAD comparison accepts complete hashes and excludes missing or unborn tips", () => {
@@ -461,6 +486,20 @@ test("sorting supports branch, path, and status without mutating the source", ()
   assert.deepEqual(sortWorktreeInventory(rows, "path").map((row) => row.worktree.path), ["/repo/a", "/repo/c", "/repo/d", "/repo/z"]);
   assert.deepEqual(sortWorktreeInventory(rows, "status").map((row) => row.worktree.path), ["/repo/a", "/repo/c", "/repo/z", "/repo/d"]);
   assert.deepEqual(rows.map((row) => row.worktree.path), ["/repo/z", "/repo/a", "/repo/c", "/repo/d"]);
+});
+
+test("behind sorting uses known tracking counts in descending order, with unknowns last", () => {
+  const rows = [
+    ["/repo/a-no-upstream", lane("/repo/a-no-upstream", { upstream: null, upstream_behind: 9000 })],
+    ["/repo/b-unknown", lane("/repo/b-unknown", { upstream_behind: null, default_behind: 9500 })],
+    ["/repo/c-no-lane", null],
+    ["/repo/zero", lane("/repo/zero")],
+    ["/repo/small", lane("/repo/small", { upstream_behind: 8 })],
+    ["/repo/main", lane("/repo/main", { upstream_behind: 3564, upstream_ahead: null })],
+  ].map(([path, linkedLane]) => ({ worktree: worktree({ path }), lane: linkedLane }));
+  assert.deepEqual(sortWorktreeInventory(rows, "upstream-behind").map(({ worktree }) => worktree.path), [
+    "/repo/main", "/repo/small", "/repo/zero", "/repo/a-no-upstream", "/repo/b-unknown", "/repo/c-no-lane",
+  ]);
 });
 
 test("individual and bulk cd commands skip prunable worktrees and quote usable paths", () => {

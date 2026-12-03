@@ -46,7 +46,7 @@ import {
 import type { HomeCloneSummary } from "./home-overview.mjs";
 import { agentReportKey, agentStateLabel, agentTaskState, deferProjectOrder, projectLatestTime, sortProjects, topAgentTasks } from "./agent-overview.mjs";
 import { useProjectsLiveUpdates, useRepoStream } from "./repo-stream";
-import type { AgentRunState, ProjectSummary } from "./types";
+import type { AgentRunState, ProjectSummary, Repo } from "./types";
 
 type AgentSummaryKey = "waiting_for_user" | "blocked" | "active" | "review_required" | "merge_ready";
 const summaryCards: Array<{ key: AgentSummaryKey; label: string }> = [
@@ -124,6 +124,7 @@ function ProjectCard({
   acknowledgements,
   project,
   cloneGroup,
+  reposByPath,
   gitStatusFailures,
   favorite,
   density,
@@ -136,6 +137,7 @@ function ProjectCard({
   acknowledgements: Acknowledgements | null;
   project: ProjectSummary;
   cloneGroup: HomeCloneSummary[] | undefined;
+  reposByPath: ReadonlyMap<string, Repo>;
   gitStatusFailures: GitStatusFailure[] | null;
   favorite: boolean;
   density: CardDensity;
@@ -155,6 +157,8 @@ function ProjectCard({
     if (homeQuery) params.set("home", homeQuery);
     return `/project?${params}`;
   };
+  const largestDifferenceLane = project.largest_difference_lane;
+  const largestDifferenceHref = largestDifferenceLane === null ? null : workHref("all", `branch:${largestDifferenceLane}`);
   const state = project.agent_state;
   const [selectedStatus, setSelectedStatus] = useState<AgentSummaryKey | null>(null);
   const agentListId = useId();
@@ -210,16 +214,25 @@ function ProjectCard({
       {cloneGroup && <details className="project-card-extra">
         <summary>他のクローン {cloneGroup.length - 1}件</summary>
         <ul className="project-card-clones">
-          {cloneGroup.filter((clone) => clone.id !== project.id).map((clone) => (
-            <li key={clone.id}>
-              <Link href={projectHref(clone.main_path, homeQuery)} prefetch={false}><code>{clone.main_path}</code></Link>
-              {" · "}<span title="未コミットの変更がある作業ディレクトリ数">変更あり {clone.git_status_available ? `${clone.git.dirty}件` : "未取得"}</span>
-              {" · "}<span>追加worktree {clone.worktree_count}件</span>
-              {clone.git_status_failed > 0 && (
-                <> · <span>Git状態の取得失敗 {clone.git_status_failed}件{clone.git_status_available ? "（件数は取得できた範囲）" : ""}</span></>
-              )}
-            </li>
-          ))}
+          {cloneGroup.filter((clone) => clone.id !== project.id).map((clone) => {
+            const checkout = reposByPath.get(clone.main_path);
+            return (
+              <li key={clone.id}>
+                <Link href={projectHref(clone.main_path, homeQuery)} prefetch={false}><code>{clone.main_path}</code></Link>
+                {" · "}{checkout && !checkout.error ? (
+                  <span>
+                    {checkout.branch === "(detached)" ? "HEAD切り離し（ブランチなし）" : checkout.branch ?? "ブランチ未取得"}
+                    {" @ "}{checkout.head ? <code title={checkout.head}>{checkout.head.slice(0, 9)}</code> : "HEAD未取得"}
+                  </span>
+                ) : <span>作業場所の明細未取得</span>}
+                {" · "}<span title="未コミットの変更がある作業ディレクトリ数">変更あり {clone.git_status_available ? `${clone.git.dirty}件` : "未取得"}</span>
+                {" · "}<span>追加worktree {clone.worktree_count}件</span>
+                {clone.git_status_failed > 0 && (
+                  <> · <span>Git状態の取得失敗 {clone.git_status_failed}件{clone.git_status_available ? "（件数は取得できた範囲）" : ""}</span></>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </details>}
       {hasAgentCounts && <div className="project-card-agent-counts" aria-label="ブランチの作業状況件数">
@@ -297,7 +310,7 @@ function ProjectCard({
         <FetchFacts fetchedAt={project.fetched_at} status={project.fetch_status} />
         <dl>
           <div><dt>作業パス</dt><dd><code>{project.main_path ?? "未取得"}</code></dd></div>
-          <div><dt>チェックアウト中で既定との差が最大（ahead + behind）</dt><dd>{project.largest_difference_lane ?? "未取得"}</dd></div>
+          <div><dt>チェックアウト中で既定との差が最大（ahead + behind）</dt><dd>{largestDifferenceHref ? <Link href={largestDifferenceHref} prefetch={false}>{largestDifferenceLane}</Link> : largestDifferenceLane ?? "未取得"}</dd></div>
           <div><dt>統合済み</dt><dd>{project.git.merged}</dd></div>
           <div><dt title="agent報告・コミット・観測時刻のうち最新の時刻">最新の活動・観測</dt><dd>{projectLatestTime(project) ? relativeTime(new Date(projectLatestTime(project)).toISOString()) : "未取得"}</dd></div>
           {unknownLabels && <div><dt>agent件数未取得</dt><dd>{unknownLabels}</dd></div>}
@@ -662,7 +675,7 @@ export default function Page() {
       {invalidUrlParams.length === 0 && projectsUnavailable && loading && <SkeletonGrid />}
       {error && <div className="home-state home-state-error" role="alert"><strong>{hasPreviousProjects ? "最新情報を取得できませんでした。前回取得した一覧を表示しています。" : "プロジェクト情報を取得できませんでした。"}</strong><span className="sr-only">{error}</span><button type="button" onClick={retry}>再試行</button></div>}
       {invalidUrlParams.length === 0 && !loading && !error && visible.length === 0 && <div className="home-state home-empty"><h3>該当するプロジェクトがありません</h3><p>{hasActiveFilters ? "現在の条件に一致するプロジェクトはありません。条件をリセットして一覧を確認できます。" : "登録されたプロジェクトはありません。"}</p>{hasActiveFilters && <button type="button" onClick={resetView}>条件をリセット</button>}</div>}
-      {invalidUrlParams.length === 0 && <section ref={gridRef} className={`project-grid${view.density === "compact" ? " project-grid-compact" : ""}`} aria-label="プロジェクト一覧">{visible.map((project) => <ProjectCard acknowledgements={acknowledgements} key={project.id} showPath={duplicateNames.has(project.name)} density={view.density} homeQuery={homeQuery} favorite={favorites.has(project.id)} onFavorite={() => toggleFavorite(project.id)} onInteractEnd={finishInteraction} onInteractStart={() => startInteraction(project.id)} project={project} cloneGroup={cloneGroups.get(project.id)} gitStatusFailures={gitStatusFailuresByProject.get(project.id) ?? null} />)}</section>}
+      {invalidUrlParams.length === 0 && <section ref={gridRef} className={`project-grid${view.density === "compact" ? " project-grid-compact" : ""}`} aria-label="プロジェクト一覧">{visible.map((project) => <ProjectCard acknowledgements={acknowledgements} key={project.id} showPath={duplicateNames.has(project.name)} density={view.density} homeQuery={homeQuery} favorite={favorites.has(project.id)} onFavorite={() => toggleFavorite(project.id)} onInteractEnd={finishInteraction} onInteractStart={() => startInteraction(project.id)} project={project} cloneGroup={cloneGroups.get(project.id)} reposByPath={repos} gitStatusFailures={gitStatusFailuresByProject.get(project.id) ?? null} />)}</section>}
       <GitGuide path={null} />
       <details className="git-reading-guide"><summary>Git状態の見方</summary><div>
         <p><strong>変更あり</strong> 作業ディレクトリに未コミットの変更があります。<code>git status</code> で確認できます。</p>

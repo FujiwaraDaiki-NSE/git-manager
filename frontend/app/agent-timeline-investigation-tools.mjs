@@ -307,19 +307,50 @@ export function timelineDecisionChanges(events) {
   return changesByEvent;
 }
 
-/** Record the previous explicit status only when the status changes for the same report key. */
-export function timelinePreviousStatuses(events) {
+/** Find the previous explicit report for the same target before display filters. */
+export function timelineStatusComparisons(events) {
   const previousByReportKey = new Map();
-  const previousByEvent = new Map();
+  const previousReports = new Map();
+  const previousStatuses = new Map();
   for (const event of sortTimelineHistory(events, TIMELINE_SORT_OLDEST)) {
     if (!isExplicitAgentStatus(event)) continue;
     const key = timelineReportKey(event);
     if (key === null) continue;
     const previous = previousByReportKey.get(key);
-    if (previous !== undefined && previous !== event.status) previousByEvent.set(event.event_id, previous);
-    previousByReportKey.set(key, event.status);
+    if (previous !== undefined) {
+      previousReports.set(event.event_id, previous);
+      if (previous.status !== event.status) previousStatuses.set(event.event_id, previous.status);
+    }
+    previousByReportKey.set(key, event);
   }
-  return previousByEvent;
+  return { previousReports, previousStatuses };
+}
+
+/** Record the previous explicit status only when the status changes for the same report key. */
+export function timelinePreviousStatuses(events) {
+  return timelineStatusComparisons(events).previousStatuses;
+}
+
+/** Pair the loaded start and end hooks for the selected project and session. */
+export function timelineSessionIntervals(events, session) {
+  const hooks = events.filter((event) => event.kind === TIMELINE_KIND_LIFECYCLE
+    && event.project_id === session.projectId && event.task_id === session.taskId
+    && (event.action === "session_start" || event.action === "session_end"));
+  const intervals = [];
+  let start = null;
+  for (const hook of sortTimelineHistory(hooks, TIMELINE_SORT_OLDEST)) {
+    if (hook.action === "session_start") {
+      if (start !== null) intervals.push({ start, end: null, seconds: null });
+      start = hook;
+    } else {
+      const elapsed = start === null ? NaN : timelineTimestamp(hook.occurred_at) - timelineTimestamp(start.occurred_at);
+      const seconds = Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed / 1000) : null;
+      intervals.push({ start, end: hook, seconds });
+      start = null;
+    }
+  }
+  if (start !== null) intervals.push({ start, end: null, seconds: null });
+  return intervals;
 }
 
 export function timelineHistoryDetails(events, options, projectById) {

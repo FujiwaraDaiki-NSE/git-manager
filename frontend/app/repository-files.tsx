@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   REPOSITORY_FILES_MAX_BLOB_BYTES,
   REPOSITORY_FILES_MAX_PREVIEW_BYTES,
   buildRepositoryFileHistoryHref,
+  buildRepositoryFileHref,
   filterRepositoryFileEntries,
   findRepositorySymlinkTarget,
+  readRepositoryFileLink,
   repositoryBase64ToBytes,
   repositoryFileName,
   repositoryFileQuery,
@@ -141,11 +144,12 @@ function fullHash(value: string) {
 export default function RepositoryFiles({ path, remote }: { path: string; remote: string | null }) {
   const [revision, setRevision] = useState("");
   const [directory, setDirectory] = useState("");
+  const [directoryRevision, setDirectoryRevision] = useState("");
   const [query, setQuery] = useState("");
   const [withinDirectory, setWithinDirectory] = useState(false);
   const [kind, setKind] = useState<keyof typeof fileKindLabels>("all");
   const [order, setOrder] = useState("path");
-  const [exportStatus, setExportStatus] = useState("");
+  const [exportStatus, setExportStatus] = useState<{ entries: RepositoryFileEntry[]; message: string } | null>(null);
   const [inventory, setInventory] = useState<RepositoryFilesInventory | null>(null);
   const [inventoryState, setInventoryState] = useState<LoadState>("idle");
   const [inventoryError, setInventoryError] = useState<string | null>(null);
@@ -160,53 +164,32 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   const [blameTarget, setBlameTarget] = useState<BlameTarget | null>(null);
   const inventoryControllerRef = useRef<AbortController | null>(null);
   const fileControllerRef = useRef<AbortController | null>(null);
-  const inventoryKeyRef = useRef<string | null>(null);
-  const fileKeyRef = useRef<string | null>(null);
+  const scrollToFileLinkRef = useRef(false);
+  const fileLink = readRepositoryFileLink(useSearchParams());
+  const linkedRevision = fileLink && "revision" in fileLink ? fileLink.revision : null;
+  const linkedFile = fileLink && "file" in fileLink ? fileLink.file : null;
+  const linkError = fileLink && "error" in fileLink ? fileLink.error
+    : fileLink && fileLink.path !== path ? "URLのプロジェクトが表示中のプロジェクトと一致しません。" : null;
 
-  useEffect(() => {
+  const clearInventory = useCallback((directoryPath: string) => {
     inventoryControllerRef.current?.abort();
     fileControllerRef.current?.abort();
     inventoryControllerRef.current = null;
     fileControllerRef.current = null;
-    inventoryKeyRef.current = null;
-    fileKeyRef.current = null;
-    setRevision("");
-    setKind("all");
-    setOrder("path");
-    setExportStatus("");
-    setDirectory("");
-    setQuery("");
-    setWithinDirectory(false);
-    setBlameTarget(null);
+    scrollToFileLinkRef.current = false;
     setInventory(null);
     setInventoryState("idle");
     setInventoryError(null);
+    setDirectory(directoryPath);
+    setDirectoryRevision("");
+    setQuery("");
+    setExportStatus(null);
     setSelectedFile(null);
     setFile(null);
     setFileState("idle");
     setFileError(null);
     setDownloadStatus("");
-    setOpen(false);
-  }, [path]);
-
-  useEffect(() => {
-    inventoryControllerRef.current?.abort();
-    fileControllerRef.current?.abort();
-    inventoryControllerRef.current = null;
-    fileControllerRef.current = null;
-    inventoryKeyRef.current = null;
-    fileKeyRef.current = null;
-    setInventory(null);
-    setInventoryState("idle");
-    setInventoryError(null);
-    setDirectory("");
-    setQuery("");
-    setSelectedFile(null);
-    setFile(null);
-    setFileState("idle");
-    setFileError(null);
-    setDownloadStatus("");
-  }, [revision]);
+  }, []);
 
   const matchingEntries = useMemo<RepositoryFileEntry[]>(() => {
     if (!inventory) return [];
@@ -220,52 +203,36 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   const directoryScopeLabel = `${directoryLabel(directory)} 配下`;
   const emptyKindLabel = kind === "all" || matchingEntries.length === 0 ? null : fileKindLabels[kind];
 
-  const loadInventory = () => {
-    if (!revision) {
-      setInventoryError("revision を指定してください。");
-      setInventoryState("error");
-      return;
-    }
-    inventoryControllerRef.current?.abort();
-    fileControllerRef.current?.abort();
+  const loadInventory = useCallback((targetRevision: string, directoryPath: string) => {
+    clearInventory(directoryPath);
+    setRevision(targetRevision);
     const controller = new AbortController();
-    const requestKey = JSON.stringify([path, revision]);
     inventoryControllerRef.current = controller;
-    inventoryKeyRef.current = requestKey;
     setInventoryState("loading");
-    setInventoryError(null);
-    setInventory(null);
-    setDirectory("");
-    setQuery("");
-    setSelectedFile(null);
-    setFile(null);
-    setFileState("idle");
-    setFileError(null);
-    setDownloadStatus("");
     setOpen(true);
-    const params = repositoryFilesQuery(path, revision, "", "");
+    const params = repositoryFilesQuery(path, targetRevision, "", "");
     void fetch(`/api/repo/files?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(await responseError(response));
       const value: unknown = await response.json();
       if (!isInventory(value)) throw new Error("ファイル一覧の応答形式が不正です。");
       return value;
     }).then((value) => {
-      if (controller.signal.aborted || inventoryKeyRef.current !== requestKey) return;
+      if (controller.signal.aborted) return;
       setInventory(value);
       setInventoryState("ready");
     }).catch((caught: unknown) => {
-      if (controller.signal.aborted || inventoryKeyRef.current !== requestKey) return;
+      if (controller.signal.aborted) return;
       setInventoryError(caught instanceof Error ? caught.message : "ファイル一覧を取得できませんでした。");
       setInventoryState("error");
     }).finally(() => {
-      if (inventoryControllerRef.current === controller && inventoryKeyRef.current === requestKey) inventoryControllerRef.current = null;
+      if (inventoryControllerRef.current === controller) inventoryControllerRef.current = null;
     });
-  };
+  }, [clearInventory, path]);
 
   const openDirectory = (directoryPath: string) => {
     fileControllerRef.current?.abort();
     fileControllerRef.current = null;
-    fileKeyRef.current = null;
+    scrollToFileLinkRef.current = false;
     setDirectory(directoryPath);
     setQuery("");
     setSelectedFile(null);
@@ -274,40 +241,65 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     setFileError(null);
   };
 
-  const loadFile = (entry: RepositoryFileEntry) => {
-    if (entry.type === "tree") {
-      openDirectory(entry.path);
-      return;
-    }
-    if (!inventory) return;
+  const loadFileAtRevision = useCallback((pinnedRevision: string, filePath: string) => {
     fileControllerRef.current?.abort();
+    scrollToFileLinkRef.current = false;
     const controller = new AbortController();
-    const requestKey = JSON.stringify([path, inventory.pinned_hash, entry.path]);
     fileControllerRef.current = controller;
-    fileKeyRef.current = requestKey;
-    setSelectedFile(entry.path);
+    setSelectedFile(filePath);
     setFileState("loading");
     setFileError(null);
     setFile(null);
     setImageAtActualSize(false);
     setDownloadStatus("");
-    const params = repositoryFileQuery(path, inventory.pinned_hash, entry.path);
+    const params = repositoryFileQuery(path, pinnedRevision, filePath);
     void fetch(`/api/repo/file?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(await responseError(response));
       const value: unknown = await response.json();
       if (!isFilePayload(value)) throw new Error("ファイル内容の応答形式が不正です。");
       return value;
     }).then((value) => {
-      if (controller.signal.aborted || fileKeyRef.current !== requestKey) return;
+      if (controller.signal.aborted) return;
       setFile(value);
       setFileState("ready");
     }).catch((caught: unknown) => {
-      if (controller.signal.aborted || fileKeyRef.current !== requestKey) return;
+      if (controller.signal.aborted) return;
       setFileError(caught instanceof Error ? caught.message : "ファイルを取得できませんでした。");
       setFileState("error");
     }).finally(() => {
-      if (fileControllerRef.current === controller && fileKeyRef.current === requestKey) fileControllerRef.current = null;
+      if (fileControllerRef.current === controller) fileControllerRef.current = null;
     });
+  }, [path]);
+
+  useEffect(() => {
+    if (linkError === null && linkedRevision !== null && linkedFile !== null) {
+      loadInventory(linkedRevision, linkedFile.substring(0, linkedFile.lastIndexOf("/")));
+      loadFileAtRevision(linkedRevision, linkedFile);
+      scrollToFileLinkRef.current = true;
+    } else {
+      clearInventory("");
+      setRevision("");
+      if (linkError !== null) setOpen(true);
+    }
+    return () => {
+      inventoryControllerRef.current?.abort();
+      fileControllerRef.current?.abort();
+    };
+  }, [clearInventory, linkError, linkedFile, linkedRevision, loadFileAtRevision, loadInventory]);
+
+  useEffect(() => {
+    if (scrollToFileLinkRef.current && inventoryState !== "loading" && (fileState === "ready" || fileState === "error")) {
+      scrollToFileLinkRef.current = false;
+      document.getElementById(fileState === "ready" ? "repository-files-viewer-title" : "repository-files-file-error")?.scrollIntoView();
+    }
+  }, [fileState, inventoryState]);
+
+  const loadFile = (entry: RepositoryFileEntry) => {
+    if (entry.type === "tree") {
+      openDirectory(entry.path);
+    } else if (inventory) {
+      loadFileAtRevision(inventory.pinned_hash, entry.path);
+    }
   };
 
   const exportInventory = () => {
@@ -319,8 +311,10 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
       anchor.download = "gitdash-revision-files.csv";
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setExportStatus(`${visibleEntries.length}件のCSV保存を開始しました。`);
-    } catch { setExportStatus("CSVの保存を開始できませんでした。"); }
+      setExportStatus({ entries: visibleEntries, message: `${visibleEntries.length}件のCSV保存を開始しました。` });
+    } catch {
+      setExportStatus({ entries: visibleEntries, message: "CSVの保存を開始できませんでした。" });
+    }
   };
 
   const download = () => {
@@ -353,6 +347,12 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
       historyHref = null;
     }
   }
+  const fileHref = typeof window !== "undefined" && file && fullHash(file.pinned_hash)
+    ? buildRepositoryFileHref(window.location.origin, path, file.pinned_hash, file.path)
+    : null;
+  const directoryMissing = inventory && directory !== "" && !inventory.entries.some(
+    (entry) => (entry.path === directory && entry.type === "tree") || entry.path.startsWith(`${directory}/`),
+  );
   const binaryPreview = file?.binary && file.content_base64 ? file.content_base64.slice(0, Math.floor(REPOSITORY_FILES_MAX_PREVIEW_BYTES / 3) * 4) : "";
   const canDownload = file?.downloadable === true && file.truncated === false && file.size !== null && file.size <= REPOSITORY_FILES_MAX_BLOB_BYTES;
   const imageSrc = useMemo(() => file?.binary ? repositoryImagePreviewSrc(file) : null, [file]);
@@ -373,12 +373,23 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
         </div>
 
         <div className="repository-files-inputs" role="group" aria-label="revision file browserの対象">
-          <label><span>revision（必須）</span><input type="text" value={revision} onChange={(event) => setRevision(event.target.value)} placeholder="HEAD、ブランチ名、完全ハッシュ" aria-label="revision" /></label>
-          <button type="button" className="primary-action" disabled={!revision || inventoryState === "loading"} onClick={loadInventory}>{inventoryState === "loading" ? "ファイル一覧を取得中…" : "版のファイルを取得"}</button>
+          <label><span>revision（必須）</span><input type="text" value={revision} onChange={(event) => { setRevision(event.target.value); clearInventory(""); }} placeholder="HEAD、ブランチ名、完全ハッシュ" aria-label="revision" /></label>
+          <button type="button" className="primary-action" disabled={!revision || inventoryState === "loading"} onClick={() => loadInventory(revision, "")}>{inventoryState === "loading" ? "ファイル一覧を取得中…" : "版のファイルを取得"}</button>
         </div>
 
+        {linkError !== null && <p className="repository-files-error" role="alert">ファイルを開くURLの指定が不正です。{linkError}</p>}
         {inventoryState === "error" && <p className="repository-files-error" role="alert">ファイル一覧を取得できませんでした。{inventoryError && <span>（{inventoryError}）</span>}</p>}
-        {inventoryState === "idle" && <p className="repository-files-empty" role="status">revisionを指定してファイル一覧を取得してください。</p>}
+        {inventoryState === "idle" && linkError === null && <p className="repository-files-empty" role="status">revisionを指定してファイル一覧を取得してください。</p>}
+
+        {inventoryState !== "idle" && (
+          <form className="repository-files-inputs" aria-label="ディレクトリの版を変更" onSubmit={(event) => {
+            event.preventDefault();
+            if (directoryRevision.trim() && inventoryState !== "loading") loadInventory(directoryRevision, directory);
+          }}>
+            <label><span>{directoryLabel(directory)} を開く別の版</span><input type="text" value={directoryRevision} onChange={(event) => setDirectoryRevision(event.target.value)} placeholder="ブランチ名、コミットSHA" disabled={inventoryState === "loading"} /></label>
+            <button type="submit" className="subtle-button" disabled={!directoryRevision.trim() || inventoryState === "loading"}>このディレクトリを別の版で開く</button>
+          </form>
+        )}
 
         {inventory && (
           <section className="repository-files-inventory" aria-labelledby="repository-files-inventory-title">
@@ -397,12 +408,18 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
               <span role="status">表示 {visibleEntries.length}件</span>
               {visibleEntries.length > 0 && <CopyButton value={inventoryPathList(visibleEntries)} label="表示パスをコピー（JSON文字列・1行1件）" />}
               <button type="button" className="subtle-button" disabled={!visibleEntries.length} onClick={exportInventory}>表示一覧をCSV保存</button>
-              {exportStatus && <span role="status">{exportStatus}</span>}
+              {exportStatus?.entries === visibleEntries && <span role="status">{exportStatus.message}</span>}
             </div>
             {inventory.truncated && <p className="repository-files-truncated" role="status">ファイル一覧は{inventory.limit.toLocaleString()}件で切り詰められています。検索対象も取得済みのパスに限られます。</p>}
-            {visibleEntries.length === 0 ? (
+            {directoryMissing && (
+              <p className="repository-files-error" role="status"><code>{directory}</code> {inventory.truncated
+                ? "は取得済みの一覧にありません。"
+                : "はこの版にディレクトリとして存在しません。"}</p>
+            )}
+            {visibleEntries.length === 0 && !directoryMissing && (
               <p className="repository-files-empty" role="status">{repositoryInventoryEmptyMessage(searching, emptyKindLabel, inventory.truncated)}</p>
-            ) : (
+            )}
+            {visibleEntries.length > 0 && (
               <div className="repository-files-table-wrap" role="region" aria-label="revisionのファイル一覧" tabIndex={0}>
                 <table className="repository-files-table">
                   <thead><tr><th>種別</th><th>パス</th><th>object</th><th><span className="sr-only">操作</span></th></tr></thead>
@@ -428,7 +445,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
         )}
 
         {selectedFile && fileState === "loading" && <p className="repository-files-status" role="status">{selectedFile} を取得中…</p>}
-        {fileState === "error" && <p className="repository-files-error" role="alert">ファイルを取得できませんでした。{fileError && <span>（{fileError}）</span>}</p>}
+        {fileState === "error" && <p id="repository-files-file-error" className="repository-files-error" role="alert">ファイルを取得できませんでした。{fileError && <span>（{fileError}）</span>}</p>}
         {file && fileState === "ready" && (
           <section className="repository-files-viewer" aria-labelledby="repository-files-viewer-title">
             <div className="repository-files-viewer-heading">
@@ -437,6 +454,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
                 <button type="button" className="subtle-button" disabled={adjacent.previous === null} onClick={() => { if (adjacent.previous) loadFile(adjacent.previous); }}>前のファイル</button>
                 <span role="status">{adjacent.index < 0 ? "選択ファイルは現在の一覧外" : `${adjacent.index + 1} / ${adjacent.count} ファイル`}</span>
                 <button type="button" className="subtle-button" disabled={adjacent.next === null} onClick={() => { if (adjacent.next) loadFile(adjacent.next); }}>次のファイル</button>
+                {fileHref !== null && <CopyButton value={fileHref} label="固定版のファイルURLをコピー" />}
                 {historyHref && <a className="subtle-button" href={historyHref}>ファイル履歴を調べる</a>}
                 <button type="button" className="subtle-button" disabled={!canDownload} onClick={download}>完全なblobを保存</button>
               </div>

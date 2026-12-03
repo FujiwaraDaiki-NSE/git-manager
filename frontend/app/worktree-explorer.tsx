@@ -27,6 +27,7 @@ import {
   worktreeInventoryMarkdown,
   worktreeInventoryTsv,
   worktreePathHeadJson,
+  worktreePathsByUnpushedCommit,
   worktreePrunePreviewCommand,
   parseWorktreeSyncThreshold,
   sharedWorktreeUpstreams,
@@ -49,18 +50,21 @@ import {
 type WorktreeHealthFilter = "all" | "dirty" | "conflict" | "clean" | "unknown";
 type WorktreeBranchFilter = "all" | "detached" | "unknown" | `branch:${string}`;
 type WorktreeUpstreamFilter = "all" | "no-upstream" | "unknown" | `upstream:${string}`;
-type WorktreeOrder = "status" | "branch" | "path" | "last-commit";
+type WorktreeOrder = "status" | "branch" | "path" | "last-commit" | "upstream-behind";
 type WorktreeDensity = "comfortable" | "compact";
 type WorktreeInventoryRow = {
   worktree: ProjectResponse["worktrees"][number];
   lane: ProjectLane | null;
 };
 
-function WorktreeUnpushedCommits({ lane, commitSubjects }: {
+function WorktreeUnpushedCommits({ lane, path, commitSubjects, pathsByHash }: {
   lane: ProjectLane | null;
+  path: string;
   commitSubjects: ReadonlyMap<string, string>;
+  pathsByHash: ReadonlyMap<string, ReadonlySet<string>>;
 }) {
   const [open, setOpen] = useState(false);
+  if (lane?.upstream === null) return <span><b>追跡先にないコミット</b> 追跡先がないため比較対象なし</span>;
   const hashes = lane?.unpushed_commits;
   if (!Array.isArray(hashes)) return <span><b>追跡先にないコミット</b> 未取得</span>;
   if (hashes.length === 0) return <span><b>追跡先にないコミット</b> 0件</span>;
@@ -69,7 +73,18 @@ function WorktreeUnpushedCommits({ lane, commitSubjects }: {
     <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>追跡先にないコミット（{hashes.length}件）</summary>
       {open && <ul>
-        {worktreeUnpushedCommits(lane, commitSubjects)?.map(({ hash, subject }) => <li key={hash}><code>{hash}</code>{subject && <> {subject}</>}</li>)}
+        {worktreeUnpushedCommits(lane, commitSubjects)?.map(({ hash, subject }) => {
+          const paths = pathsByHash.get(hash);
+          return <li key={hash}>
+            <code>{hash}</code>{subject && <> {subject}</>}
+            {paths !== undefined && paths.size > 1 && <div>
+              <b>同じ未pushコミットを持つ作業場所</b>
+              <ul>
+                {[...paths].filter((otherPath) => otherPath !== path).map((otherPath) => <li key={otherPath}><code>{otherPath}</code></li>)}
+              </ul>
+            </div>}
+          </li>;
+        })}
       </ul>}
     </details>
   );
@@ -96,6 +111,7 @@ const orderOptions: Array<{ key: WorktreeOrder; label: string }> = [
   { key: "branch", label: "ブランチ順" },
   { key: "path", label: "パス順" },
   { key: "last-commit", label: "最終コミットが古い順" },
+  { key: "upstream-behind", label: "追跡先からの遅れが多い順" },
 ];
 
 function healthLabel(health: string) {
@@ -265,6 +281,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const setTargetPath = (path: string) => setComparison((current) => ({ ...current, targetPath: path }));
 
   const inventory = useMemo<WorktreeInventoryRow[]>(() => buildWorktreeInventory(project), [project]);
+  const pathsByUnpushedCommit = useMemo(() => worktreePathsByUnpushedCommit(inventory), [inventory]);
   const commitSubjects = useMemo(() => {
     const subjects = new Map<string, string>();
     project.branch_commits?.forEach(({ hash, subject }) => subjects.set(hash, subject));
@@ -541,7 +558,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
                   <div className="worktree-explorer-sync-facts">
                     <span><b>追跡先</b> {upstreamFactLabel(row)}</span>
                     <span><b>既定ブランチ</b> {defaultBranchFactLabel(lane, project.default_branch)}</span>
-                    <WorktreeUnpushedCommits lane={lane} commitSubjects={commitSubjects} />
+                    <WorktreeUnpushedCommits lane={lane} path={path} commitSubjects={commitSubjects} pathsByHash={pathsByUnpushedCommit} />
                   </div>
                 </div>
               </div>

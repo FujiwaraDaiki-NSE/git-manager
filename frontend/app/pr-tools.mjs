@@ -85,6 +85,7 @@ function normalizePullRequest(value) {
     source: value.source,
     target: value.target,
     commit_hash: value.commit_hash,
+    head_hash: value.head_hash,
     merged_at: value.merged_at,
   };
 }
@@ -378,11 +379,11 @@ export function openPullRequestSourceKey(isCrossRepository) {
 /**
  * @param {import("./types").OpenPullRequest[]} pulls
  * @param {{query: string, target: string, excludeDraft: boolean, review: string, ci: string,
- *   source: string, reviewer: string}} options
+ *   source: string, reviewer: string, withoutReviewRequests: boolean}} options
  */
-export function filterOpenPullRequests(pulls, { query, target, excludeDraft, review, ci, source, reviewer }) {
-  if ([query, target, excludeDraft, review, ci, source, reviewer].some((option) => option === undefined)) {
-    throw new TypeError("query, target, excludeDraft, review, ci, source, and reviewer must be provided explicitly");
+export function filterOpenPullRequests(pulls, { query, target, excludeDraft, review, ci, source, reviewer, withoutReviewRequests }) {
+  if ([query, target, excludeDraft, review, ci, source, reviewer, withoutReviewRequests].some((option) => option === undefined)) {
+    throw new TypeError("query, target, excludeDraft, review, ci, source, reviewer, and withoutReviewRequests must be provided explicitly");
   }
   const term = query.trim().toLowerCase();
   const reviewerTerm = reviewer.trim().toLowerCase();
@@ -392,6 +393,7 @@ export function filterOpenPullRequests(pulls, { query, target, excludeDraft, rev
     if (review !== "" && openPullRequestReviewKey(pr.reviewDecision) !== review) return false;
     if (ci !== "" && openPullRequestCiKey(pr.ciState) !== ci) return false;
     if (source !== "" && openPullRequestSourceKey(pr.isCrossRepository) !== source) return false;
+    if (withoutReviewRequests && (pr.reviewRequests?.complete !== true || pr.reviewRequests.reviewers.length !== 0)) return false;
     if (reviewerTerm !== "" && !pr.reviewRequests?.reviewers.some((name) => name.toLowerCase().includes(reviewerTerm))) return false;
     if (term === "") return true;
     const sourceRef = openPullRequestSource(pr);

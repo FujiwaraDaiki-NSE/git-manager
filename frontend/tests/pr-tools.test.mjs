@@ -35,6 +35,7 @@ function pr(number, overrides = {}) {
     source: `example:feature-${number}`,
     target: "example:main",
     commit_hash: `hash-${number}`,
+    head_hash: `head-${number}`,
     merged_at: "2026-09-30T00:00:00Z",
     ...overrides,
   };
@@ -53,18 +54,20 @@ test("collectMergedPullRequests deduplicates a PR attached to multiple branch ro
   });
 
   assert.deepEqual(result.map((item) => item.number), [12, 11]);
+  assert.equal(result[0].head_hash, "head-12");
   assert.equal(result.length, 2);
 });
 
 test("dedupe keeps the first record and preserves its nullable fields", () => {
   const result = dedupePullRequests([
-    pr(4, { commit_hash: null, merged_at: null }),
+    pr(4, { commit_hash: null, head_hash: null, merged_at: null }),
     pr(4, { source: null, commit_hash: "merge-4", merged_at: "2026-09-29T00:00:00Z" }),
   ]);
 
   assert.equal(result.length, 1);
   assert.equal(result[0].source, `example:feature-4`);
   assert.equal(result[0].commit_hash, null);
+  assert.equal(result[0].head_hash, null);
   assert.equal(result[0].merged_at, null);
 });
 
@@ -268,7 +271,7 @@ test("オープンPRのレビュー・CI条件を組み合わせて絞り込む"
     { ...ready, ciState: "ERROR" },
     { ...ready, ciState: "FAILURE" },
   ];
-  const options = { query: "", target: "main", excludeDraft: true, review: "REVIEW_REQUIRED", ci: "SUCCESS", source: "", reviewer: "" };
+  const options = { query: "", target: "main", excludeDraft: true, review: "REVIEW_REQUIRED", ci: "SUCCESS", source: "", reviewer: "", withoutReviewRequests: false };
   assert.deepEqual(filterOpenPullRequests(pulls, options), [ready]);
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, review: "none", ci: "none" }), [pulls[5]]);
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, ci: "FAILURE" }), [pulls[7], pulls[8]]);
@@ -280,10 +283,24 @@ test("オープンPRの作成元と取得済みレビュー依頼先で絞り込
   const fork = { headRepository: null, isCrossRepository: true, reviewRequests: { reviewers: ["Bob"], complete: false } };
   const unknown = { headRepository: "example/renamed", isCrossRepository: null, reviewRequests: null };
   const pulls = [same, fork, unknown];
-  const options = { query: "", target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "" };
+  const options = { query: "", target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "", withoutReviewRequests: false };
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, source: "same", reviewer: " ALICE " }), [same]);
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, source: "fork", reviewer: " BOB " }), [fork]);
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, source: "unknown" }), [unknown]);
+});
+
+test("レビュー依頼先なしは、依頼先をすべて確認できた空の一覧だけに一致する", () => {
+  const noRequests = { reviewDecision: "APPROVED", reviewRequests: { reviewers: [], complete: true } };
+  const pulls = [
+    noRequests,
+    { reviewRequests: { reviewers: ["alice"], complete: true } },
+    { reviewRequests: { reviewers: [], complete: false } },
+    { reviewRequests: null },
+    {},
+  ];
+  const options = { query: "", target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "", withoutReviewRequests: true };
+  assert.deepEqual(filterOpenPullRequests(pulls, options), [noRequests]);
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, withoutReviewRequests: false }), pulls);
 });
 
 test("オープンPRの更新日時を昇順・降順に並べ、未取得は末尾に置く", () => {

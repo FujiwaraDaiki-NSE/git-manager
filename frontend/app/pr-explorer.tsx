@@ -41,6 +41,7 @@ type PullRequestRecord = {
   source: string;
   target: string;
   commit_hash: string | null;
+  head_hash: string | null;
   merged_at: string | null;
 };
 
@@ -106,12 +107,13 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
   const [sourceFilter, setSourceFilter] = useState("");
   const [reviewer, setReviewer] = useState("");
   const [order, setOrder] = useState<"newest" | "oldest">("newest");
+  const [withoutReviewRequests, setWithoutReviewRequests] = useState(false);
   const searchParams = useSearchParams();
   const pulls = open?.status === "available" ? Array.from(new Map(open.pulls.map((pr) => [pr.number, pr])).values()) : [];
   const targets = [...new Set(pulls.map((pr) => pr.baseRefName))].sort();
   const trackingPending = trackedOnly && branchRows === null;
   let filtered = trackingPending ? null : filterOpenPullRequests(pulls, {
-    query, target, excludeDraft, review: reviewFilter, ci: ciFilter, source: sourceFilter, reviewer,
+    query, target, excludeDraft, review: reviewFilter, ci: ciFilter, source: sourceFilter, reviewer, withoutReviewRequests,
   });
   if (filtered !== null && trackedOnly && branchRows !== null) {
     const trackedNumbers = new Set<number>();
@@ -222,6 +224,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                   </label>
                   <label><input type="checkbox" checked={excludeDraft} onChange={(event) => setExcludeDraft(event.target.checked)} /> Draftを除く</label>
                   <label><input type="checkbox" checked={trackedOnly} disabled={branchRows === null && !trackedOnly} onChange={(event) => setTrackedOnly(event.target.checked)} /> ローカル追跡ブランチあり</label>
+                  <label><input type="checkbox" checked={withoutReviewRequests} onChange={(event) => setWithoutReviewRequests(event.target.checked)} /> レビュー依頼先なし</label>
                   <div className="pr-explorer-copy-urls">
                     {filtered !== null && filtered.length > 0
                       ? <CopyButton value={openPullRequestsToMarkdown(filtered)} label={openPullRequestCopyLabel} />
@@ -230,6 +233,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                 </div>
                 {branchRows === null && !trackingPending && <p className="pr-explorer-inline-note" role="status">ブランチ行が未取得のため、ローカル追跡ブランチの有無を判定できません。</p>}
                 {reviewer.trim() !== "" && incompleteReviewRequests && <p className="pr-explorer-inline-note" role="status">検索対象は取得済みのユーザー名です。チームへの依頼は「一部未取得」と表示します。</p>}
+                {withoutReviewRequests && incompleteReviewRequests && <p className="pr-explorer-inline-note" role="status">レビュー依頼先が未取得・一部未取得のPRは除外しています。</p>}
                 <p className="pr-explorer-inline-note" role="status">{filtered === null ? "追跡情報を確認中" : `${filtered.length} / ${result.pulls.length} 件表示`}</p>
                 {filtered === null ? null : filtered.length === 0 ? <p className="pr-explorer-inline-note">検索条件に一致するオープンPRはありません</p> : <ul className="pr-explorer-open-list pr-explorer-open-all">
                   {filtered.map((pr) => {
@@ -294,16 +298,33 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
 
 type OpenCommit = (hash: string) => void;
 
-function PullRequestCommit({ hash, onOpenCommit }: { hash: string | null; onOpenCommit: OpenCommit }) {
-  if (!hash) return <span className="pr-explorer-missing-hash">取り込み先コミット未取得</span>;
+function PullRequestCommit({ hash, kind, onOpenCommit }: { hash: string | null; kind: "merge" | "head"; onOpenCommit: OpenCommit }) {
+  const isMerge = kind === "merge";
+  const label = isMerge ? "取り込みコミット" : "提出側の先端";
+  if (!hash) return <span className="pr-explorer-missing-hash">{isMerge ? "取り込み先コミット未取得" : "提出側の先端未取得"}</span>;
   return <>
-    <code className="pr-explorer-merge-hash" title={`${hash} · PR取り込み後のコミット。Squash/Rebaseでは複数親のmerge commitとは限りません。`}>{hash}</code>
-    <CopyButton value={hash} label="取り込み先コミットをコピー" />
-    <button className="subtle-button" type="button" onClick={() => onOpenCommit(hash)}>取り込みコミットを開く</button>
+    <code className="pr-explorer-merge-hash" title={isMerge ? `${hash} · PR取り込み後のコミット。Squash/Rebaseでは複数親のmerge commitとは限りません。` : hash}>{hash}</code>
+    <CopyButton value={hash} label={isMerge ? "取り込み先コミットをコピー" : "提出側の先端をコピー"} />
+    <button className="subtle-button" type="button" onClick={() => onOpenCommit(hash)}>{`${label}を開く`}</button>
   </>;
 }
 
-function PullRequestCard({ record, onOpenCommit }: { record: PullRequestRecord; onOpenCommit: OpenCommit }) {
+type ComparisonSide = "base" | "target";
+type ComparisonSelection = Record<ComparisonSide, string | null>;
+type PullRequestComparison = {
+  selection: ComparisonSelection;
+  select: (side: ComparisonSide, url: string) => void;
+};
+
+function PullRequestComparisonButtons({ record, comparison }: { record: PullRequestRecord; comparison: PullRequestComparison }) {
+  if (!record.commit_hash) return <span className="pr-explorer-missing-hash">取り込み先コミット未取得のため比較できません</span>;
+  return <div className="pr-explorer-compare-controls">
+    <button className="subtle-button" type="button" aria-label={`PR #${record.number}を比較元にする`} aria-pressed={comparison.selection.base === record.url} onClick={() => comparison.select("base", record.url)}>比較元にする</button>
+    <button className="subtle-button" type="button" aria-label={`PR #${record.number}を比較先にする`} aria-pressed={comparison.selection.target === record.url} onClick={() => comparison.select("target", record.url)}>比較先にする</button>
+  </div>;
+}
+
+function PullRequestCard({ record, onOpenCommit, comparison }: { record: PullRequestRecord; onOpenCommit: OpenCommit; comparison: PullRequestComparison }) {
   const href = validHttpUrl(record.url);
   const date = record.merged_at && localCalendarDate(record.merged_at) !== null && !Number.isNaN(new Date(record.merged_at).getTime())
     ? new Date(record.merged_at).toISOString()
@@ -332,7 +353,9 @@ function PullRequestCard({ record, onOpenCommit }: { record: PullRequestRecord; 
           </div>
         </div>
         <footer className="pr-explorer-card-foot">
-          <PullRequestCommit hash={record.commit_hash} onOpenCommit={onOpenCommit} />
+          <div className="pr-explorer-commit-row"><PullRequestCommit hash={record.commit_hash} kind="merge" onOpenCommit={onOpenCommit} /></div>
+          <div className="pr-explorer-commit-row"><PullRequestCommit hash={record.head_hash} kind="head" onOpenCommit={onOpenCommit} /></div>
+          <PullRequestComparisonButtons record={record} comparison={comparison} />
           {!href && <span className="pr-explorer-missing-url">リンク未取得</span>}
         </footer>
       </article>
@@ -340,10 +363,11 @@ function PullRequestCard({ record, onOpenCommit }: { record: PullRequestRecord; 
   );
 }
 
-function PullRequestTimeline({ records, sort, onOpenCommit }: {
+function PullRequestTimeline({ records, sort, onOpenCommit, comparison }: {
   records: PullRequestRecord[];
   sort: PrSort;
   onOpenCommit: OpenCommit;
+  comparison: PullRequestComparison;
 }) {
   const groups = new Map<string | null, PullRequestRecord[]>();
   for (const record of records) {
@@ -363,20 +387,20 @@ function PullRequestTimeline({ records, sort, onOpenCommit }: {
           </h5>
         )}
         <ol className="pr-explorer-timeline">
-          {group.map((record) => <PullRequestCard key={record.url} record={record} onOpenCommit={onOpenCommit} />)}
+          {group.map((record) => <PullRequestCard key={record.url} record={record} onOpenCommit={onOpenCommit} comparison={comparison} />)}
         </ol>
       </div>
     ))}
   </div>;
 }
 
-function PullRequestTable({ records, onOpenCommit }: { records: PullRequestRecord[]; onOpenCommit: OpenCommit }) {
+function PullRequestTable({ records, onOpenCommit, comparison }: { records: PullRequestRecord[]; onOpenCommit: OpenCommit; comparison: PullRequestComparison }) {
   return (
     <ScrollShadow className="pr-explorer-table-scroll" label="横スクロールできる表">
       <table className="pr-explorer-table">
         <caption className="pr-explorer-visually-hidden">表示中のマージ済みPR</caption>
         <thead>
-          <tr><th scope="col">PR</th><th scope="col">マージ日</th><th scope="col">マージ元</th><th scope="col">マージ先</th><th scope="col" title="PR取り込み後のコミット。Squash/Rebaseでは複数親のmerge commitとは限りません。">取り込み先コミット</th></tr>
+          <tr><th scope="col">PR</th><th scope="col">マージ日</th><th scope="col">マージ元</th><th scope="col">マージ先</th><th scope="col" title="PR取り込み後のコミット。Squash/Rebaseでは複数親のmerge commitとは限りません。">取り込み先コミット</th><th scope="col">提出側の先端</th><th scope="col">取り込み後の比較</th></tr>
         </thead>
         <tbody>
           {records.map((record, index) => {
@@ -396,8 +420,10 @@ function PullRequestTable({ records, onOpenCommit }: { records: PullRequestRecor
                 <td><code title={record.source}>{record.source}</code></td>
                 <td><code title={record.target}>{record.target}</code></td>
                 <td className="pr-explorer-table-hash">
-                  <PullRequestCommit hash={record.commit_hash} onOpenCommit={onOpenCommit} />
+                  <PullRequestCommit hash={record.commit_hash} kind="merge" onOpenCommit={onOpenCommit} />
                 </td>
+                <td className="pr-explorer-table-hash"><PullRequestCommit hash={record.head_hash} kind="head" onOpenCommit={onOpenCommit} /></td>
+                <td><PullRequestComparisonButtons record={record} comparison={comparison} /></td>
               </tr>
             );
           })}
@@ -417,6 +443,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
   const [sort, setSort] = useState<PrSort>("newest");
   const [view, setView] = useState<PrView>("cards");
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
+  const [comparisonSelection, setComparisonSelection] = useState<ComparisonSelection>({ base: null, target: null });
   const commitDialog = useRef<HTMLDialogElement>(null);
   const model = useMemo(() => buildPullRequestExplorerData(project, {
     query,
@@ -432,6 +459,24 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
   const unavailableMessage = githubStatusMessage(githubStatus);
   const limitedCoverage = limitedMergedPullRequestCoverage(project.github);
   const hasActiveFilters = query.trim() !== "" || target !== "all" || source !== "all" || range !== "all" || startDate !== "" || endDate !== "" || sort !== "newest";
+  const comparison: PullRequestComparison = {
+    selection: comparisonSelection,
+    select: (side, url) => setComparisonSelection((current) => {
+      const other = side === "base" ? "target" : "base";
+      return {
+        ...current,
+        [side]: current[side] === url ? null : url,
+        [other]: current[other] === url ? null : current[other],
+      };
+    }),
+  };
+  const base = model.all.find((record: PullRequestRecord) => record.url === comparisonSelection.base);
+  const comparisonTarget = model.all.find((record: PullRequestRecord) => record.url === comparisonSelection.target);
+  const compareHref = base?.commit_hash && comparisonTarget?.commit_hash
+    ? buildInvestigationShareUrl(`/project?${new URLSearchParams({ path: project.main_path, tab: "info" })}#commit-compare`, "compare", {
+      base: base.commit_hash, target: comparisonTarget.commit_hash, mode: "direct",
+    })
+    : null;
 
   const openCommit: OpenCommit = (hash) => {
     setSelectedHash(hash);
@@ -557,10 +602,15 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
         </div>
       </div>
 
+      {model.all.length > 0 && <div className="pr-explorer-compare-controls pr-explorer-inline-note">
+        <span role="status">取り込み後の比較　比較元 {base ? `#${base.number}` : "未選択"} → 比較先 {comparisonTarget ? `#${comparisonTarget.number}` : "未選択"}</span>
+        {compareHref !== null && <a href={compareHref} target="_blank" rel="noreferrer">差分を開く <span aria-label="新しいタブで開く">↗</span></a>}
+      </div>}
+
       {!branchRowsAvailable ? null : model.filtered.length ? (
         view === "table"
-          ? <PullRequestTable records={model.filtered} onOpenCommit={openCommit} />
-          : <PullRequestTimeline records={model.filtered} sort={sort} onOpenCommit={openCommit} />
+          ? <PullRequestTable records={model.filtered} onOpenCommit={openCommit} comparison={comparison} />
+          : <PullRequestTimeline records={model.filtered} sort={sort} onOpenCommit={openCommit} comparison={comparison} />
       ) : githubStatus !== "available" ? (
         <div className="pr-explorer-empty" role="status">
           <strong>確認できるPR記録はありません</strong>
@@ -573,7 +623,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
       )}
       <dialog
         ref={commitDialog}
-        aria-label="取り込みコミット"
+        aria-label="コミット詳細"
         onClose={() => setSelectedHash(null)}
         style={{
           width: "min(960px, calc(100% - 2rem))",

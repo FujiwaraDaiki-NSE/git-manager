@@ -25,6 +25,8 @@ import {
   timelineHistoryDetails,
   timelineLifecycleActions,
   timelinePreviousStatuses,
+  timelineSessionIntervals,
+  timelineStatusComparisons,
   sortTimelineHistory,
 } from "../app/agent-timeline-investigation-tools.mjs";
 
@@ -137,7 +139,7 @@ test("history rows show the saved worktree name and expand to its full path when
   const withoutWorktree = { ...event("missing", timestamp), worktree: null };
   const html = renderToStaticMarkup(createElement(HistoryList, {
     events: [linked, withoutWorktree], projectById: new Map(), repos: null,
-    decisionChanges: new Map(), previousStatuses: new Map(),
+    decisionChanges: new Map(), previousStatuses: new Map(), previousReports: new Map(),
   }));
   const rows = [...html.matchAll(/<li class="agent-timeline-history-row[^]*?<\/li>/g)].map(([row]) => row);
   assert.match(rows[0], /<details class="agent-timeline-history-worktree"><summary>worktree <code>feature one<\/code><\/summary><code>\/worktrees\/feature one<\/code><\/details>/);
@@ -155,7 +157,7 @@ test("displayed history groups local days across pages and preserves the exporte
   const olderPage = event("afternoon", new Date(2026, 9, 1, 17).toISOString(), { summary: "afternoon report" });
   const render = (events, sort) => {
     const { filtered } = timelineHistoryDetails(events, filters({ sort, query: "report" }), projectById);
-    const html = renderToStaticMarkup(createElement(HistoryList, { events: filtered, projectById, decisionChanges: timelineDecisionChanges(events), previousStatuses: timelinePreviousStatuses(events) }));
+    const html = renderToStaticMarkup(createElement(HistoryList, { events: filtered, projectById, decisionChanges: timelineDecisionChanges(events), ...timelineStatusComparisons(events) }));
     return {
       days: Array.from(html.matchAll(/<details open=""><summary[^>]*><time dateTime="([^"]+)">[^<]+<\/time> <span>· (\d+)件<\/span><\/summary>/g),
         ([, date, count]) => [date, Number(count)]),
@@ -213,7 +215,7 @@ test("decision comparison uses the previous loaded status of the same project an
   for (const sort of [TIMELINE_SORT_NEWEST, TIMELINE_SORT_OLDEST]) {
     const { filtered } = timelineHistoryDetails(events, filters({ query: "の報告", sort }), projectById);
     assert.deepEqual(filtered, sort === TIMELINE_SORT_NEWEST ? [cleared, updated] : [updated, cleared]);
-    const html = renderToStaticMarkup(createElement(HistoryList, { events: filtered, projectById, decisionChanges, previousStatuses: timelinePreviousStatuses(events) }));
+    const html = renderToStaticMarkup(createElement(HistoryList, { events: filtered, projectById, decisionChanges, ...timelineStatusComparisons(events) }));
     assert.equal((html.match(/前回の報告と比較/g) ?? []).length, 2);
     assert.match(html, /<strong>選択肢<\/strong><dl><dt>前回<\/dt><dd><ul><li>保留<\/li><\/ul><\/dd><dt>今回<\/dt><dd><ul><li>続行<\/li><li>中断<\/li>/);
     assert.match(html, /<dt>今回<\/dt><dd>判断依頼なし<\/dd>/);
@@ -252,6 +254,11 @@ test("history shows explicit status changes within each project and branch, incl
   const events = [...page, older];
   assert.equal(timelinePreviousStatuses(page).size, 0);
   assert.deepEqual([...timelinePreviousStatuses(events)], [["waiting", "implementing"]]);
+  assert.equal(timelineStatusComparisons(page).previousReports.has("waiting"), false);
+  assert.deepEqual(
+    [...timelineStatusComparisons(events).previousReports].map(([id, previous]) => [id, previous.event_id]),
+    [["waiting", "older"], ["question-update", "waiting"]],
+  );
 
   const { HistoryList } = loadTimeline();
   const projectById = new Map();
@@ -261,7 +268,7 @@ test("history shows explicit status changes within each project and branch, incl
   }), projectById);
   const html = renderToStaticMarkup(createElement(HistoryList, {
     events: filtered, projectById, decisionChanges: timelineDecisionChanges(events),
-    previousStatuses: timelinePreviousStatuses(events),
+    ...timelineStatusComparisons(events),
   }));
   assert.equal((html.match(/実装中 → 入力待ち/g) ?? []).length, 1);
   assert.match(html, /class="agent-timeline-status">入力待ち<\/span>/);
@@ -280,6 +287,31 @@ test("detached status changes require the same reported worktree", () => {
     detached("second-b", 6, "reviewing", "/workspace/b"),
   ];
   assert.deepEqual([...timelinePreviousStatuses(events)], [["second-a", "implementing"], ["second-b", "blocked"]]);
+});
+
+test("session intervals pair loaded hooks once within the project and task", () => {
+  const hook = (id, time, action, project_id = projectA.id, task_id = "session-a") => ({
+    ...event(id, `2026-11-27T${time}+09:00`, { kind: TIMELINE_KIND_LIFECYCLE, action, project_id }),
+    task_id,
+  });
+  const events = [
+    hook("second-end", "08:25:00", "session_end"),
+    hook("end", "08:21:11", "session_end"),
+    hook("start", "08:13:06", "session_start"),
+    hook("other-task", "08:14:00", "session_end", projectA.id, "session-b"),
+    hook("other-project", "08:15:00", "session_end", projectB.id),
+    hook("interrupted-start", "08:10:00", "session_start"),
+    hook("last-start", "08:30:00", "session_start"),
+  ];
+  const intervals = timelineSessionIntervals(events, { projectId: projectA.id, taskId: "session-a" });
+  assert.deepEqual(intervals.map(({ start, end, seconds }) => [
+    start === null ? null : start.event_id, end === null ? null : end.event_id, seconds,
+  ]), [
+    ["interrupted-start", null, null],
+    ["start", "end", 485],
+    [null, "second-end", null],
+    ["last-start", null, null],
+  ]);
 });
 
 test("search covers project, branch, summary, and worktree while project selection stays exact", () => {

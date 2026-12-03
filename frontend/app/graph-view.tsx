@@ -604,9 +604,18 @@ export function GraphView({
   );
   const [showFirstParent, setShowFirstParent] = useState(false);
   const [shaQuery, setShaQuery] = useState("");
-  const [showShaResults, setShowShaResults] = useState(false);
+  const [subjectQuery, setSubjectQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<"sha" | "subject" | null>(null);
+  const [previousHash, setPreviousHash] = useState<string | null>(null);
   const shaPrefix = shaQuery.trim().toLowerCase();
   const shaMatches = shaPrefix ? rows.filter((row) => row.hash.startsWith(shaPrefix)) : [];
+  const subjectTerm = subjectQuery.trim().toLowerCase();
+  const matches = searchResults === "subject"
+    ? rows.filter((row) => row.subject.toLowerCase().includes(subjectTerm))
+    : shaMatches;
+  const searchLabel = searchResults === "subject" ? "件名" : "SHA";
+  const selectedRow = rows.find((row) => row.hash === selectedHash);
+  const previousRow = rows.find((row) => row.hash === previousHash);
   const history = useMemo(() => showFirstParent ? firstParentHistory(rows) : null, [rows, showFirstParent]);
   useEffect(() => {
     setActiveKey((current) => {
@@ -631,9 +640,13 @@ export function GraphView({
     select(row.hash, false);
     document.getElementById(rowId(row))?.focus();
   };
-  const jumpToSha = (row: GraphRow) => {
-    setShowShaResults(false);
+  const jumpToRow = (row: GraphRow) => {
+    if (row.hash !== selectedHash) setPreviousHash(selectedRow ? selectedRow.hash : null);
     selectAndFocus(row);
+  };
+  const jumpToSearchResult = (row: GraphRow) => {
+    setSearchResults(null);
+    jumpToRow(row);
   };
   const selectVirtual = () => {
     setActiveKey(virtualKey);
@@ -662,7 +675,6 @@ export function GraphView({
   };
   const classes = ["graph-view", className].filter(Boolean).join(" ");
   const headIndex = virtualNode ? rows.findIndex((row) => row.is_head) : -1;
-  const selectedRow = rows.find((row) => row.hash === selectedHash);
   const children = selectedRow ? rows.filter((row) => row.parents.includes(selectedRow.hash)) : [];
 
   const graphRows = (
@@ -717,11 +729,11 @@ export function GraphView({
       </div>
       {onSelect && (
         <>
-          <form className="graph-sha-jump" onSubmit={(event) => {
+          <form className="graph-commit-search" onSubmit={(event) => {
             event.preventDefault();
             if (!shaPrefix) return;
-            if (shaMatches.length === 1) jumpToSha(shaMatches[0]);
-            else setShowShaResults(true);
+            if (shaMatches.length === 1) jumpToSearchResult(shaMatches[0]);
+            else setSearchResults("sha");
           }}>
             <label>
               コミットSHA
@@ -730,7 +742,7 @@ export function GraphView({
                 value={shaQuery}
                 onChange={(event) => {
                   setShaQuery(event.target.value);
-                  setShowShaResults(false);
+                  if (searchResults === "sha") setSearchResults(null);
                 }}
                 placeholder="完全SHAまたは先頭部分"
                 autoComplete="off"
@@ -739,17 +751,38 @@ export function GraphView({
             </label>
             <button className="copy" type="submit" disabled={!shaPrefix}>移動</button>
           </form>
-          {showShaResults && (
+          <form className="graph-commit-search" onSubmit={(event) => {
+            event.preventDefault();
+            if (subjectTerm) setSearchResults("subject");
+          }}>
+            <label>
+              コミット件名
+              <input
+                type="search"
+                value={subjectQuery}
+                onChange={(event) => {
+                  setSubjectQuery(event.target.value);
+                  if (searchResults === "subject") setSearchResults(null);
+                }}
+                placeholder="件名の一部・PR番号"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <button className="copy" type="submit" disabled={!subjectTerm}>検索</button>
+            <span className="graph-search-count">取得済みの {rows.length} 件が対象</span>
+          </form>
+          {searchResults !== null && (
             <>
-              <p role="status">{shaMatches.length === 0
-                ? `一致するSHAは現在の取得範囲（${rows.length}件）にありません。`
-                : `${shaMatches.length}件が一致しました。移動先を選んでください。`}</p>
-              {shaMatches.length > 0 && (
-                <ul className="graph-sha-matches" aria-label="SHAの移動先候補">
-                  {shaMatches.map((row) => (
+              <p role="status">{matches.length === 0
+                ? `一致する${searchLabel}は現在の取得範囲（${rows.length}件）にありません。`
+                : `${matches.length}件が一致しました。移動先を選んでください。`}</p>
+              {matches.length > 0 && (
+                <ul className="graph-search-matches" aria-label={`${searchLabel}の移動先候補`}>
+                  {matches.map((row) => (
                     <li key={row.hash}>
-                      <button className="copy" type="button" onClick={() => jumpToSha(row)}>
-                        <code>{row.hash}</code> {row.subject}
+                      <button className="copy" type="button" onClick={() => jumpToSearchResult(row)}>
+                        <code>{searchResults === "sha" ? row.hash : row.short}</code> {row.subject}
                       </button>
                     </li>
                   ))}
@@ -760,8 +793,24 @@ export function GraphView({
         </>
       )}
       {graphRows}
+      {onSelect && (
+        <div className="commit-meta">
+          <button
+            className="copy"
+            type="button"
+            disabled={!previousRow || previousRow.hash === selectedHash}
+            onClick={() => {
+              if (!previousRow) return;
+              setPreviousHash(null);
+              selectAndFocus(previousRow);
+            }}
+          >
+            直前の選択へ戻る
+          </button>
+        </div>
+      )}
       {onSelect && selectedRow && selectedRow.parents.length > 0 && (
-        <div className="commit-meta" role="group" aria-label="親コミットへ移動">
+        <div className="commit-meta graph-parent-navigation" role="group" aria-label="親コミットへ移動">
           {selectedRow.parents.map((hash, index) => {
             const parent = rows.find((row) => row.hash === hash);
             const label = `第${index + 1}親（${hash.slice(0, 7)}）`;
@@ -771,9 +820,9 @@ export function GraphView({
                 key={key}
                 className="copy"
                 type="button"
-                onClick={() => selectAndFocus(parent)}
+                onClick={() => jumpToRow(parent)}
               >
-                {label}へ移動
+                {label}{parent.subject} へ移動
               </button>
             ) : (
               <span key={key}>{label}は表示範囲外です</span>
@@ -788,7 +837,7 @@ export function GraphView({
               key={child.hash}
               className="copy"
               type="button"
-              onClick={() => selectAndFocus(child)}
+              onClick={() => jumpToRow(child)}
             >
               子（{child.short}）{child.subject} へ移動
             </button>
