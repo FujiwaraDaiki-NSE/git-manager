@@ -1,9 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import CommitFiles from "./commit-files";
 import CopyButton from "./copy-button";
 import PatchView from "./patch-view";
+import { updateProjectUrl } from "./project-flow.mjs";
+import { useRepoStream } from "./repo-stream";
+import { shellQuote } from "./status-file-tools.mjs";
 import type { CommitDetail } from "./types";
 import {
   buildContainmentCompareUrl,
@@ -11,6 +15,7 @@ import {
   buildContainmentJson,
   buildContainmentRefMapping,
   buildContainmentRefMarkdown,
+  compareContainmentRefs,
   containmentRefNavigation,
   containmentRefDisplayName,
   containmentRemoteNamespaces,
@@ -24,6 +29,7 @@ import {
   groupContainmentRefs,
   isContainmentHash,
   isValidContainmentRevision,
+  matchContainmentCheckouts,
   sortContainmentRefs,
 } from "./commit-containment-tools.mjs";
 import "./commit-containment.css";
@@ -84,6 +90,18 @@ async function responseError(response: Response) {
   return `HTTP ${response.status}`;
 }
 
+async function fetchContainment(path: string, revision: string, signal: AbortSignal) {
+  const response = await fetch(`/api/repo/containment?${containmentRequestQuery(path, revision)}`, {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw new Error(await responseError(response));
+  const inventory = normalizeInventory(await response.json());
+  if (inventory === null) throw new Error("参照一覧の形式が不正です。");
+  if (inventory.revision !== revision) throw new Error("取得結果のrevisionが入力値と異なります。");
+  return inventory;
+}
+
 function exactDate(value: number) {
   const date = new Date(value * 1000);
   return Number.isNaN(date.getTime()) ? "観測日時未取得" : date.toLocaleString("ja-JP");
@@ -105,6 +123,74 @@ function downloadFile(content: string, name: string, mime: string) {
   anchor.download = name;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function CheckoutLinks({ paths }: { paths: string[] }) {
+  return paths.map((path) => (
+    <Link
+      key={path}
+      className="table-action commit-containment-checkout-link"
+      href={updateProjectUrl(window.location.href, { gitPath: path, gitTab: "status" })}
+      prefetch={false}
+      scroll={false}
+    >
+      Git 詳細を開く <code>{path}</code>
+    </Link>
+  ));
+}
+
+function ComparisonGroup({ label, rows, checkouts }: {
+  label: string;
+  rows: ContainmentRef[][];
+  checkouts: Map<ContainmentRef, string[]>;
+}) {
+  const [open, setOpen] = useState(false);
+  if (rows.length === 0) return <p className="commit-containment-empty">{label}（0件）</p>;
+  return (
+    <details className="commit-containment-comparison-group" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{label}（{rows.length}件）</summary>
+      {open && <ul className="commit-containment-comparison-refs">
+        {rows.map((items) => (
+          <li key={items[0].ref}>
+            <code>{items[0].ref}</code>
+            <CheckoutLinks paths={[...new Set(items.flatMap((item) => checkouts.get(item) ?? []))]} />
+          </li>
+        ))}
+      </ul>}
+    </details>
+  );
+}
+
+function ContainmentComparison({ first, second, checkouts }: {
+  first: ContainmentInventory;
+  second: ContainmentInventory;
+  checkouts: Map<ContainmentRef, string[]>;
+}) {
+  const groups = useMemo(() => compareContainmentRefs(first, second), [first, second]);
+  return (
+    <section className="commit-containment-comparison" aria-label="2つのコミットの含有参照">
+      <h4>2つのコミットの含有参照</h4>
+      {(first.truncated || second.truncated) && <p className="commit-containment-note">件数は取得できた参照の範囲です。</p>}
+      <div className="commit-containment-coverage">
+        {([["A", first], ["B", second]] as const).map(([label, snapshot]) => (
+          <span key={label}>
+            {label} <code>{snapshot.pinned_hash}</code>
+            {" · "}<time dateTime={dateTimeValue(snapshot.observed_at)}>観測 {exactDate(snapshot.observed_at)}</time>
+            {snapshot.truncated && <span className="commit-containment-truncated"> · 取得上限に到達</span>}
+            {snapshot.command && <CopyButton
+              value={snapshot.command.replace(/(?<= )--format=%\S+/, shellQuote)}
+              label={`${label}の含有参照の確認コマンドをコピー`}
+            />}
+          </span>
+        ))}
+      </div>
+      <ComparisonGroup label="両方を含む" rows={groups.both} checkouts={checkouts} />
+      <ComparisonGroup label="A だけを含む" rows={groups.firstOnly} checkouts={checkouts} />
+      <ComparisonGroup label="B だけを含む" rows={groups.secondOnly} checkouts={checkouts} />
+      {groups.secondUnknown.length > 0 && <ComparisonGroup label="A を含む・B は取得範囲外の可能性あり" rows={groups.secondUnknown} checkouts={checkouts} />}
+      {groups.firstUnknown.length > 0 && <ComparisonGroup label="B を含む・A は取得範囲外の可能性あり" rows={groups.firstUnknown} checkouts={checkouts} />}
+    </section>
+  );
 }
 
 function CommitDetailPane({ path, snapshotKey, item }: { path: string; snapshotKey: string; item: ContainmentRef }) {
@@ -181,8 +267,10 @@ function CommitDetailPane({ path, snapshotKey, item }: { path: string; snapshotK
 export type CommitContainmentProps = { path: string; initialRevision: string | null };
 
 export default function CommitContainment({ path, initialRevision }: CommitContainmentProps) {
+  const { repos, reposLoading, connected } = useRepoStream();
   const defaults = useMemo(() => defaultCommitContainment({ path, initialRevision }), [path, initialRevision]);
   const [revision, setRevision] = useState(defaults.revision);
+  const [comparisonRevision, setComparisonRevision] = useState("");
   const [query, setQuery] = useState(defaults.query);
   const [type, setType] = useState<FilterType>(defaults.type as FilterType);
   const [remote, setRemote] = useState<string | null>(null);
@@ -190,6 +278,7 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
   const [order, setOrder] = useState<RefOrder>("git");
   const [grouped, setGrouped] = useState(false);
   const [inventory, setInventory] = useState<ContainmentInventory | null>(null);
+  const [comparisonInventory, setComparisonInventory] = useState<ContainmentInventory | null>(null);
   const [selectedRef, setSelectedRef] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -204,6 +293,7 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
     requestKeyRef.current = null;
     requestSequenceRef.current += 1;
     setRevision(defaults.revision);
+    setComparisonRevision("");
     setQuery(defaults.query);
     setType(defaults.type as FilterType);
     setRemote(null);
@@ -211,6 +301,7 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
     setOrder("git");
     setGrouped(false);
     setInventory(null);
+    setComparisonInventory(null);
     setSelectedRef(null);
     setState("idle");
     setError(null);
@@ -222,6 +313,11 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
     const refs = filterContainmentRefs(inventory.refs, query, type, tipOnly ? inventory.pinned_hash : null) as ContainmentRef[];
     return sortContainmentRefs(filterContainmentRemoteRefs(refs, remote), order);
   }, [inventory, order, query, remote, tipOnly, type]);
+  const checkouts = useMemo(() => {
+    if (inventory === null || reposLoading || !connected) return new Map<ContainmentRef, string[]>();
+    const refs = comparisonInventory === null ? inventory.refs : [...inventory.refs, ...comparisonInventory.refs];
+    return matchContainmentCheckouts(repos, path, refs);
+  }, [comparisonInventory, connected, inventory, path, repos, reposLoading]);
   const groups = useMemo(() => groupContainmentRefs(filtered), [filtered]);
   const displayed = useMemo(() => grouped ? groups.flatMap((group) => group.refs) : filtered, [filtered, grouped, groups]);
   const remoteNamespaces = useMemo(
@@ -250,10 +346,10 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
     requestSequenceRef.current += 1;
   }, []);
 
-  const handleRevisionChange = useCallback((value: string) => {
+  const clearResults = useCallback(() => {
     invalidate();
-    setRevision(value);
     setInventory(null);
+    setComparisonInventory(null);
     setSelectedRef(null);
     setState("idle");
     setError(null);
@@ -263,45 +359,44 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
   const run = useCallback(async () => {
     invalidate();
     const normalized = revision.trim();
+    const comparison = comparisonRevision.trim();
     const sequence = requestSequenceRef.current;
-    if (!isValidContainmentRevision(normalized)) {
+    if (!isValidContainmentRevision(normalized) || (comparison !== "" && !isValidContainmentRevision(comparison))) {
       setInventory(null);
+      setComparisonInventory(null);
       setSelectedRef(null);
       setError("HEAD、完全なコミットハッシュ、またはGit refを明示的に指定してください。式やオプションは指定できません。");
       setState("error");
       return;
     }
-    const requestKey = JSON.stringify([path, normalized, sequence]);
+    const requestKey = JSON.stringify([path, normalized, comparison, sequence]);
     requestKeyRef.current = requestKey;
     const controller = new AbortController();
     controllerRef.current = controller;
     setState("loading");
     setError(null);
     setInventory(null);
+    setComparisonInventory(null);
     setSelectedRef(null);
     setExportStatus("");
     try {
-      const response = await fetch(`/api/repo/containment?${containmentRequestQuery(path, normalized)}`, {
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-      const value = normalizeInventory(await response.json());
-      if (requestKeyRef.current !== requestKey || value === null) {
-        if (requestKeyRef.current === requestKey && value === null) throw new Error("参照一覧の形式が不正です。");
-        return;
-      }
-      if (value.revision !== normalized) throw new Error("取得結果のrevisionが入力値と異なります。");
-      setInventory(value);
+      const [first, second] = await Promise.all([
+        fetchContainment(path, normalized, controller.signal),
+        comparison === "" ? null : fetchContainment(path, comparison, controller.signal),
+      ]);
+      if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;
+      setInventory(first);
+      setComparisonInventory(second);
       setState("ready");
     } catch (caught: unknown) {
       if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;
       setError(caught instanceof Error ? caught.message : "参照一覧を取得できませんでした。");
       setState("error");
+      controller.abort();
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
     }
-  }, [invalidate, path, revision]);
+  }, [comparisonRevision, invalidate, path, revision]);
 
   useEffect(() => () => {
     controllerRef.current?.abort();
@@ -333,7 +428,9 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
     void run();
   }, [run, state]);
 
-  const canRun = isValidContainmentRevision(revision.trim()) && state !== "loading";
+  const comparing = comparisonRevision.trim() !== "";
+  const invalidComparison = comparing && !isValidContainmentRevision(comparisonRevision.trim());
+  const canRun = isValidContainmentRevision(revision.trim()) && !invalidComparison && state !== "loading";
   const compareHref = (item: ContainmentRef) => {
     if (typeof window === "undefined" || inventory === null) return null;
     try {
@@ -357,29 +454,43 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
 
         <div className="commit-containment-run" role="group" aria-label="コミット含有参照の取得対象">
           <label>
-            <span>調べるコミット（必須）</span>
+            <span>調べるコミット A（必須）</span>
             <input
               type="text"
               value={revision}
-              onChange={(event) => handleRevisionChange(event.target.value)}
+              onChange={(event) => { setRevision(event.target.value); clearResults(); }}
               placeholder="HEAD または完全なコミットハッシュ"
               aria-label="コミット含有参照を調べるrevision"
               aria-invalid={revision !== "" && !isValidContainmentRevision(revision.trim())}
               autoComplete="off"
             />
           </label>
+          <label>
+            <span>比較するコミット B（任意）</span>
+            <input
+              className="commit-containment-comparison-input"
+              type="text"
+              value={comparisonRevision}
+              onChange={(event) => { setComparisonRevision(event.target.value); clearResults(); }}
+              placeholder="HEAD または完全なコミットハッシュ"
+              aria-invalid={invalidComparison}
+              autoComplete="off"
+            />
+          </label>
           <button type="button" className="commit-containment-run-button" onClick={() => void run()} disabled={!canRun}>
-            {state === "loading" ? "取得中…" : "このコミットを調査"}
+            {state === "loading" ? "取得中…" : comparing ? "2つのコミットを比較" : "このコミットを調査"}
           </button>
         </div>
 
-        {state === "idle" && inventory === null && <p className="commit-containment-empty" role="status">コミットを明示して「このコミットを調査」を押すまで、Gitには問い合わせません。</p>}
+        {state === "idle" && inventory === null && <p className="commit-containment-empty" role="status">「{comparing ? "2つのコミットを比較" : "このコミットを調査"}」を押すと、指定したコミットを履歴に含むブランチやタグを取得します。</p>}
         {state === "loading" && <p className="commit-containment-state" role="status">含有する参照を読み込んでいます…</p>}
         {error && <p className="commit-containment-error" role="alert">{error}<button className="subtle-button" type="button" onClick={retry} disabled={!canRun}>再試行</button></p>}
 
         {inventory && (
           <>
+            {comparisonInventory && <ContainmentComparison first={inventory} second={comparisonInventory} checkouts={checkouts} />}
             <div className="commit-containment-tools">
+              {comparisonInventory && <strong>コミット A の参照一覧</strong>}
               <label className="commit-containment-search"><span>取得済み参照を検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ref名・表示名" aria-label="取得済み参照を検索" /></label>
               <label><span>参照の種類</span><select aria-label="参照の種類で絞り込み" value={type} onChange={(event) => setType(event.target.value as FilterType)}>{CONTAINMENT_TYPES.map((item) => <option key={item} value={item}>{containmentTypeLabel(item)}</option>)}</select></label>
               <label><span>remote名前空間</span><select aria-label="remote名前空間で絞り込み" value={remote === null ? "" : remote} onChange={(event) => setRemote(event.target.value === "" ? null : event.target.value)}><option value="">絞り込まない</option>{remoteNamespaces.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
@@ -411,7 +522,7 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
               {navigation.position === null && navigation.first !== null && <button className="subtle-button" type="button" onClick={() => { if (navigation.first !== null) setSelectedRef(navigation.first); }}>一覧の先頭の参照を表示</button>}
             </div>}
             {inventory.refs.length === 0 ? (
-              <p className="commit-containment-empty" role="status">このコミットを含む参照はありません。</p>
+              <p className="commit-containment-empty" role="status">{inventory.truncated ? "取得範囲内でこのコミットを含む参照は見つかりませんでした。" : "このコミットを含む参照はありません。"}</p>
             ) : filtered.length === 0 ? (
               <p className="commit-containment-empty" role="status">取得済みの参照に一致するものはありません。</p>
             ) : (
@@ -428,7 +539,7 @@ export default function CommitContainment({ path, initialRevision }: CommitConta
                       <td className="commit-containment-ref"><strong>{containmentRefDisplayName(item.ref)}</strong><code>{item.ref}</code></td>
                       <td className="commit-containment-hash"><code title={item.object_hash}>{shortHash(item.object_hash)}</code><CopyButton value={item.object_hash} label="ref object hashをコピー" /></td>
                       <td className="commit-containment-hash"><code title={item.peeled_commit}>{shortHash(item.peeled_commit)}</code><CopyButton value={item.peeled_commit} label="固定先コミットIDをコピー" /></td>
-                      <td className="commit-containment-actions"><button className="table-action" type="button" onClick={() => setSelectedRef(selectedRow ? null : item.ref)}>{selectedRow ? "表示中" : "コミットを表示"}</button>{href && <a className="table-action" href={href}>比較条件を入力</a>}</td>
+                      <td className="commit-containment-actions"><button className="table-action" type="button" onClick={() => setSelectedRef(selectedRow ? null : item.ref)}>{selectedRow ? "表示中" : "コミットを表示"}</button>{href && <a className="table-action" href={href}>比較条件を入力</a>}<CheckoutLinks paths={checkouts.get(item) ?? []} /></td>
                     </tr>;
                   })}</tbody>)}
                 </table>

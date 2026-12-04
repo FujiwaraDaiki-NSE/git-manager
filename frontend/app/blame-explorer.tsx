@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CommitFiles from "./commit-files";
 import CopyButton from "./copy-button";
+import { buildComparisonQuery } from "./commit-compare-tools.mjs";
 import PatchView from "./patch-view";
 import RepositoryFileSource from "./repository-file-source";
 import { repositoryFileLineContext, repositoryFileQuery } from "./repository-files-tools.mjs";
@@ -23,9 +24,12 @@ import {
 import {
   BLAME_LINE_ORDER_CURRENT,
   blameCommitSummary,
+  blameIntroductionPatch,
   blameJson,
   blameRawLineContent,
   blameRawLineContentIsNonContiguous,
+  blameReproductionCommand,
+  blameSourcePaths,
   filterBlameInvestigationLines,
   groupBlameLines,
   orderBlameLines,
@@ -56,6 +60,7 @@ type BlameResponse = {
 };
 
 type LoadState = "idle" | "loading" | "ready" | "error";
+const EMPTY_BLAME_LINES: BlameLine[] = [];
 
 export type BlameTarget = { revision: string; file: string; start: number; end: number };
 
@@ -234,10 +239,63 @@ function BlameOriginalSource({ path, target, onClose }: { path: string; target: 
   </dialog>;
 }
 
-function BlameRows({ lines, onCommit, onSource }: {
+type IntroductionTarget = { previous: NonNullable<BlameLine["previous"]>; line: BlameLine };
+type IntroductionPatch =
+  | { state: "loading" }
+  | { state: "error"; message: string }
+  | { state: "ready"; patch: string | null; complete: boolean };
+
+function BlameIntroduction({ path, target, onClose }: { path: string; target: IntroductionTarget; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [diff, setDiff] = useState<IntroductionPatch>({ state: "loading" });
+  const { previous, line } = target;
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = buildComparisonQuery(path, previous.commit, line.commit, "direct");
+    void fetch(`/api/repo/compare?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json() as {
+        mode: string; comparison_base: string; target: string; patch: string; patch_truncated: boolean;
+      };
+      if (result.mode !== "direct" || result.comparison_base !== previous.commit || result.target !== line.commit) {
+        throw new Error("比較結果のコミットが一致しません。");
+      }
+      if (controller.signal.aborted) return;
+      setDiff({ state: "ready", ...blameIntroductionPatch(result.patch, result.patch_truncated, previous.path, line.path) });
+    }).catch((caught: unknown) => {
+      if (!controller.signal.aborted) setDiff({ state: "error", message: caught instanceof Error ? caught.message : "不明なエラー" });
+    });
+    return () => controller.abort();
+  }, [line, path, previous]);
+
+  return <dialog ref={dialog} className="blame-introduction" aria-labelledby="blame-introduction-title" onClose={onClose}>
+    <div className="blame-original-source-heading">
+      <h4 id="blame-introduction-title">行の導入差分</h4>
+      <button type="button" className="subtle-button" onClick={() => dialog.current?.close()} autoFocus>閉じる</button>
+    </div>
+    <p>表示 {line.final_line}行目 · <code>git diff</code> で変更直前と変更元を比較</p>
+    <p><code title={previous.commit}>{shortHash(previous.commit)} {previous.path}</code> → <code title={line.commit}>{shortHash(line.commit)} {line.path}</code></p>
+    {diff.state === "loading" && <p role="status">差分を取得中…</p>}
+    {diff.state === "error" && <p className="blame-error" role="alert">差分を取得できませんでした。（{diff.message}）</p>}
+    {diff.state === "ready" && (diff.patch === null
+      ? <p role="status">{diff.complete ? "比較結果に対象パスの差分がありません。" : "差分の一部が省略されたため、取得範囲に対象パスの差分が見つかりません。"}</p>
+      : <>
+        {!diff.complete && <p className="blame-note" role="status">対象ファイルの差分は途中まで取得されています。</p>}
+        <PatchView patch={diff.patch} patchComplete={diff.complete} />
+      </>)}
+  </dialog>;
+}
+
+function BlameRows({ lines, onCommit, onSource, onIntroduction }: {
   lines: BlameLine[];
   onCommit: (commit: string) => void;
   onSource: (target: SourceTarget, trigger: HTMLButtonElement) => void;
+  onIntroduction: (target: IntroductionTarget, trigger: HTMLButtonElement) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const first = lines[0];
@@ -261,7 +319,10 @@ function BlameRows({ lines, onCommit, onSource }: {
         <td><div className="blame-row-actions">
           <button type="button" className="table-action" onClick={() => onCommit(line.commit)} aria-label={`${shortHash(line.commit)} のコミット詳細を表示`}>コミットを表示</button>
           <button type="button" className="table-action" aria-haspopup="dialog" onClick={(event) => onSource({ commit: line.commit, path: line.path, lineNumber: line.original_line }, event.currentTarget)}>当時の原文</button>
-          {previous?.commit && previous.path && <button type="button" className="table-action" aria-haspopup="dialog" onClick={(event) => onSource({ ...previous, lineNumber: null }, event.currentTarget)}>変更直前の原文</button>}
+          {previous?.commit && previous.path && <>
+            <button type="button" className="table-action" aria-haspopup="dialog" onClick={(event) => onSource({ ...previous, lineNumber: null }, event.currentTarget)}>変更直前の原文</button>
+            <button type="button" className="table-action blame-introduction-button" aria-haspopup="dialog" onClick={(event) => onIntroduction({ previous, line }, event.currentTarget)}>行の導入差分を表示</button>
+          </>}
         </div></td>
       </tr>;
     })}
@@ -281,14 +342,16 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
   const [subsetStart, setSubsetStart] = useState("");
   const [subsetEnd, setSubsetEnd] = useState("");
   const [lineOrder, setLineOrder] = useState(BLAME_LINE_ORDER_CURRENT);
-  const [lines, setLines] = useState<BlameLine[]>([]);
-  const [pinnedHash, setPinnedHash] = useState<string | null>(null);
-  const [range, setRange] = useState<{ start: number; end: number } | null>(null);
+  const [result, setResult] = useState<(BlameResponse & { reproductionCommand: string }) | null>(null);
+  const lines = result === null ? EMPTY_BLAME_LINES : result.lines;
+  const [sourcePathFilter, setSourcePathFilter] = useState<string | null>(null);
+  const [sourcePathsOpen, setSourcePathsOpen] = useState(false);
   const [state, setState] = useState<LoadState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState("");
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
   const [originalSource, setOriginalSource] = useState<{ path: string; target: SourceTarget; trigger: HTMLButtonElement } | null>(null);
+  const [introduction, setIntroduction] = useState<{ target: IntroductionTarget; trigger: HTMLButtonElement } | null>(null);
   const requestControllerRef = useRef<AbortController | null>(null);
   const requestKeyRef = useRef<string | null>(null);
   const summaryRef = useRef<HTMLElement>(null);
@@ -298,14 +361,15 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
     requestControllerRef.current?.abort();
     requestControllerRef.current = null;
     requestKeyRef.current = null;
-    setLines([]);
-    setPinnedHash(null);
-    setRange(null);
+    setResult(null);
+    setSourcePathFilter(null);
+    setSourcePathsOpen(false);
     setState("idle");
     setError(null);
     setExportStatus("");
     setSelectedHash(null);
     setOriginalSource(null);
+    setIntroduction(null);
   }, []);
 
   useEffect(() => () => {
@@ -315,6 +379,7 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
   const authors = useMemo(() => blameAuthors(lines) as string[], [lines]);
   const commits = useMemo(() => blameCommits(lines) as string[], [lines]);
   const includesUnknownAuthor = useMemo(() => hasUnknownBlameAuthor(lines) as boolean, [lines]);
+  const sourcePaths = useMemo(() => result === null ? null : blameSourcePaths(result.lines, result.source_file), [result]);
   const filteredState = useMemo(() => {
     try {
       const localFiltered = filterBlameInvestigationLines(lines, {
@@ -325,12 +390,13 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
         dateTo,
         subsetStart,
         subsetEnd,
+        sourcePathFilter,
       });
       return { lines: orderBlameLines(localFiltered, lineOrder) as BlameLine[], error: null };
     } catch (caught: unknown) {
       return { lines: [] as BlameLine[], error: caught instanceof Error ? caught.message : "絞り込み条件を確認してください。" };
     }
-  }, [authorFilter, commitFilter, dateFrom, dateTo, lineOrder, lines, query, subsetEnd, subsetStart]);
+  }, [authorFilter, commitFilter, dateFrom, dateTo, lineOrder, lines, query, sourcePathFilter, subsetEnd, subsetStart]);
   const filtered = filteredState.lines;
   const rowGroups = useMemo(() => lineOrder === BLAME_LINE_ORDER_CURRENT
     ? groupBlameLines(filtered)
@@ -340,7 +406,7 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
   const contributionSummary = useMemo(() => blameCommitSummary(filtered) as Array<{ commit: string; lineCount: number; percent: number }>, [filtered]);
   const rawContent = useMemo(() => blameRawLineContent(filtered), [filtered]);
   const rawContentIsNonContiguous = useMemo(() => blameRawLineContentIsNonContiguous(filtered), [filtered]);
-  const hasFilters = query.trim() !== "" || authorFilter !== "" || commitFilter !== "" || dateFrom !== "" || dateTo !== "" || subsetStart !== "" || subsetEnd !== "" || lineOrder !== BLAME_LINE_ORDER_CURRENT;
+  const hasFilters = query.trim() !== "" || authorFilter !== "" || commitFilter !== "" || dateFrom !== "" || dateTo !== "" || subsetStart !== "" || subsetEnd !== "" || lineOrder !== BLAME_LINE_ORDER_CURRENT || sourcePathFilter !== null;
 
   const run = useCallback(({ revision, file, start, end }: BlameTarget) => {
     if (!revision || !file) {
@@ -365,9 +431,7 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
       return await response.json() as BlameResponse;
     }).then((result) => {
       if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;
-      setLines(result.lines);
-      setPinnedHash(result.pinned_hash);
-      setRange({ start: result.start, end: result.end });
+      setResult({ ...result, reproductionCommand: blameReproductionCommand(path, result) });
       setState("ready");
     }).catch((caught: unknown) => {
       if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;
@@ -400,6 +464,7 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
     setSubsetStart("");
     setSubsetEnd("");
     setLineOrder(BLAME_LINE_ORDER_CURRENT);
+    setSourcePathFilter(null);
     setExportStatus("");
   }, []);
 
@@ -448,12 +513,29 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
           <label><span>行の並び順</span><select value={lineOrder} onChange={(event) => setLineOrder(event.target.value)} aria-label="取得済み行の並び順"><option value="current-ascending">現在行の昇順</option><option value="original-ascending">原文行の昇順</option><option value="newest">作成日時の新しい順</option><option value="oldest">作成日時の古い順</option></select></label>
           <button type="button" className="subtle-button" disabled={!hasFilters} onClick={clearFilters}>条件をリセット</button>
           <button type="button" className="subtle-button" disabled={filtered.length === 0} onClick={() => downloadCsv(filtered, setExportStatus)}>一致する行をCSV保存</button>
-          <button type="button" className="subtle-button" disabled={filtered.length === 0 || range === null} onClick={() => { if (range !== null) downloadJson(filtered, { repo: path, revision, pinned_hash: pinnedHash, file, requested_range: range, filters: { query, author: authorFilter, commit: commitFilter, commit_date_from: dateFrom, commit_date_to: dateTo, line_start: subsetStart, line_end: subsetEnd, order: lineOrder } }, setExportStatus); }}>一致する行をJSON保存</button>
+          <button type="button" className="subtle-button" disabled={filtered.length === 0 || result === null} onClick={() => { if (result !== null) downloadJson(filtered, { repo: path, revision: result.revision, pinned_hash: result.pinned_hash, file: result.source_file, requested_range: { start: result.start, end: result.end }, filters: { query, author: authorFilter, commit: commitFilter, commit_date_from: dateFrom, commit_date_to: dateTo, line_start: subsetStart, line_end: subsetEnd, order: lineOrder, source_path: sourcePathFilter } }, setExportStatus); }}>一致する行をJSON保存</button>
           {filtered.length > 0 && <CopyButton value={blameHashList(filtered)} label="一致する変更元コミットをコピー" />}
           {filtered.length > 0 && <CopyButton value={rawContent} label="表示中の行内容をコピー" />}
         </div>
         {filterError && <p className="blame-error" role="alert">絞り込み条件を確認してください。<span>（{filterError}）</span></p>}
-        <div className="blame-coverage" role="status"><span>{filtered.length} / {lines.length} 行を表示</span>{range && <span>取得範囲 行 {range.start}–{range.end}</span>}{pinnedHash && <span className="blame-pinned"><code title={pinnedHash}>{shortHash(pinnedHash)}</code><CopyButton value={pinnedHash} label="固定したコミットIDをコピー" /></span>}{exportStatus && <span>{exportStatus}</span>}</div>
+        <div className="blame-coverage" role="status"><span>{filtered.length} / {lines.length} 行を表示</span>{result !== null && <><span>取得範囲 行 {result.start}–{result.end}</span><span className="blame-pinned"><code title={result.pinned_hash}>{shortHash(result.pinned_hash)}</code><CopyButton value={result.pinned_hash} label="固定したコミットIDをコピー" /></span></>}{exportStatus && <span>{exportStatus}</span>}</div>
+        {result !== null && <div className="blame-reproduction">
+          <code>{result.reproductionCommand}</code>
+          <CopyButton value={result.reproductionCommand} label="取得範囲の git blame コマンドをコピー" />
+        </div>}
+        {sourcePaths !== null && sourcePaths.previousPaths.size > 0 && <details className="blame-source-paths" onToggle={(event) => setSourcePathsOpen(event.currentTarget.open)}>
+          <summary>旧パス由来の行（{sourcePaths.previousPaths.size}パス）{sourcePathFilter !== null && <> · <code>{sourcePathFilter}</code> で絞り込み中</>}</summary>
+          {sourcePathsOpen && <>
+            <p className="blame-note">取得範囲の内訳 · 現在のパス由来 {sourcePaths.currentCount}行</p>
+            <ul className="blame-summary-list">
+              {Array.from(sourcePaths.previousPaths, ([sourcePath, count]) => <li key={sourcePath} className="blame-summary-item">
+                <button type="button" className="table-action" aria-pressed={sourcePathFilter === sourcePath} onClick={() => setSourcePathFilter(sourcePathFilter === sourcePath ? null : sourcePath)}>
+                  <code>{sourcePath}</code>（{count}行）
+                </button>
+              </li>)}
+            </ul>
+          </>}
+        </details>}
         {rawContentIsNonContiguous && filtered.length > 0 && <p className="blame-note blame-inline-note" role="status">表示中の行は連続していないため、行内容のコピーには表示順の行間だけ改行を入れます。途中の非表示行は含まれません。</p>}
         {filtered.length > 0 && <section className="blame-summary" aria-labelledby="blame-summary-title"><div className="blame-summary-heading"><h4 id="blame-summary-title">表示中のコミット別寄与</h4><span>{filtered.length}行を集計</span></div><ul className="blame-summary-list">{contributionSummary.map((summary) => <li key={summary.commit} className="blame-summary-item"><code title={summary.commit}>{shortHash(summary.commit)}</code><span>{summary.lineCount}行（{summary.percent.toFixed(1)}%）</span><button type="button" className="table-action" disabled={commitFilter === summary.commit} onClick={() => setCommitFilter(summary.commit)} aria-label={`${shortHash(summary.commit)} の行だけに絞り込む`}>{commitFilter === summary.commit ? "選択中" : "このコミットだけ表示"}</button></li>)}</ul></section>}
         {filterError ? <p className="blame-empty" role="status">絞り込み条件が正しくなると、取得済み行を表示します。</p> : filtered.length === 0 ? <p className="blame-empty" role="status">{lines.length === 0 ? "一致する行はありません。" : "条件に一致する取得済み行はありません。"}</p> : <div className="blame-table-wrap" role="region" aria-label="行ごとの変更元" tabIndex={0}>
@@ -464,12 +546,17 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
               lines={group}
               onCommit={setSelectedHash}
               onSource={(target, trigger) => setOriginalSource({ path, target, trigger })}
+              onIntroduction={(target, trigger) => setIntroduction({ target, trigger })}
             />)}</tbody>
           </table>
         </div>}
         {originalSource?.path === path && <BlameOriginalSource path={path} target={originalSource.target} onClose={() => {
           setOriginalSource(null);
           originalSource.trigger.focus({ preventScroll: true });
+        }} />}
+        {introduction !== null && <BlameIntroduction path={path} target={introduction.target} onClose={() => {
+          setIntroduction(null);
+          introduction.trigger.focus({ preventScroll: true });
         }} />}
         {selectedHash && <CommitDetailPane key={selectedHash} path={path} hash={selectedHash} visibleCommitHashes={visibleCommitHashes} onSelectHash={setSelectedHash} />}
       </>}

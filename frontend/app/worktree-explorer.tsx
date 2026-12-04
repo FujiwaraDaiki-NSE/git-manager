@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import CopyButton from "./copy-button";
 import { agentStateLabel } from "./agent-overview.mjs";
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
@@ -13,6 +13,7 @@ import {
   duplicateWorktreeHeadKeys,
   worktreeHeadMatches,
   filterWorktreeInventory,
+  groupWorktreesByDirectory,
   hasComparableWorktreeHead,
   worktreeAgentReport,
   worktreeBranchKey,
@@ -33,6 +34,7 @@ import {
   sharedWorktreeUpstreams,
   summarizeWorktreeHeads,
   worktreeLastCommitDate,
+  worktreeReportBeforeHead,
   worktreeUpstreamKey,
   worktreeUrlFilters,
   worktreeState,
@@ -86,6 +88,20 @@ function WorktreeUnpushedCommits({ lane, path, commitSubjects, pathsByHash }: {
           </li>;
         })}
       </ul>}
+    </details>
+  );
+}
+
+function WorktreeDirectory({ directory, count, renderRows }: {
+  directory: string | null;
+  count: number;
+  renderRows: () => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="worktree-explorer-directory" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary><code>{directory === null ? "配置ディレクトリ未取得" : directory}</code> <span>（{count}件）</span></summary>
+      {open && <div className="worktree-explorer-directory-rows">{renderRows()}</div>}
     </details>
   );
 }
@@ -261,6 +277,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const {
     query, state: stateFilter, health: healthFilter, sync: syncFilter, branch: branchFilter,
     upstream: upstreamFilter, head: headFilter, agent: agentFilter, operation: operationFilter, cleanup: cleanupFilter,
+    reportTime: reportTimeFilter,
     minAhead: minAheadInput, minBehind: minBehindInput,
   } = filters;
   const updateFilters = (updates: Partial<typeof filters>) => {
@@ -271,6 +288,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     setInvalidUrlParams((current) => current.filter((param) => !updatedParams.has(param)));
   };
   const [order, setOrder] = useState<WorktreeOrder>("status");
+  const [groupByDirectory, setGroupByDirectory] = useState(false);
   const [density, setDensity] = useState<WorktreeDensity>("comfortable");
   const [comparison, setComparison] = useState({ projectPath: project.main_path, basePath: "", targetPath: "" });
   if (comparison.projectPath !== project.main_path) {
@@ -340,6 +358,10 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     () => sortWorktreeInventory(headFilter === "duplicate" ? matchingDuplicateRows : matchingRows, order),
     [headFilter, matchingDuplicateRows, matchingRows, order],
   );
+  const directories = useMemo(
+    () => groupByDirectory ? groupWorktreesByDirectory(visible) : null,
+    [groupByDirectory, visible],
+  );
   const shareUrl = pageUrl !== null && thresholdsValid && !invalidUrl
     ? buildWorktreeShareUrl(pageUrl, project.main_path, filters)
     : null;
@@ -348,7 +370,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const prunePreview = worktreePrunePreviewCommand(project.main_path);
   const summaryFilterContextClear = !invalidUrl && query.trim().length === 0
     && syncFilter === "all" && branchFilter === "all" && upstreamFilter === "all"
-    && headFilter === "all" && agentFilter === "all" && operationFilter === "all" && cleanupFilter === "all"
+    && headFilter === "all" && agentFilter === "all" && reportTimeFilter === "all" && operationFilter === "all" && cleanupFilter === "all"
     && minAheadInput.trim().length === 0 && minBehindInput.trim().length === 0;
   const hasActiveFilters = !summaryFilterContextClear || stateFilter !== "all" || healthFilter !== "all";
   const resetFilters = (updates: Partial<typeof filters> = {}) => {
@@ -370,6 +392,81 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     if (visible.length === 0) return;
     downloadText(project.name, "worktrees.json", worktreeInventoryJson(visible, exportContext), "application/json;charset=utf-8");
   };
+
+  const renderRows = (rows: WorktreeInventoryRow[]) => rows.map((row, index) => {
+    const state = worktreeState(row.worktree);
+    const health = worktreeHealth(row);
+    const sync = worktreeSync(row);
+    const healthTokens = worktreeHealthTokens(row);
+    const tokens = worktreeStateTokens(row.worktree);
+    const cd = worktreeCdCommand(row.worktree);
+    const lane = row.lane;
+    const operations = lane?.operations;
+    const lastCommitDate = worktreeLastCommitDate(row);
+    const reportDate = worktreeReportBeforeHead(row);
+    const agent = worktreeAgentReport(row);
+    const path = row.worktree.path;
+    const canSelectHead = canCompareWorktreeHead(row);
+    const isBase = canSelectHead && basePath === path;
+    const isTarget = canSelectHead && targetPath === path;
+    return (
+      <article className={`worktree-explorer-card state-${state} health-${health} sync-${sync}`} key={`${row.worktree.path}:${index}`}>
+        <div className="worktree-explorer-card-marker" aria-hidden="true" />
+        <div className="worktree-explorer-card-main">
+          <div className="worktree-explorer-card-topline">
+            <div className="worktree-explorer-state-badges" aria-label="worktree の状態">
+              {tokens.map((token) => <span className={`worktree-explorer-state state-${token}`} key={token}>{WORKTREE_STATE_LABELS[token]}</span>)}
+              {row.worktree.state === "locked" && row.worktree.lock_reason && (
+                <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.worktree.lock_reason}</span>
+              )}
+              {healthTokens.map((token: string) => <span className={`worktree-explorer-health health-${token}`} key={token}>{healthLabel(token)}</span>)}
+              <span className={`worktree-explorer-sync sync-${sync}`}>{worktreeSyncLabel(row)}</span>
+            </div>
+            <span className="worktree-explorer-basename">{basename(row.worktree.path) || "パス未取得"}</span>
+          </div>
+          <h3 title={branchLabel(row)}>{branchLabel(row)}</h3>
+          <code className="worktree-explorer-path" title={row.worktree.path}>{row.worktree.path || "パス未取得"}</code>
+          {row.worktree.prunable_reason && (
+            <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.worktree.prunable_reason}</span>
+          )}
+          <div className="worktree-explorer-facts">
+            <span><b>HEAD</b> {worktreeHeadLabel(row)}</span>
+            <span className={lastCommitDate === null ? "is-unknown" : undefined}><b>HEADのコミット日時</b> {lastCommitDate === null
+              ? "日時未取得"
+              : <time dateTime={lastCommitDate.toISOString()}>{lastCommitDate.toLocaleString("ja-JP")}</time>}</span>
+            {reportDate !== null && <span className="worktree-explorer-report-time"><b>agent最終報告</b> <time dateTime={reportDate.toISOString()}>{reportDate.toLocaleString("ja-JP")}</time></span>}
+            {lane ? <span title={lane.path ?? undefined}><b>作業ブランチ</b> {lane.name}</span> : <span className="is-unknown"><b>作業ブランチ</b> 対応する作業情報なし</span>}
+            {operations == null ? <span className="is-unknown"><b>Git操作</b> 未取得</span>
+              : operations.map(({ kind, marker, step, total }) => (
+                <span key={marker}><b>Git操作</b> {kind === "unknown" ? "操作途中（種別未取得）" : `${kind}途中`}{step != null && total != null && `（${step}/${total}）`}</span>
+              ))}
+            {agent !== null && <span className="worktree-explorer-agent"><b>agent</b> {agentStateLabel(agent.status)}{agent.summary && <> · {agent.summary}</>}</span>}
+            <div className="worktree-explorer-sync-facts">
+              <span><b>追跡先</b> {upstreamFactLabel(row)}</span>
+              <span><b>既定ブランチ</b> {defaultBranchFactLabel(lane, project.default_branch)}</span>
+              <WorktreeUnpushedCommits lane={lane} path={path} commitSubjects={commitSubjects} pathsByHash={pathsByUnpushedCommit} />
+            </div>
+          </div>
+        </div>
+        <div className="worktree-explorer-card-actions">
+          <button className={isBase ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isBase} onClick={() => setBasePath(path)}>比較元にする</button>
+          <button className={isTarget ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isTarget} onClick={() => setTargetPath(path)}>比較先にする</button>
+          {row.worktree.path.length > 0 && <CopyButton value={row.worktree.path} label="パスをコピー" />}
+          {cd ? <CopyButton value={cd} label="cd をコピー" /> : state === "prunable" && (
+            <button className="worktree-explorer-action" type="button" disabled>cd をコピー</button>
+          )}
+          {state === "prunable" && <div className="worktree-explorer-prune-preview">
+            <span>このリポジトリ全体が確認対象</span>
+            <CopyButton value={prunePreview} label="prune の確認コマンドをコピー" />
+          </div>}
+          {lane ? <>
+            <button className="worktree-explorer-action" type="button" onClick={() => onSelectLane(lane)}>作業ブランチ詳細</button>
+            <button className="worktree-explorer-action is-primary" type="button" onClick={() => onOpenGit(lane)}>Gitを開く</button>
+          </> : <span className="worktree-explorer-no-lane">対応する作業情報なし</span>}
+        </div>
+      </article>
+    );
+  });
 
   return (
     <section className={`worktree-explorer density-${density}`} aria-labelledby="worktree-explorer-title">
@@ -428,6 +525,11 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
               {orderOptions.map((option) => <option value={option.key} key={option.key}>{option.label}</option>)}
             </select>
           </label>
+          <div className="worktree-explorer-density" role="group" aria-label="worktreeの表示方法">
+            <span>表示方法</span>
+            <button type="button" aria-pressed={!groupByDirectory} onClick={() => setGroupByDirectory(false)}>一覧</button>
+            <button type="button" aria-pressed={groupByDirectory} onClick={() => setGroupByDirectory(true)}>配置ディレクトリ別</button>
+          </div>
           <div className="worktree-explorer-density" role="group" aria-label="一覧の表示密度">
             <span>表示密度</span>
             <button type="button" aria-pressed={density === "comfortable"} onClick={() => setDensity("comfortable")}>ゆったり</button>
@@ -467,6 +569,10 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <button type="button" aria-pressed={agentFilter === "all"} onClick={() => updateFilters({ agent: "all" })}>すべて</button>
           <button type="button" aria-pressed={agentFilter === "decision"} onClick={() => updateFilters({ agent: "decision" })}>判断待ちのみ</button>
         </div>
+        <div className="worktree-explorer-filter-group" role="group" aria-label="agent最終報告とHEADの日時で絞り込み">
+          <span className="worktree-explorer-filter-title">報告とHEADの日時</span>
+          <button type="button" aria-pressed={reportTimeFilter === "head-newer"} onClick={() => updateFilters({ reportTime: reportTimeFilter === "head-newer" ? "all" : "head-newer" })}>HEADのコミット日時がagent最終報告より新しい</button>
+        </div>
         <div className="worktree-explorer-filter-group" role="group" aria-label="同じHEADのworktreeで絞り込み">
           <span className="worktree-explorer-filter-title">HEAD比較</span>
           <button type="button" aria-pressed={headFilter === "all"} onClick={() => updateFilters({ head: "all" })}>すべて</button>
@@ -485,6 +591,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <span className="worktree-explorer-filter-title">整理候補</span>
           <button type="button" aria-pressed={cleanupFilter === "all"} onClick={() => updateFilters({ cleanup: "all" })}>すべて</button>
           <button type="button" aria-pressed={cleanupFilter === "merged-clean"} onClick={() => updateFilters({ cleanup: "merged-clean" })}>統合済み・変更なしの追加worktree</button>
+          <button type="button" aria-pressed={cleanupFilter === "merged-dirty"} onClick={() => updateFilters({ cleanup: "merged-dirty" })}>統合済み・変更ありの追加worktree</button>
         </div>
       </div>
 
@@ -509,78 +616,14 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       </section>
 
       <div className="worktree-explorer-list" aria-live="polite">
-        {visible.map((row: WorktreeInventoryRow, index: number) => {
-          const state = worktreeState(row.worktree);
-          const health = worktreeHealth(row);
-          const sync = worktreeSync(row);
-          const healthTokens = worktreeHealthTokens(row);
-          const tokens = worktreeStateTokens(row.worktree);
-          const cd = worktreeCdCommand(row.worktree);
-          const lane = row.lane;
-          const operations = lane?.operations;
-          const lastCommitDate = worktreeLastCommitDate(row);
-          const agent = worktreeAgentReport(row);
-          const path = row.worktree.path;
-          const canSelectHead = canCompareWorktreeHead(row);
-          const isBase = canSelectHead && basePath === path;
-          const isTarget = canSelectHead && targetPath === path;
-          return (
-            <article className={`worktree-explorer-card state-${state} health-${health} sync-${sync}`} key={`${row.worktree.path}:${index}`}>
-              <div className="worktree-explorer-card-marker" aria-hidden="true" />
-              <div className="worktree-explorer-card-main">
-                <div className="worktree-explorer-card-topline">
-                  <div className="worktree-explorer-state-badges" aria-label="worktree の状態">
-                    {tokens.map((token) => <span className={`worktree-explorer-state state-${token}`} key={token}>{WORKTREE_STATE_LABELS[token]}</span>)}
-                    {row.worktree.state === "locked" && row.worktree.lock_reason && (
-                      <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.worktree.lock_reason}</span>
-                    )}
-                    {healthTokens.map((token: string) => <span className={`worktree-explorer-health health-${token}`} key={token}>{healthLabel(token)}</span>)}
-                    <span className={`worktree-explorer-sync sync-${sync}`}>{worktreeSyncLabel(row)}</span>
-                  </div>
-                  <span className="worktree-explorer-basename">{basename(row.worktree.path) || "パス未取得"}</span>
-                </div>
-                <h3 title={branchLabel(row)}>{branchLabel(row)}</h3>
-                <code className="worktree-explorer-path" title={row.worktree.path}>{row.worktree.path || "パス未取得"}</code>
-                {row.worktree.prunable_reason && (
-                  <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.worktree.prunable_reason}</span>
-                )}
-                <div className="worktree-explorer-facts">
-                  <span><b>HEAD</b> {worktreeHeadLabel(row)}</span>
-                  <span className={lastCommitDate === null ? "is-unknown" : undefined}><b>最終コミット</b> {lastCommitDate === null
-                    ? "日時未取得"
-                    : <time dateTime={lastCommitDate.toISOString()}>{lastCommitDate.toLocaleString("ja-JP")}</time>}</span>
-                  {lane ? <span title={lane.path ?? undefined}><b>作業ブランチ</b> {lane.name}</span> : <span className="is-unknown"><b>作業ブランチ</b> 対応する作業情報なし</span>}
-                  {operations == null ? <span className="is-unknown"><b>Git操作</b> 未取得</span>
-                    : operations.map(({ kind, marker, step, total }) => (
-                      <span key={marker}><b>Git操作</b> {kind === "unknown" ? "操作途中（種別未取得）" : `${kind}途中`}{step != null && total != null && `（${step}/${total}）`}</span>
-                    ))}
-                  {agent !== null && <span className="worktree-explorer-agent"><b>agent</b> {agentStateLabel(agent.status)}{agent.summary && <> · {agent.summary}</>}</span>}
-                  <div className="worktree-explorer-sync-facts">
-                    <span><b>追跡先</b> {upstreamFactLabel(row)}</span>
-                    <span><b>既定ブランチ</b> {defaultBranchFactLabel(lane, project.default_branch)}</span>
-                    <WorktreeUnpushedCommits lane={lane} path={path} commitSubjects={commitSubjects} pathsByHash={pathsByUnpushedCommit} />
-                  </div>
-                </div>
-              </div>
-              <div className="worktree-explorer-card-actions">
-                <button className={isBase ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isBase} onClick={() => setBasePath(path)}>比較元にする</button>
-                <button className={isTarget ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isTarget} onClick={() => setTargetPath(path)}>比較先にする</button>
-                {row.worktree.path.length > 0 && <CopyButton value={row.worktree.path} label="パスをコピー" />}
-                {cd ? <CopyButton value={cd} label="cd をコピー" /> : state === "prunable" && (
-                  <button className="worktree-explorer-action" type="button" disabled>cd をコピー</button>
-                )}
-                {state === "prunable" && <div className="worktree-explorer-prune-preview">
-                  <span>このリポジトリ全体が確認対象</span>
-                  <CopyButton value={prunePreview} label="prune の確認コマンドをコピー" />
-                </div>}
-                {lane ? <>
-                  <button className="worktree-explorer-action" type="button" onClick={() => onSelectLane(lane)}>作業ブランチ詳細</button>
-                  <button className="worktree-explorer-action is-primary" type="button" onClick={() => onOpenGit(lane)}>Gitを開く</button>
-                </> : <span className="worktree-explorer-no-lane">対応する作業情報なし</span>}
-              </div>
-            </article>
-          );
-        })}
+        {directories === null ? renderRows(visible) : [...directories].map(([directory, rows]) => (
+          <WorktreeDirectory
+            key={JSON.stringify([project.main_path, directory])}
+            directory={directory}
+            count={rows.length}
+            renderRows={() => renderRows(rows)}
+          />
+        ))}
         {!invalidUrl && visible.length === 0 && <div className="worktree-explorer-empty" role="status">
           {summary.total === 0 ? "worktree はありません。" : "条件に一致する worktree はありません。"}
         </div>}

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   buildPullRequestExplorerData,
   collectMergedPullRequests,
+  commonPullRequestFilePaths,
   dedupePullRequests,
   filterOpenPullRequests,
   sortOpenPullRequestsByUpdate,
@@ -18,6 +19,7 @@ import {
   openPullRequestsNeedingAttention,
   openPullRequestsToMarkdown,
   pullRequestsToCsv,
+  pullRequestComparisonRevisions,
   pullRequestDateRangeError,
   pullRequestUrlDetails,
   sourceOptions,
@@ -71,12 +73,34 @@ test("dedupe keeps the first record and preserves its nullable fields", () => {
   assert.equal(result[0].merged_at, null);
 });
 
-test("search matches number, source, target, and merge hash", () => {
-  const records = [pr(7), pr(8, { source: "fork:release", target: "example:release", commit_hash: "deadbeef" })];
+test("search matches number, source, target, merge hash, and head hash", () => {
+  const records = [pr(7, { head_hash: null }), pr(8, { source: "fork:release", target: "example:release", commit_hash: "deadbeef", head_hash: "85e1418abcd" })];
   assert.deepEqual(filterPullRequests(records, filterOptions({ query: "#8" })).map((item) => item.number), [8]);
   assert.deepEqual(filterPullRequests(records, filterOptions({ query: "fork:release" })).map((item) => item.number), [8]);
   assert.deepEqual(filterPullRequests(records, filterOptions({ query: "example:main" })).map((item) => item.number), [7]);
   assert.deepEqual(filterPullRequests(records, filterOptions({ query: "deadbeef" })).map((item) => item.number), [8]);
+  assert.deepEqual(filterPullRequests(records, filterOptions({ query: "85E1418" })).map((item) => item.number), [8]);
+});
+
+test("PR comparisons require both explicit SHAs in the given order", () => {
+  const base = "a".repeat(40);
+  const target = "b".repeat(40);
+  assert.deepEqual(pullRequestComparisonRevisions(base, target), { base, target });
+  assert.equal(pullRequestComparisonRevisions(null, target), null);
+  assert.equal(pullRequestComparisonRevisions(base, "HEAD"), null);
+});
+
+test("open PR file overlap uses unique, exact paths from both comparisons", () => {
+  const first = [{ path: "b.py" }, { path: "a.py" }, { path: "a.py" }, { path: "A.py" }];
+  const second = [{ path: "other.py" }, { path: "b.py" }, { path: "a.py" }];
+  assert.deepEqual(commonPullRequestFilePaths(first, second), ["a.py", "b.py"]);
+  assert.deepEqual(commonPullRequestFilePaths(first, []), []);
+});
+
+test("open PR file overlap includes rename and copy source paths on either side", () => {
+  const first = [{ path: "renamed.py", old_path: "original.py" }, { path: "copied.py", old_path: "shared.py" }];
+  const second = [{ path: "original.py" }, { path: "renamed-again.py", old_path: "renamed.py" }, { path: "another-copy.py", old_path: "shared.py" }];
+  assert.deepEqual(commonPullRequestFilePaths(first, second), ["original.py", "renamed.py", "shared.py"]);
 });
 
 test("merged PR explorer searches by title and keeps number search for cached rows with no title", () => {

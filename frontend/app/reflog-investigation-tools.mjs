@@ -151,6 +151,45 @@ function reflogTimestamp(value) {
   return Number.isFinite(timestamp) ? timestamp : NaN;
 }
 
+/** Git supplies the post-operation hash, newest first. The last row has no known predecessor. */
+export function reflogPositionChanges(records) {
+  assertRecords(records);
+  return records.filter((record, index) =>
+    index + 1 < records.length && record.hash !== records[index + 1].hash,
+  );
+}
+
+/**
+ * @template {{ date: string | null }} T
+ * @param {T[]} records In Git reflog order, newest entry first.
+ * @param {number} timestamp
+ * @returns {T | null}
+ */
+export function reflogRecordAtTime(records, timestamp) {
+  assertRecords(records);
+  if (!Number.isFinite(timestamp)) throw new TypeError("timestamp must be a finite number");
+  for (const record of records) {
+    if (reflogTimestamp(record.date) <= timestamp) return record;
+  }
+  return null;
+}
+
+/** Match the endpoints written by Git, using null for an unfiltered endpoint. */
+export function filterReflogCheckout(records, from, to) {
+  assertRecords(records);
+  for (const value of [from, to]) {
+    if (value !== null) assertNonEmptyString(value, "checkout endpoint");
+  }
+  if (from === null && to === null) return records;
+  return records.filter(({ message }) => {
+    if (!knownText(message)) return false;
+    const match = /^checkout: moving from (\S+) to (\S(?:.*\S)?)$/u.exec(message);
+    return match !== null
+      && (from === null || from === match[1])
+      && (to === null || to === match[2]);
+  });
+}
+
 /** Filter the loaded snapshot with exact actor and operation-kind conditions. */
 export function filterReflogInvestigation(records, options) {
   assertRecords(records);

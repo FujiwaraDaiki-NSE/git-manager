@@ -150,6 +150,46 @@
   overflow-wrap: anywhere;
 }
 
+.commit-containment-comparison {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+}
+
+.commit-containment-comparison h4 {
+  margin: 0;
+}
+
+.commit-containment-comparison-group summary {
+  cursor: pointer;
+}
+
+.commit-containment-comparison-refs {
+  max-height: 260px;
+  margin: 4px 0 0;
+  padding-inline-start: 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.commit-containment-comparison-refs li {
+  padding-block: 4px;
+}
+
+.commit-containment-checkout-link {
+  display: block;
+  max-width: 100%;
+  width: fit-content;
+  overflow-wrap: anywhere;
+}
+
+.commit-containment-checkout-link code {
+  display: block;
+}
+
 .commit-containment-table-wrap {
   position: relative;
   min-width: 0;

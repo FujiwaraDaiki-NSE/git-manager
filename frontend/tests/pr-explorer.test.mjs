@@ -9,6 +9,7 @@ import ts from "typescript";
 import * as projectFlow from "../app/project-flow.mjs";
 import * as prTools from "../app/pr-tools.mjs";
 import * as investigationPresetsTools from "../app/investigation-presets-tools.mjs";
+import * as commitCompareTools from "../app/commit-compare-tools.mjs";
 
 const source = readFileSync(new URL("../app/pr-explorer.tsx", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -19,10 +20,12 @@ const require = createRequire(import.meta.url);
 let openState = null;
 runInNewContext(compiled.outputText, {
   exports,
+  URLSearchParams,
   require(id) {
     if (id === "react") return { ...require(id), useState: (initial) => openState === null ? useState(initial) : openState.shift() };
     if (id === "./pr-tools.mjs") return prTools;
     if (id === "./investigation-presets-tools.mjs") return investigationPresetsTools;
+    if (id === "./commit-compare-tools.mjs") return commitCompareTools;
     if (id === "./project-flow.mjs") return projectFlow;
     if (id === "next/navigation") return { useSearchParams: () => new URLSearchParams("path=%2Frepo&tab=info&event=old") };
     if (id === "./repo-detail") return {};
@@ -202,7 +205,7 @@ test("マージ済みPRのカードと表から取り込みSHAを渡す", () => 
   const record = { number: 137, url: "https://github.com/example/repo/pull/137", source: "feature", target: "main", commit_hash: hash, merged_at: null };
   const opened = [];
   const onOpenCommit = (value) => opened.push(value);
-  const comparison = { selection: { base: null, target: null }, select: () => {} };
+  const comparison = { path: "/repo", selection: { base: null, target: null }, select: () => {} };
   const renderCard = (entry) => exports.PullRequestCard({ record: entry, onOpenCommit, comparison });
   const renderTable = (entry) => exports.PullRequestTable({ records: [entry], onOpenCommit, comparison });
   function findAction(element) {
@@ -214,6 +217,15 @@ test("マージ済みPRのカードと表から取り込みSHAを渡す", () => 
   for (const render of [renderCard, renderTable]) {
     findAction(render(record)).props.onClick();
     assert.equal(findAction(render({ ...record, commit_hash: null })), undefined);
+    const head = "a".repeat(40);
+    const html = renderToStaticMarkup(render({ ...record, head_hash: head }));
+    const href = /class="subtle-button pr-explorer-compare-merged" href="([^"]+)"/u.exec(html)[1];
+    const params = new URL(href.replaceAll("&amp;", "&"), "https://gitdash.test").searchParams;
+    assert.equal(params.get("path"), "/repo");
+    assert.equal(params.get("investigationBase"), head);
+    assert.equal(params.get("investigationTarget"), hash);
+    assert.equal(params.get("investigationMode"), "direct");
+    assert.doesNotMatch(renderToStaticMarkup(render({ ...record, head_hash: null })), /pr-explorer-compare-merged/);
   }
   assert.deepEqual(opened, [hash, hash]);
 });

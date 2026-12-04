@@ -493,6 +493,12 @@
 .agent-timeline-history-worktree > summary { cursor: pointer; }
 .agent-timeline-project-link:focus-visible { outline: 2px solid var(--control-blue); outline-offset: -2px; }
 .agent-timeline-card-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; padding: 0 10px 10px; }
+.agent-timeline-worktree-status-link { display: inline-flex; align-items: center; text-decoration: none; }
+.agent-timeline-decision-projects { margin-bottom: 8px; }
+.agent-timeline-decision-projects > summary { cursor: pointer; color: var(--control-muted); font-size: 12px; }
+.agent-timeline-decision-projects > ul { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.agent-timeline-decision-project-filter { max-width: 100%; overflow-wrap: anywhere; text-align: start; }
+.agent-timeline-decision-project-filter[aria-pressed="true"] { background: var(--control-blue-soft); border-color: var(--control-blue); }
 .agent-timeline-card-actions .copy-button { min-height: 28px; font-size: 10px; }
 .agent-timeline-checkout { margin: 0; align-self: center; color: var(--control-muted); font: 11px/1.5 var(--control-sans); overflow-wrap: anywhere; }
 .agent-timeline-card-actions .copy-feedback { max-width: 280px; }

@@ -117,6 +117,17 @@
 
 .pr-explorer-open-list a { color: var(--pr-blue); }
 
+.pr-explorer-common-files {
+  margin-block: 12px;
+  padding: 10px;
+  border: 1px solid var(--pr-border);
+  border-radius: 7px;
+}
+
+.pr-explorer-common-files-sha { overflow-wrap: anywhere; }
+.pr-explorer-compare-common:disabled { cursor: default; opacity: 0.6; }
+.pr-explorer-compare-merged { gap: 4px; text-decoration: none; }
+
 .pr-explorer-open-all { container: open-pr-list / inline-size; }
 .pr-explorer-open-all li {
   display: grid;

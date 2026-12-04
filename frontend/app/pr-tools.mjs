@@ -124,8 +124,27 @@ function queryText(record) {
     record.source,
     record.target,
     record.commit_hash,
+    record.head_hash,
     record.merged_at,
   ].filter((value) => value !== null && value !== undefined).join(" ").toLocaleLowerCase();
+}
+
+/** @param {string | null} base @param {string | null} target */
+export function pullRequestComparisonRevisions(base, target) {
+  const sha = /^[a-f0-9]{40}$/iu;
+  if (typeof base !== "string" || typeof target !== "string" || !sha.test(base) || !sha.test(target)) return null;
+  return { base, target };
+}
+
+/**
+ * @param {{path: string, old_path?: string | null}[]} first
+ * @param {{path: string, old_path?: string | null}[]} second
+ */
+export function commonPullRequestFilePaths(first, second) {
+  /** @param {{path: string, old_path?: string | null}} file */
+  const touchedPaths = ({ path, old_path }) => typeof old_path === "string" ? [path, old_path] : [path];
+  const secondPaths = new Set(second.flatMap(touchedPaths));
+  return [...new Set(first.flatMap(touchedPaths).filter((path) => secondPaths.has(path)))].sort();
 }
 
 function parsePrDate(value) {

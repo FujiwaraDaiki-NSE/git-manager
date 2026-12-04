@@ -62,6 +62,7 @@ export function timelineDecisionChanges(events: AgentEvent[]): Map<string, Timel
 export function timelineStatusComparisons(events: AgentEvent[]): {
   previousReports: Map<string, AgentEvent>;
   previousStatuses: Map<string, string>;
+  workResumptions: Set<string>;
 };
 export function timelinePreviousStatuses(events: AgentEvent[]): Map<string, string>;
 export function timelineSessionIntervals(events: AgentEvent[], session: NonNullable<TimelineFilterOptions["historySession"]>): {

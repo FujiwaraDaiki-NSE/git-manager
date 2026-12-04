@@ -314,6 +314,14 @@
 
 .stash-explorer-paths h5 { margin: 0; color: var(--control-ink); font-size: inherit; }
 .stash-explorer-paths ul { margin: 6px 0 0; padding-inline-start: 20px; }
+.stash-explorer-head-worktrees > .stash-explorer-state:first-child { margin-top: 0; }
+.stash-explorer-head-worktrees summary,
+.stash-explorer-path-comparison summary {
+  margin-top: 8px;
+  color: var(--control-ink);
+  cursor: pointer;
+  font-weight: 700;
+}
 .stash-explorer-untracked-comparison {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));

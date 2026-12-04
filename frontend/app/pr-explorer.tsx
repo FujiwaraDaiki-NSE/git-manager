@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ScrollShadow from "./scroll-shadow";
 import CopyButton from "./copy-button";
+import { buildComparisonQuery } from "./commit-compare-tools.mjs";
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
 import { CommitPane } from "./repo-detail";
 import {
   buildPullRequestExplorerData,
+  commonPullRequestFilePaths,
   filterOpenPullRequests,
   limitedMergedPullRequestCoverage,
   localCalendarDate,
@@ -23,13 +25,14 @@ import {
   openPullRequestSource,
   openPullRequestSourceKey,
   openPullRequestSourceOptions,
+  pullRequestComparisonRevisions,
   pullRequestsToCsv,
   sortOpenPullRequestsByUpdate,
   targetBranchName,
   validHttpUrl,
 } from "./pr-tools.mjs";
 import { updateProjectUrl } from "./project-flow.mjs";
-import type { ProjectResponse } from "./types";
+import type { OpenPullRequest, ProjectResponse } from "./types";
 
 type PrRange = "7" | "30" | "all" | "custom";
 type PrSort = "newest" | "oldest" | "number";
@@ -90,6 +93,104 @@ function githubStatusMessage(status: string) {
     default:
       return "GitHubのPR情報の取得状態が未取得です。表示できるPRだけを確認してください。";
   }
+}
+
+type OpenPullRequestRevisions = { number: number; base: string; target: string };
+type CommonFilesResult = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; paths: string[] };
+
+async function fetchOpenPullRequestFiles(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal) {
+  let status: number | null = null;
+  try {
+    const query = buildComparisonQuery(path, revisions.base, revisions.target, "merge-base");
+    const response = await fetch(`/api/repo/compare?${query}`, { cache: "no-store", signal });
+    if (!response.ok) {
+      status = response.status;
+      throw new Error();
+    }
+    const data = await response.json() as { files: { path: string }[] };
+    if (!Array.isArray(data.files) || data.files.some((file) => typeof file?.path !== "string")) throw new Error();
+    return data.files;
+  } catch {
+    const detail = status === null ? "" : `（HTTP ${status}）`;
+    throw new Error(`PR #${revisions.number} の変更ファイルを取得できませんでした${detail}。`);
+  }
+}
+
+function OpenPullRequestFileResult({ path, first, second }: {
+  path: string;
+  first: OpenPullRequestRevisions | null;
+  second: OpenPullRequestRevisions | null;
+}) {
+  const [result, setResult] = useState<CommonFilesResult | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  const compare = async () => {
+    if (first === null || second === null || request.current !== null) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setResult({ state: "loading" });
+    try {
+      const [left, right] = await Promise.all([
+        fetchOpenPullRequestFiles(path, first, controller.signal),
+        fetchOpenPullRequestFiles(path, second, controller.signal),
+      ]);
+      if (!controller.signal.aborted) setResult({ state: "ready", paths: commonPullRequestFilePaths(left, right) });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setResult({ state: "error", message: (error as Error).message });
+        controller.abort();
+      }
+    } finally {
+      request.current = null;
+    }
+  };
+
+  return <>
+    <button className="subtle-button pr-explorer-compare-common" type="button" disabled={first === null || second === null || result?.state === "loading"} onClick={compare}>共通ファイルを比較</button>
+    {result?.state === "loading" && <p className="pr-explorer-inline-note" role="status">変更ファイルを取得中…</p>}
+    {result?.state === "error" && <p className="pr-explorer-inline-note pr-explorer-inline-error" role="alert">{result.message}</p>}
+    {result?.state === "ready" && <div className="pr-explorer-common-files-result">
+      <p className="pr-explorer-inline-note" role="status">共通ファイル {result.paths.length}件</p>
+      {result.paths.length > 0 && <ul className="pr-explorer-open-list">{result.paths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>}
+    </div>}
+  </>;
+}
+
+function OpenPullRequestFileComparison({ path, pulls }: { path: string; pulls: OpenPullRequest[] }) {
+  const [firstNumber, setFirstNumber] = useState("");
+  const [secondNumber, setSecondNumber] = useState("");
+  const first = pulls.find((pr) => String(pr.number) === firstNumber);
+  const second = pulls.find((pr) => String(pr.number) === secondNumber);
+  const firstRevisions = first === undefined ? null : pullRequestComparisonRevisions(first.baseRefOid, first.headRefOid);
+  const secondRevisions = second === undefined ? null : pullRequestComparisonRevisions(second.baseRefOid, second.headRefOid);
+  const selectOptions = (otherNumber: number | undefined) => <>
+    <option value="">PRを選択</option>
+    {pulls.map((pr) => <option key={pr.number} value={pr.number} disabled={pr.number === otherNumber}>#{pr.number} {pr.title}</option>)}
+  </>;
+
+  return <>
+    <p className="pr-explorer-inline-note">各PRの共通祖先から提出側の先端までの差分（<code>git diff base...head</code>）を照合します。</p>
+    <div className="pr-explorer-toolbar">
+      <label className="pr-explorer-select"><span>1本目のPR</span><select value={first === undefined ? "" : firstNumber} onChange={(event) => setFirstNumber(event.target.value)}>{selectOptions(second?.number)}</select></label>
+      <label className="pr-explorer-select"><span>2本目のPR</span><select value={second === undefined ? "" : secondNumber} onChange={(event) => setSecondNumber(event.target.value)}>{selectOptions(first?.number)}</select></label>
+    </div>
+    {[first, second].map((pr, index) => pr === undefined ? null : <div className="pr-explorer-inline-note pr-explorer-common-files-sha" key={index}>
+      PR #{pr.number}　取り込み先 <code>{pr.baseRefOid || "SHA未取得"}</code> → 提出側 <code>{pr.headRefOid || "SHA未取得"}</code>
+      {(index === 0 ? firstRevisions : secondRevisions) === null && "（比較には両端のSHAが必要です）"}
+    </div>)}
+    <OpenPullRequestFileResult key={JSON.stringify([path, first?.number, firstRevisions, second?.number, secondRevisions])} path={path}
+      first={first !== undefined && firstRevisions !== null ? { number: first.number, ...firstRevisions } : null}
+      second={second !== undefined && secondRevisions !== null ? { number: second.number, ...secondRevisions } : null} />
+  </>;
+}
+
+function OpenPullRequestCommonFiles({ path, pulls }: { path: string; pulls: OpenPullRequest[] }) {
+  const [expanded, setExpanded] = useState(false);
+  return <details className="pr-explorer-common-files" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary>2本のオープンPRの共通ファイル</summary>
+    {expanded && <OpenPullRequestFileComparison path={path} pulls={pulls} />}
+  </details>;
 }
 
 function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
@@ -176,6 +277,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
               <p className="pr-explorer-inline-note">オープンPRはありません</p>
             ) : (
               <>
+                {pulls.length >= 2 && <OpenPullRequestCommonFiles key={path} path={path} pulls={pulls} />}
                 <div className="pr-explorer-toolbar" role="search" aria-label="オープンPRを絞り込む">
                   <label className="pr-explorer-search">
                     <span>オープンPRを検索</span>
@@ -244,11 +346,11 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                     const reviewRequests = pr.reviewRequests;
                     const matchingWorktrees = openPullRequestMatchingWorktrees(pr.headRefOid, worktrees);
                     const basePulls = openPullRequestBasePulls(pr, pulls);
-                    const compareHref = pr.baseRefOid && /^[a-f0-9]{40}$/i.test(pr.baseRefOid) && /^[a-f0-9]{40}$/i.test(pr.headRefOid)
-                      ? buildInvestigationShareUrl(`/project?${new URLSearchParams({ path, tab: "info" })}#commit-compare`, "compare", {
-                        base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base",
-                      })
-                      : null;
+                    const revisions = pullRequestComparisonRevisions(pr.baseRefOid, pr.headRefOid);
+                    const compareHref = revisions === null ? null
+                      : buildInvestigationShareUrl(`/project?${new URLSearchParams({ path, tab: "info" })}#commit-compare`, "compare", {
+                        ...revisions, mode: "merge-base",
+                      });
                     return (
                       <li key={pr.number}>
                         <div>
@@ -312,15 +414,22 @@ function PullRequestCommit({ hash, kind, onOpenCommit }: { hash: string | null; 
 type ComparisonSide = "base" | "target";
 type ComparisonSelection = Record<ComparisonSide, string | null>;
 type PullRequestComparison = {
+  path: string;
   selection: ComparisonSelection;
   select: (side: ComparisonSide, url: string) => void;
 };
 
 function PullRequestComparisonButtons({ record, comparison }: { record: PullRequestRecord; comparison: PullRequestComparison }) {
   if (!record.commit_hash) return <span className="pr-explorer-missing-hash">取り込み先コミット未取得のため比較できません</span>;
+  const revisions = pullRequestComparisonRevisions(record.head_hash, record.commit_hash);
+  const compareHref = revisions === null ? null
+    : buildInvestigationShareUrl(`/project?${new URLSearchParams({ path: comparison.path, tab: "info" })}#commit-compare`, "compare", {
+      ...revisions, mode: "direct",
+    });
   return <div className="pr-explorer-compare-controls">
     <button className="subtle-button" type="button" aria-label={`PR #${record.number}を比較元にする`} aria-pressed={comparison.selection.base === record.url} onClick={() => comparison.select("base", record.url)}>比較元にする</button>
     <button className="subtle-button" type="button" aria-label={`PR #${record.number}を比較先にする`} aria-pressed={comparison.selection.target === record.url} onClick={() => comparison.select("target", record.url)}>比較先にする</button>
+    {compareHref !== null && <a className="subtle-button pr-explorer-compare-merged" href={compareHref} target="_blank" rel="noreferrer" title="取り込み先側の変更も含む直接比較です">提出側の先端 → 取り込みコミットを比較 <span aria-label="新しいタブで開く">↗</span></a>}
   </div>;
 }
 
@@ -460,6 +569,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
   const limitedCoverage = limitedMergedPullRequestCoverage(project.github);
   const hasActiveFilters = query.trim() !== "" || target !== "all" || source !== "all" || range !== "all" || startDate !== "" || endDate !== "" || sort !== "newest";
   const comparison: PullRequestComparison = {
+    path: project.main_path,
     selection: comparisonSelection,
     select: (side, url) => setComparisonSelection((current) => {
       const other = side === "base" ? "target" : "base";
@@ -549,8 +659,8 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
 
       <div className="pr-explorer-toolbar" role="search" aria-label="マージ済みPRを絞り込む">
         <label className="pr-explorer-search">
-          <span>検索</span>
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="番号・題名・マージ元・マージ先・コミット" aria-label="マージ済みPRを検索" />
+          <span>検索（提出側・取り込み側SHA対応）</span>
+          <input type="search" className="pr-explorer-merged-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="番号・題名・マージ元・マージ先・SHA" aria-label="マージ済みPRを検索（提出側・取り込み側SHAに対応）" />
         </label>
         <label className="pr-explorer-select">
           <span>マージ先</span>

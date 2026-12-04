@@ -5,6 +5,7 @@ import {
   compareAgentEvents,
   isExplicitAgentStatus,
 } from "./agent-overview.mjs";
+import { AGENT_DECISION_STATUSES, AGENT_PROGRESS_STATUSES } from "./agent-timeline-tools.mjs";
 
 /**
  * Pure filters and exports for the cross-project agent timeline.
@@ -312,6 +313,7 @@ export function timelineStatusComparisons(events) {
   const previousByReportKey = new Map();
   const previousReports = new Map();
   const previousStatuses = new Map();
+  const workResumptions = new Set();
   for (const event of sortTimelineHistory(events, TIMELINE_SORT_OLDEST)) {
     if (!isExplicitAgentStatus(event)) continue;
     const key = timelineReportKey(event);
@@ -320,10 +322,13 @@ export function timelineStatusComparisons(events) {
     if (previous !== undefined) {
       previousReports.set(event.event_id, previous);
       if (previous.status !== event.status) previousStatuses.set(event.event_id, previous.status);
+      if (AGENT_DECISION_STATUSES.includes(previous.status) && AGENT_PROGRESS_STATUSES.has(event.status)) {
+        workResumptions.add(event.event_id);
+      }
     }
     previousByReportKey.set(key, event);
   }
-  return { previousReports, previousStatuses };
+  return { previousReports, previousStatuses, workResumptions };
 }
 
 /** Record the previous explicit status only when the status changes for the same report key. */

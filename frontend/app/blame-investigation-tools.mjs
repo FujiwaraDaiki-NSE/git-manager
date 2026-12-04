@@ -1,4 +1,6 @@
 import { filterBlameLines } from "./blame-explorer-tools.mjs";
+import { fileHistoryPatch } from "./file-history-tools.mjs";
+import { shellQuote } from "./status-file-tools.mjs";
 
 export const BLAME_LINE_ORDER_CURRENT = "current-ascending";
 export const BLAME_LINE_ORDER_ORIGINAL = "original-ascending";
@@ -93,7 +95,7 @@ export function resolveBlameDateRange(from, to) {
 export function filterBlameInvestigationLines(lines, options) {
   assertLines(lines);
   if (!options || typeof options !== "object") throw new TypeError("filter options must be provided explicitly");
-  const { query, authorFilter, commitFilter, dateFrom, dateTo, subsetStart, subsetEnd } = options;
+  const { query, authorFilter, commitFilter, dateFrom, dateTo, subsetStart, subsetEnd, sourcePathFilter } = options;
   const explicitQuery = explicitText(query, "query");
   const explicitAuthorFilter = explicitText(authorFilter, "authorFilter");
   const explicitCommitFilter = explicitText(commitFilter, "commitFilter");
@@ -101,15 +103,54 @@ export function filterBlameInvestigationLines(lines, options) {
   const explicitDateTo = explicitText(dateTo, "dateTo");
   const explicitSubsetStart = explicitText(subsetStart, "subsetStart");
   const explicitSubsetEnd = explicitText(subsetEnd, "subsetEnd");
+  if (sourcePathFilter !== null) assertString(sourcePathFilter, "sourcePathFilter");
   const dateRange = resolveBlameDateRange(explicitDateFrom, explicitDateTo);
   const lineSubset = resolveBlameLineSubset(explicitSubsetStart, explicitSubsetEnd);
   return filterBlameLines(lines, explicitQuery, explicitAuthorFilter, explicitCommitFilter).filter((line) => {
+    if (sourcePathFilter !== null && line.path !== sourcePathFilter) return false;
     if (dateRange.from !== null && (typeof line.time !== "number" || !Number.isFinite(line.time) || line.time < dateRange.from)) return false;
     if (dateRange.toExclusive !== null && (typeof line.time !== "number" || !Number.isFinite(line.time) || line.time >= dateRange.toExclusive)) return false;
     if (lineSubset.start !== null && (typeof line.final_line !== "number" || line.final_line < lineSubset.start)) return false;
     if (lineSubset.end !== null && (typeof line.final_line !== "number" || line.final_line > lineSubset.end)) return false;
     return true;
   });
+}
+
+/** Count exact previous paths across the fetched range, before local filters. */
+export function blameSourcePaths(lines, sourceFile) {
+  assertLines(lines);
+  assertString(sourceFile, "source_file");
+  let currentCount = 0;
+  /** @type {Map<string, number>} */
+  const previousPaths = new Map();
+  for (const line of lines) {
+    if (line.path === sourceFile) currentCount += 1;
+    else previousPaths.set(line.path, (previousPaths.get(line.path) ?? 0) + 1);
+  }
+  return { currentCount, previousPaths };
+}
+
+/**
+ * Scope the direct comparison to the exact old and new paths from blame.
+ * @param {string} patch
+ * @param {boolean} truncated
+ * @param {string} previousPath
+ * @param {string} linePath
+ */
+export function blameIntroductionPatch(patch, truncated, previousPath, linePath) {
+  const filePatch = fileHistoryPatch(patch, { path: linePath, old_path: previousPath, status: null });
+  return {
+    patch: filePatch,
+    complete: !truncated || (filePatch !== null && !patch.endsWith(filePatch)),
+  };
+}
+
+/** Reproduce the fetched range using the same arguments as the blame API. */
+export function blameReproductionCommand(repo, result) {
+  const { pinned_hash, source_file, start, end } = result;
+  assertRequestedRange(result);
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(pinned_hash)) throw new TypeError("pinned_hash must be a full commit ID");
+  return `git -C ${shellQuote(repo)} -c core.quotepath=false --literal-pathspecs blame --line-porcelain --no-textconv --encoding=UTF-8 -L ${start},${end} ${pinned_hash} -- ${shellQuote(source_file)}`;
 }
 
 function assertOrder(order) {

@@ -85,6 +85,7 @@ export const WORKTREE_DEFAULT_FILTERS = Object.freeze({
   upstream: "all",
   head: "all",
   agent: "all",
+  reportTime: "all",
   operation: "all",
   cleanup: "all",
   minAhead: "",
@@ -101,8 +102,9 @@ export const worktreeUrlFilters = [
   ["worktreeUpstream", "upstream", (value) => /^(all|no-upstream|unknown|upstream:\S+)$/u.test(value)],
   ["worktreeHead", "head", (value) => Object.hasOwn(WORKTREE_HEAD_FILTER_LABELS, value)],
   ["worktreeAgent", "agent", (value) => value === "all" || value === "decision"],
+  ["worktreeReportTime", "reportTime", (value) => value === "all" || value === "head-newer"],
   ["worktreeOperation", "operation", (value) => value === "all" || value === "in-progress"],
-  ["worktreeCleanup", "cleanup", (value) => value === "all" || value === "merged-clean"],
+  ["worktreeCleanup", "cleanup", (value) => value === "all" || value === "merged-clean" || value === "merged-dirty"],
   ["worktreeMinAhead", "minAhead", (value) => parseWorktreeSyncThreshold(value).valid],
   ["worktreeMinBehind", "minBehind", (value) => parseWorktreeSyncThreshold(value).valid],
 ];
@@ -164,6 +166,27 @@ export function buildWorktreeInventory(project) {
     worktree,
     lane: exactLaneForPath(worktree.path, project.lanes),
   }));
+}
+
+/**
+ * Group the filtered and sorted rows by their POSIX parent path, preserving row order.
+ * @template {{ worktree: { path: string } }} Row
+ * @param {Row[]} rows
+ */
+export function groupWorktreesByDirectory(rows) {
+  /** @type {Map<string | null, Row[]>} */
+  const groups = new Map();
+  for (const row of rows) {
+    const path = row.worktree.path.replace(/\/+$/, "");
+    const separator = path.lastIndexOf("/");
+    const directory = row.worktree.path.startsWith("/") && separator <= 0
+      ? "/"
+      : separator < 0 ? null : path.slice(0, separator);
+    const group = groups.get(directory);
+    if (group === undefined) groups.set(directory, [row]);
+    else group.push(row);
+  }
+  return groups;
 }
 
 /**
@@ -505,13 +528,17 @@ export function filterWorktreeInventory(rows, options) {
     && worktreeUpstreamMatches(row, upstream)
     && worktreeHeadMatches(row, head, duplicateHeads)
     && (agent === "all" || (agent === "decision" && AGENT_DECISION_STATUSES.includes(worktreeAgentReport(row)?.status)))
+    && (options.reportTime === "all" || (options.reportTime === "head-newer" && worktreeReportBeforeHead(row) !== null))
     && (options.operation === "all" || (options.operation === "in-progress" && row.lane?.operations?.length > 0))
     && (options.cleanup === "all" || (options.cleanup === "merged-clean"
       && row.worktree.is_main === false
       && row.worktree.state === "ok"
       && row.worktree.git_dir_missing === false
       && row.lane?.merged === true
-      && worktreeHealthMatches(row, "clean")))
+      && worktreeHealthMatches(row, "clean")) || (options.cleanup === "merged-dirty"
+      && row.worktree.is_main === false
+      && row.lane?.merged === true
+      && row.lane.dirty === true))
     && worktreeSyncThresholdsMatch(row, minAhead, minBehind)
   ));
 }
@@ -549,6 +576,16 @@ export function worktreeLastCommitDate(row) {
   if (typeof value !== "string") return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** @param {{ worktree: { path: string }, lane: import("./types").ProjectLane | null }} row */
+export function worktreeReportBeforeHead(row) {
+  const agent = row.lane?.agent;
+  if (agent?.worktree !== row.worktree.path || typeof agent.occurred_at !== "string") return null;
+  const commitDate = worktreeLastCommitDate(row);
+  if (commitDate === null) return null;
+  const reportDate = new Date(agent.occurred_at);
+  return commitDate.getTime() > reportDate.getTime() ? reportDate : null;
 }
 
 /** @param {{ lane: import("./types").ProjectLane | null }} row */

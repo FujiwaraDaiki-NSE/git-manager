@@ -1,0 +1,39 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-05</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>判断カードから報告先worktreeのGit状態、作業再開の報告、統合済みで変更が残るworktree、2本のオープンPRの共通ファイル、提出時点と取り込み結果の比較、2コミットの含有参照比較、reflogの位置変化・指定時刻・checkout方向、行の導入差分、旧パス由来の行、stashの退避元と同じHEADのworktree ほか — 2026-12-05</h1>
+<p>開始時30点 + 検証済み加点 = 30 + 85 + 4 = 119点 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため、今回は通常の改善です。変更は frontend のみで、backend の変更はありません。</p>
+
+<h2>機能追加（+5 × 17）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>agentタイムライン: 判断カードから報告先worktreeのGit状態を開く</td><td>git-manager の <code>codex/agent-timeline</code>（マージ準備完了）→ Git詳細の作業パスが <code>…/git-manager.worktree/codex/agent-timeline</code></td></tr>
+<tr><td>agent履歴: 判断待ちのあと作業に戻った報告だけを抽出</td><td>git-manager 11/21 09:00 時点から読み込み → 100件 → 4件（main「入力待ち → テスト中」08:58:28 など）</td></tr>
+<tr><td>worktree台帳: 統合済みでも変更が残る追加worktree</td><td>git-manager 36件 → 8件（<code>claude/commit-display-ui-ux-a9e48d</code>、<code>fix/remove-agent-token</code> など。後者は <code>git status</code> で未追跡1件）</td></tr>
+<tr><td>worktree台帳: HEADのコミット日時がagent最終報告より新しい作業場所</td><td>git-manager → 1件。<code>claude/commit-display-ui-ux-a9e48d</code> HEAD 11/13 13:59:56、agent最終報告 13:58:05</td></tr>
+<tr><td>オープンPR: 2本が触る共通ファイル</td><td>design_db #353 × #484 → 共通1件 <code>mcp_server/tests/test_mcp_proxy.py</code>。#564 × #573 → 共通2件。比較した両端のSHAを表示</td></tr>
+<tr><td>マージ済みPR: 提出側の先端 → 取り込みコミットを比較</td><td>git-manager #44 <code>85e1418 → f8af564</code> 直接比較で3ファイル（<code>frontend/app/home-overview.mjs</code> を含む）</td></tr>
+<tr><td>マージ済みPR: 提出側SHAでも検索</td><td>git-manager 全期間で <code>85e1418</code> → #44、<code>904f4d7</code> → #55</td></tr>
+<tr><td>含有参照: 2つのコミットを両方含む参照・片方だけ含む参照</td><td>git-manager <code>711c961</code> と <code>389f1e3</code> → 両方3件（<code>refs/heads/main</code> ほか）、Aだけ38件（<code>codex/agent-timeline</code> ほか）、Bだけ0件</td></tr>
+<tr><td>含有参照: ローカルブランチからそのチェックアウトのGit詳細を開く</td><td>git-manager <code>711c961</code> → <code>refs/heads/codex/agent-timeline</code> の行に作業パスとリンク（41参照中9件がチェックアウト中）</td></tr>
+<tr><td>reflog: コミット位置が変わった操作だけを表示</td><td>git-manager HEAD 139件 → 126件。<code>e08e648</code> の <code>reset: moving to HEAD</code> が消える。取得境界の行は「直前の記録なし・位置変化は不明」</td></tr>
+<tr><td>reflog: 指定時刻に指していたコミットを引く</td><td>12/3 09:00 → <code>2e21413</code>（記録 12/3 8:48:28）、12/4 09:00 → <code>389f1e3</code>、2020年 → 範囲外</td></tr>
+<tr><td>reflog: checkout の移動元・移動先で絞り込む</td><td><code>main → codex/clarify-branch-direction</code> は 10/7 12:56:13 の1件、逆方向は 12:58:11 の1件</td></tr>
+<tr><td>行帰属: 選んだ行を導入したファイル差分を開く</td><td>git-manager README.md 12行目 → <code>13946b0 → 56c0b65</code> のパッチ、12行目が追加行</td></tr>
+<tr><td>行帰属: 名前変更前のパスに由来する行を抽出</td><td><code>frontend/app/branch-relation.mjs</code> 1–80行 → 旧 <code>.js</code> 由来76行・現在のパス由来4行 →「76 / 80 行を表示」</td></tr>
+<tr><td>行帰属: 取得範囲の git blame コマンドをコピー</td><td>README.md 10–20行 → コピーしたコマンドをターミナルで実行し11行分、12行目は <code>56c0b652</code></td></tr>
+<tr><td>stash: 退避元と今も同じHEADにあるworktree</td><td>thinkplatform <code>a32e80a70</code> → 退避元 <code>90b70bb7e…</code>、<code>…/verify/personal-bot-mixed-reply-before · detached HEAD</code> の1件</td></tr>
+<tr><td>stash: 退避元が違う2つのstashの共通パス</td><td>thinkplatform <code>a32e80a70</code> × <code>12d95a628</code> → 共通1件・比較元のみ6件・比較先のみ11件</td></tr>
+</table>
+
+<h2>UIをリッチにする改善（+2 × 2）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>agentタイムライン: 未確認の判断待ちをプロジェクト別に集計し、件数から絞り込む</td><td>ホーム → design_db 92件 / html-editor 5件 / git-manager 1件。design_db を押すと未確認カード92件、1件確認済みにすると91件、戻すと92件</td></tr>
+<tr><td>worktree台帳: 配置ディレクトリ別にまとめる</td><td>git-manager → <code>git-manager.worktree/codex</code> 30件、<code>git-manager/.claude/worktrees</code> 2件など5グループ。後者を開くと2件のフルパス</td></tr>
+</table>
+
+<h2>加点していないもの</h2>
+<ul>
+<li>レビュー指摘の修正4件（含有参照確認コマンドの引用、reflog指定時刻検索をGitの順序に合わせる、PR共通ファイルに名前変更元を含める、stashパス比較の対象範囲の明記）。</li>
+<li>見送り: 未追跡分の保存ツリーを持つstashの絞り込み（backend変更が必要。ホストの gh 認証が切れており、backendを作り直すとGitHubトークンを渡せないため今回は反映不可）。</li>
+</ul>
+
+<p>テスト: frontend 全件成功、型検査成功。backend は変更なしのため再実行していません。</p>

@@ -6,6 +6,7 @@ import {
   buildWorktreeShareUrl,
   escapeTsvCell,
   filterWorktreeInventory,
+  groupWorktreesByDirectory,
   hasComparableWorktreeHead,
   worktreeAgentReport,
   worktreeBranchFilterValue,
@@ -24,6 +25,7 @@ import {
   worktreePathHeadJson,
   worktreePathsByUnpushedCommit,
   worktreePrunePreviewCommand,
+  worktreeReportBeforeHead,
   summarizeWorktreeHeads,
   worktreeUpstreamKey,
   worktreeSyncThresholdsMatch,
@@ -72,16 +74,7 @@ function lane(path, overrides = {}) {
 
 function filterOptions(overrides = {}) {
   return {
-    query: "",
-    state: "all",
-    health: "all",
-    sync: "all",
-    branch: "all",
-    upstream: "all",
-    head: "all",
-    agent: "all",
-    operation: "all",
-    cleanup: "all",
+    ...WORKTREE_DEFAULT_FILTERS,
     minAhead: null,
     minBehind: null,
     ...overrides,
@@ -130,6 +123,64 @@ test("cleanup requires an available, merged and clean linked worktree", () => {
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ cleanup: "merged-clean" })), [rows[0]]);
 });
 
+test("merged-dirty selects only additional worktrees with both flags confirmed on their exact lane", () => {
+  const path = "/repo/feature";
+  const additional = worktree({ path, is_main: false });
+  const mergedDirty = lane(path, { merged: true, dirty: true });
+  const [unlinked] = buildWorktreeInventory({ worktrees: [additional], lanes: [{ ...mergedDirty, path: "/repo/other" }] });
+  const rows = [
+    { worktree: additional, lane: mergedDirty },
+    { worktree: { ...additional, is_main: true }, lane: mergedDirty },
+    { worktree: { ...additional, is_main: undefined }, lane: mergedDirty },
+    { worktree: additional, lane: { ...mergedDirty, merged: null } },
+    { worktree: additional, lane: { ...mergedDirty, dirty: false } },
+    { worktree: additional, lane: { ...mergedDirty, dirty: null } },
+    unlinked,
+  ];
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ cleanup: "merged-dirty" })), [rows[0]]);
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ cleanup: "merged-dirty", query: "other" })), []);
+});
+
+test("directory groups use the full parent path and preserve filtered row order", () => {
+  const rows = [
+    "/outer/codex/z", "/other/codex/m", "/outer/codex/a", "/outer/codex/sub/a",
+    "/outer/codex/hidden", "/top", "",
+  ].map((path) => ({
+    worktree: worktree({ path }),
+    lane: path.endsWith("/hidden") ? lane(path, { dirty: true }) : lane(path),
+  }));
+  const visible = filterWorktreeInventory(rows, filterOptions({ health: "clean" }));
+  assert.deepEqual([...groupWorktreesByDirectory(visible)], [
+    ["/outer/codex", [rows[0], rows[2]]],
+    ["/other/codex", [rows[1]]],
+    ["/outer/codex/sub", [rows[3]]],
+    ["/", [rows[5]]],
+    [null, [rows[6]]],
+  ]);
+});
+
+test("report-time filter compares absolute times and requires both dates and the exact report path", () => {
+  const path = "/repo/feature";
+  const sameTime = "2026-11-13T13:58:05+09:00";
+  const report = { worktree: path, occurred_at: sameTime };
+  const rows = [
+    ["2026-11-13T04:59:56Z", report],
+    ["2026-11-13T04:58:05Z", report],
+    ["2026-11-13T04:57:00Z", report],
+    [null, report],
+    ["invalid", report],
+    ["2026-11-13T04:59:56Z", null],
+    ["2026-11-13T04:59:56Z", { ...report, occurred_at: null }],
+    ["2026-11-13T04:59:56Z", { ...report, occurred_at: "invalid" }],
+    ["2026-11-13T04:59:56Z", { ...report, worktree: "/repo/other" }],
+  ].map(([date, agent]) => ({
+    worktree: worktree({ path }),
+    lane: lane(path, { last_commit: { date }, agent }),
+  }));
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ reportTime: "head-newer" })), [rows[0]]);
+  assert.equal(worktreeReportBeforeHead(rows[0]).toISOString(), "2026-11-13T04:58:05.000Z");
+});
+
 test("inventory shows only explicit agent reports attributed to that exact worktree", () => {
   const agent = { worktree: "/repo/main", kind: "status", status: "implementing", summary: "実装しています" };
   const worktrees = [worktree(), worktree({ path: "/repo/other", is_main: false })];
@@ -171,7 +222,8 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
     head: "duplicate",
     agent: "decision",
     operation: "in-progress",
-    cleanup: "merged-clean",
+    cleanup: "merged-dirty",
+    reportTime: "head-newer",
     minAhead: "0",
     minBehind: "2",
   };
@@ -180,9 +232,12 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
   assert.equal(url.searchParams.get("tab"), "info");
   assert.equal(url.searchParams.has("range"), false);
   assert.equal(url.searchParams.has("lane"), false);
+  assert.equal(url.searchParams.get("worktreeCleanup"), "merged-dirty");
+  assert.equal(url.searchParams.get("worktreeReportTime"), "head-newer");
   assert.equal(url.hash, "#worktree-explorer-title");
   assert.deepEqual(parseWorktreeUrl(url.search), { filters, invalidParams: [] });
   assert.deepEqual(parseWorktreeUrl("?git=behind").filters, WORKTREE_DEFAULT_FILTERS);
+  assert.equal(parseWorktreeUrl("?worktreeCleanup=merged-clean").filters.cleanup, "merged-clean");
   assert.deepEqual(
     parseWorktreeUrl("?worktreeState=stale&worktreeBranch=branch%3A&worktreeHead=all&worktreeHead=duplicate&worktreeMinBehind=-1&worktreeCleanup=unknown").invalidParams,
     ["worktreeState", "worktreeBranch", "worktreeHead", "worktreeCleanup", "worktreeMinBehind"],

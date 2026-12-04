@@ -431,6 +431,35 @@ button.worktree-explorer-metric {
   gap: 8px;
 }
 
+.worktree-explorer-directory {
+  background: var(--worktree-panel);
+  border: 1px solid var(--worktree-border);
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.worktree-explorer-directory > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+}
+
+.worktree-explorer-directory > summary span {
+  color: var(--worktree-muted);
+  white-space: nowrap;
+}
+
+.worktree-explorer-directory-rows {
+  display: grid;
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+
+.worktree-explorer-directory .worktree-explorer-path {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .worktree-explorer-card {
   align-items: stretch;
   background: var(--worktree-panel);

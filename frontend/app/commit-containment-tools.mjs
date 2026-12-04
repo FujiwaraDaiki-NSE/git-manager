@@ -66,6 +66,61 @@ export function containmentRequestQuery(path, revision) {
   return new URLSearchParams({ path, revision: revision.trim() }).toString();
 }
 
+/**
+ * @template {{ref: string}} T
+ * @param {{refs: T[], truncated: boolean}} first
+ * @param {{refs: T[], truncated: boolean}} second
+ */
+export function compareContainmentRefs(first, second) {
+  const firstNames = new Set(first.refs.map(({ ref }) => ref));
+  const secondByName = new Map(second.refs.map((item) => [item.ref, item]));
+  const both = first.refs.flatMap((item) => {
+    const match = secondByName.get(item.ref);
+    return match === undefined ? [] : [[item, match]];
+  });
+  const firstUnmatched = first.refs.filter(({ ref }) => !secondByName.has(ref));
+  const secondUnmatched = second.refs.filter(({ ref }) => !firstNames.has(ref));
+  return {
+    both,
+    firstOnly: second.truncated ? [] : firstUnmatched.map((item) => [item]),
+    secondOnly: first.truncated ? [] : secondUnmatched.map((item) => [item]),
+    secondUnknown: second.truncated ? firstUnmatched.map((item) => [item]) : [],
+    firstUnknown: first.truncated ? secondUnmatched.map((item) => [item]) : [],
+  };
+}
+
+/**
+ * @template {{ref: string, type: string, peeled_commit: string}} T
+ * @param {Map<string, import("./types").Repo>} repos
+ * @param {string} path
+ * @param {T[]} refs
+ */
+export function matchContainmentCheckouts(repos, path, refs) {
+  const commonDir = repos.get(path)?.common_dir;
+  if (typeof commonDir !== "string" || commonDir.length === 0) return new Map();
+
+  /** @type {Map<string, string[]>} */
+  const pathsByTip = new Map();
+  for (const repo of repos.values()) {
+    if (repo.common_dir !== commonDir || repo.detached === true || repo.pending || repo.error
+      || repo.worktree_state === "prunable" || !repo.path || !repo.branch
+      || typeof repo.head !== "string" || !isContainmentHash(repo.head)) continue;
+    const key = JSON.stringify([`refs/heads/${repo.branch}`, repo.head.toLowerCase()]);
+    const paths = pathsByTip.get(key);
+    if (paths === undefined) pathsByTip.set(key, [repo.path]);
+    else paths.push(repo.path);
+  }
+
+  /** @type {Map<T, string[]>} */
+  const matches = new Map();
+  for (const item of refs) {
+    if (item.type !== "local") continue;
+    const paths = pathsByTip.get(JSON.stringify([item.ref, item.peeled_commit.toLowerCase()]));
+    if (paths !== undefined) matches.set(item, paths);
+  }
+  return matches;
+}
+
 /** @param {unknown} query */
 function normalizedTerms(query) {
   return (typeof query === "string" ? query : "")

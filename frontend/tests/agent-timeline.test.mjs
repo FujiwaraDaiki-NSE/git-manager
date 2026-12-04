@@ -12,6 +12,7 @@ import {
   timelineProjectId,
   timelineWorktreeChanges,
   timelineWorktreeLocation,
+  timelineWorktreeStatusHref,
 } from "../app/agent-timeline-tools.mjs";
 
 test("detached reports select a worktree lane only for a matching detached worktree in the current project", () => {
@@ -50,6 +51,28 @@ test("decision cards use Git changes only from the report's exact project and wo
   assert.match(changes({ ...repo, pending: true }).note, /取得中/);
   assert.match(changes({ ...repo, entries: [], error: "timeout" }).note, /取得できませんでした/);
   assert.match(changes({ ...repo, entries: undefined }).note, /未取得/);
+});
+
+test("decision cards link only to the exact registered worktree in the report's project", () => {
+  const project = { id: "/workspace/project", main_path: "/workspace/project/main" };
+  const worktree = "/worktrees/feature & review";
+  const report = { project_id: project.id, worktree };
+  const repo = { path: worktree, common_dir: project.id, worktree_state: "locked" };
+  const repos = new Map([[worktree, repo]]);
+
+  const url = new URL(timelineWorktreeStatusHref(project, report, repos), "https://example.test");
+  assert.equal(url.pathname, "/project");
+  assert.equal(url.searchParams.get("path"), project.main_path);
+  assert.equal(url.searchParams.get("gitPath"), worktree);
+  assert.equal(url.searchParams.get("gitTab"), "status");
+  assert.equal(timelineWorktreeStatusHref(project, { ...report, worktree: null }, repos), null);
+  assert.equal(timelineWorktreeStatusHref(project, { ...report, project_id: null }, repos), null);
+  assert.equal(timelineWorktreeStatusHref({ ...project, main_path: null }, report, repos), null);
+  assert.equal(timelineWorktreeStatusHref(project, report, null), null);
+  assert.equal(timelineWorktreeStatusHref(project, report, new Map()), null);
+  for (const override of [{ path: project.main_path }, { common_dir: "/other" }, { worktree_state: "prunable" }]) {
+    assert.equal(timelineWorktreeStatusHref(project, report, new Map([[worktree, { ...repo, ...override }]])), null);
+  }
 });
 
 const event = (event_id, occurred_at, extra = {}) => ({
@@ -152,8 +175,8 @@ test("freshness partitions explicit reports at 24h without changing status", asy
 test("missing and invalid report timestamps remain unknown rather than recent or old", async () => {
   const { classifyCurrentAgentRows } = await import("../app/agent-timeline-tools.mjs");
   const rows = [
-    { task: event("waiting", null, { status: "waiting_for_user" }) },
-    { task: event("active", "invalid", { status: "implementing" }) },
+    { project: { id: "project" }, task: event("waiting", null, { status: "waiting_for_user" }) },
+    { project: { id: "project" }, task: event("active", "invalid", { status: "implementing" }) },
   ];
   const groups = classifyCurrentAgentRows(rows, Date.now());
   assert.deepEqual(groups.decision.unknown, [rows[0]]);

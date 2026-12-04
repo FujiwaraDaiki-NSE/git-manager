@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import {
   BLAME_LINE_ORDER_VALUES,
   blameCommitSummary,
+  blameIntroductionPatch,
   blameJson,
   blameRawLineContent,
   blameRawLineContentIsNonContiguous,
+  blameReproductionCommand,
+  blameSourcePaths,
   filterBlameInvestigationLines,
   groupBlameLines,
   orderBlameLines,
@@ -36,6 +39,7 @@ function explicitFilters(overrides = {}) {
     dateTo: "",
     subsetStart: "",
     subsetEnd: "",
+    sourcePathFilter: null,
     ...overrides,
   };
 }
@@ -48,6 +52,40 @@ test("calendar date filters use local inclusive days and reject invalid or rever
   assert.throws(() => resolveBlameDateRange("2024-01-12", "2024-01-11"), /作成日時の終了日は開始日以降/);
   assert.throws(() => resolveBlameDateRange("2024-02-30", ""), /作成日時の開始日は実在する日付/);
   assert.throws(() => resolveBlameDateRange("2024-1-01", ""), /YYYY-MM-DD/);
+});
+
+test("previous path counts and filters use exact paths within the fetched range", () => {
+  const withPaths = [
+    { ...lines[0], path: "src/File.js" },
+    { ...lines[1], path: "src/File.js" },
+    { ...lines[2], path: "src/File.js.bak" },
+    { ...lines[3], path: "src/File.mjs" },
+  ];
+  assert.deepEqual(blameSourcePaths(withPaths, "src/File.mjs"), {
+    currentCount: 1,
+    previousPaths: new Map([["src/File.js", 2], ["src/File.js.bak", 1]]),
+  });
+  assert.deepEqual(filterBlameInvestigationLines(withPaths, explicitFilters({
+    sourcePathFilter: "src/File.js",
+    commitFilter: commitA,
+  })), [withPaths[0]]);
+});
+
+test("introduction patch matches both paths and preserves whether the file section is complete", () => {
+  const unrelated = "diff --git a/other b/new.js\nrename from other\nrename to new.js\n";
+  const target = 'diff --git "a/old\\tname.js" b/new.js\n@@ -1 +1 @@\n-before\n+after\n';
+  assert.deepEqual(blameIntroductionPatch(unrelated + target, false, "old\tname.js", "new.js"), { patch: target, complete: true });
+  assert.deepEqual(blameIntroductionPatch(target + unrelated, true, "old\tname.js", "new.js"), { patch: target, complete: true });
+  assert.deepEqual(blameIntroductionPatch(unrelated + target, true, "old\tname.js", "new.js"), { patch: target, complete: false });
+  assert.deepEqual(blameIntroductionPatch(unrelated, true, "old\tname.js", "new.js"), { patch: null, complete: false });
+});
+
+test("blame reproduction uses the pinned revision and range and shell-quotes literal paths", () => {
+  const result = { pinned_hash: commitA, source_file: ":(glob)src/what's [new].js", start: 10, end: 20 };
+  assert.equal(blameReproductionCommand("/work tree/it's repo", result),
+    `git -C '/work tree/it'\\''s repo' -c core.quotepath=false --literal-pathspecs blame --line-porcelain --no-textconv --encoding=UTF-8 -L 10,20 ${commitA} -- ':(glob)src/what'\\''s [new].js'`);
+  assert.throws(() => blameReproductionCommand("/repo", { ...result, pinned_hash: "HEAD" }), /pinned_hash/);
+  assert.throws(() => blameReproductionCommand("/repo", { ...result, source_file: undefined }), /Shell value/);
 });
 
 test("fetched-line subset accepts explicit blank bounds and validates positive safe integers", () => {

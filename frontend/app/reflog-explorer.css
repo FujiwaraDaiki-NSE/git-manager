@@ -162,6 +162,21 @@
 .reflog-explorer-latest-toggle { cursor: pointer; }
 .reflog-explorer-latest-toggle input { width: auto; min-height: auto; }
 
+.reflog-explorer-tools .reflog-explorer-position-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.reflog-explorer-position-toggle input { width: auto; min-height: auto; }
+
+.reflog-explorer-time-lookup { align-items: center; }
+.reflog-explorer-time-lookup label { flex: 0 1 235px; }
+.reflog-explorer-time-result { margin: 0; overflow-wrap: anywhere; color: var(--control-ink, var(--ink)); }
+.reflog-explorer-previous-unknown { color: var(--control-muted, var(--muted)); font: 10px var(--control-mono, var(--mono)); }
+
 .reflog-explorer-error {
   display: flex;
   align-items: center;

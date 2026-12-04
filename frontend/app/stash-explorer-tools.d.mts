@@ -1,3 +1,5 @@
+import type { ProjectWorktree } from "./types";
+
 export type StashSummary = {
   hash: string;
   selector: string;
@@ -46,5 +48,11 @@ export function adjacentStashes(stashes: StashSummary[], selectedHash: string | 
   next: StashSummary | null;
 };
 export function stashInvestigationMarkdown(detail: StashDetail, path: string): string;
+export function stashHeadWorktrees(headParent: string | null, projectWorktrees: ProjectWorktree[]): ProjectWorktree[] | null;
+export function stashPathComparison(base: StashDetail, target: StashDetail): {
+  common: string[];
+  baseOnly: string[];
+  targetOnly: string[];
+};
 export function stashCommand(path: string, command: string | null | undefined): string | null;
 export function stashPartLabel(part: "tracked" | "untracked"): string;

@@ -78,11 +78,34 @@ export function timelineWorktreeLocation(path, projectId, reportedBranch, repos)
  * @param {Pick<import("./types").AgentTask, "project_id" | "worktree">} report
  * @param {ReadonlyMap<string, import("./types").Repo> | null} repos
  */
-export function timelineWorktreeChanges({ project_id, worktree }, repos) {
-  if (!project_id || !worktree) return { entries: null, note: "報告時のプロジェクトまたはworktreeパスが未取得です。" };
+function reportedWorktree({ project_id, worktree }, repos) {
+  if (!project_id || !worktree) return null;
+  const repo = repos?.get(worktree);
+  return repo?.common_dir === project_id && repo.path === worktree ? repo : null;
+}
+
+/**
+ * @param {Pick<import("./types").ProjectSummary, "id" | "main_path">} project
+ * @param {Pick<import("./types").AgentTask, "project_id" | "worktree">} report
+ * @param {ReadonlyMap<string, import("./types").Repo> | null} repos
+ */
+export function timelineWorktreeStatusHref(project, report, repos) {
+  if (!project.main_path || project.id !== report.project_id) return null;
+  const repo = reportedWorktree(report, repos);
+  if (repo === null || repo.worktree_state === "prunable") return null;
+  const params = new URLSearchParams({ path: project.main_path, tab: "flow", range: "7d", gitPath: repo.path, gitTab: "status" });
+  return `/project?${params}`;
+}
+
+/**
+ * @param {Pick<import("./types").AgentTask, "project_id" | "worktree">} report
+ * @param {ReadonlyMap<string, import("./types").Repo> | null} repos
+ */
+export function timelineWorktreeChanges(report, repos) {
+  if (!report.project_id || !report.worktree) return { entries: null, note: "報告時のプロジェクトまたはworktreeパスが未取得です。" };
   if (repos === null) return { entries: null, note: "現在の台帳を取得できていません。" };
-  const repo = repos.get(worktree);
-  if (repo?.common_dir !== project_id || repo.path !== worktree) {
+  const repo = reportedWorktree(report, repos);
+  if (repo === null) {
     return { entries: null, note: "現在の台帳に報告時のworktreeがありません。" };
   }
   if (repo.worktree_state === "prunable") return { entries: null, note: "作業ディレクトリが存在しません。" };
@@ -163,12 +186,17 @@ export function agentReportFreshness(occurredAt, now) {
   return !Number.isFinite(time) ? "unknown"
     : now - time >= AGENT_REPORT_RECENT_MS ? "old" : "recent";
 }
-const progressStatuses = new Set(["investigating", "implementing", "testing", "reviewing"]);
+export const AGENT_PROGRESS_STATUSES = new Set(["investigating", "implementing", "testing", "reviewing"]);
+
+/** @param {{project: {id: string}, task: import("./types").AgentTask}[]} rows @param {number} now */
 export function classifyCurrentAgentRows(rows, now) {
+  /** @type {Map<string, number>} */
+  const decisionCountsByProject = new Map();
   const groups = {
     decision: { recent: [], old: [], unknown: [] },
     active: [], finished: [], old: [], unknown: [],
     decisionCounts: Object.fromEntries(AGENT_DECISION_STATUSES.map((status) => [status, 0])),
+    decisionCountsByProject,
   };
   for (const row of rows) {
     const status = agentTaskState(row.task);
@@ -176,8 +204,10 @@ export function classifyCurrentAgentRows(rows, now) {
     if (AGENT_DECISION_STATUSES.includes(status)) {
       groups.decision[freshness].push(row);
       groups.decisionCounts[status] += 1;
+      const projectId = row.project.id;
+      decisionCountsByProject.set(projectId, (decisionCountsByProject.get(projectId) ?? 0) + 1);
     } else if (freshness !== "recent") groups[freshness].push(row);
-    else if (progressStatuses.has(status)) groups.active.push(row);
+    else if (AGENT_PROGRESS_STATUSES.has(status)) groups.active.push(row);
     else groups.finished.push(row);
   }
   return groups;

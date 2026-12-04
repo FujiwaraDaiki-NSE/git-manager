@@ -1,3 +1,5 @@
+import { isContainmentHash } from "./commit-containment-tools.mjs";
+
 /**
  * Pure helpers for the read-only stash explorer.
  *
@@ -263,11 +265,33 @@ export function stashPartLabel(part) {
   return part === "tracked" ? "追跡済みの変更" : "未追跡ファイル";
 }
 
+/** Find existing worktrees at the exact commit stored as the stash's first parent. */
+export function stashHeadWorktrees(headParent, projectWorktrees) {
+  if (!isContainmentHash(headParent)) return null;
+  return projectWorktrees.filter(({ head, state, git_dir_missing }) =>
+    head === headParent && state !== "prunable" && !git_dir_missing);
+}
+
+function stashSavedPaths(stash) {
+  return new Set([...stash.tracked.files, ...stash.untracked.files].map(({ path }) => path));
+}
+
+/** Partition the exact saved paths, regardless of how they were tracked. */
+export function stashPathComparison(base, target) {
+  const basePaths = stashSavedPaths(base);
+  const targetPaths = stashSavedPaths(target);
+  return {
+    common: [...basePaths].filter((path) => targetPaths.has(path)).sort(),
+    baseOnly: [...basePaths].filter((path) => !targetPaths.has(path)).sort(),
+    targetOnly: [...targetPaths].filter((path) => !basePaths.has(path)).sort(),
+  };
+}
+
 /** Match exact saved paths against a worktree's reported status entries. */
 export function stashWorktreeOverlap(stash, worktree, reposLoading) {
   if (reposLoading || worktree === null || worktree.pending || worktree.error || !Array.isArray(worktree.entries)) return null;
 
-  const savedPaths = new Set([...stash.tracked.files, ...stash.untracked.files].map((file) => file.path));
+  const savedPaths = stashSavedPaths(stash);
   const matches = new Map();
   const addMatch = (path, xy) => {
     if (!matches.has(path)) matches.set(path, new Set());

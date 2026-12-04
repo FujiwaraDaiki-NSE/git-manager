@@ -10,9 +10,11 @@ import {
   stashComparison,
   stashDateRangeError,
   stashHashList,
+  stashHeadWorktrees,
   stashInventoryCsv,
   stashInvestigationMarkdown,
   stashPartLabel,
+  stashPathComparison,
   stashWorktreeOverlap,
 } from "../app/stash-explorer-tools.mjs";
 
@@ -176,5 +178,40 @@ test("stash comparison requires the same HEAD and preserves full hashes in eithe
   assert.equal(stashComparison(target, base).target, base.hash);
   assert.equal(stashComparison(base, { ...target, head_parent: "d".repeat(40) }), null);
   assert.equal(stashComparison(base, base), null);
+});
+
+test("stash HEAD matching includes all existing worktrees at the full hash", () => {
+  const head = "a".repeat(40);
+  const attached = { path: "/repo", head, state: "ok", git_dir_missing: false, detached: false };
+  const detached = { ...attached, path: "/detached", state: "locked", detached: true };
+  const worktrees = [
+    attached,
+    detached,
+    { ...attached, path: "/different", head: `${head.slice(0, -1)}b` },
+    { ...attached, path: "/prunable", state: "prunable" },
+    { ...attached, path: "/missing", git_dir_missing: true },
+    { ...attached, path: "/unknown", head: null },
+    { ...attached, path: "/short", head: head.slice(0, 10) },
+  ];
+  assert.deepEqual(stashHeadWorktrees(head, worktrees), [attached, detached]);
+  assert.deepEqual(stashHeadWorktrees("b".repeat(40), worktrees), []);
+  assert.equal(stashHeadWorktrees(null, worktrees), null);
+  assert.equal(stashHeadWorktrees(head.slice(0, 10), worktrees), null);
+});
+
+test("stash path comparison deduplicates exact paths across tracked and untracked files", () => {
+  const base = {
+    tracked: { files: [{ path: "shared.txt" }, { path: "Base.txt" }] },
+    untracked: { files: [{ path: "shared.txt" }, { path: "base-only.txt" }] },
+  };
+  const target = {
+    tracked: { files: [{ path: "base.txt" }] },
+    untracked: { files: [{ path: "shared.txt" }, { path: "target-only.txt" }] },
+  };
+  assert.deepEqual(stashPathComparison(base, target), {
+    common: ["shared.txt"],
+    baseOnly: ["Base.txt", "base-only.txt"],
+    targetOnly: ["base.txt", "target-only.txt"],
+  });
 });
 

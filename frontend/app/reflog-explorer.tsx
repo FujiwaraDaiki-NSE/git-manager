@@ -18,6 +18,7 @@ import {
   UNKNOWN_OPERATION_KIND_FILTER,
   adjacentReflogRecords,
   encodeReflogActor,
+  filterReflogCheckout,
   filterReflogInvestigation,
   hasUnknownReflogActor,
   hasUnknownReflogOperation,
@@ -28,6 +29,8 @@ import {
   reflogInvestigationMarkdown,
   reflogOperationKind,
   reflogOperationKinds,
+  reflogPositionChanges,
+  reflogRecordAtTime,
   reflogRecordIdentity,
   reflogRecordRange,
   reflogWorktreeOptions,
@@ -148,6 +151,9 @@ function CommitDetailPane({ path, hash }: { path: string; hash: string }) {
 export type ReflogExplorerProps = { path: string; projectWorktrees?: ProjectWorktree[] };
 
 export default function ReflogExplorer({ path: mainPath, projectWorktrees }: ReflogExplorerProps) {
+  // Records are first loaded from inside the open panel, then hidden on collapse.
+  const [showRecords, setShowRecords] = useState(true);
+  const [rangeOpen, setRangeOpen] = useState(true);
   const [path, setPath] = useState(mainPath);
   const worktrees = projectWorktrees === undefined ? null : reflogWorktreeOptions(projectWorktrees, mainPath);
   const pathAvailable = path === mainPath || worktrees?.some((worktree) => worktree.path === path) === true;
@@ -159,6 +165,10 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
   const [endDate, setEndDate] = useState<string | null>(null);
   const [order, setOrder] = useState<ReflogOrder>("git");
   const [latestOnly, setLatestOnly] = useState(false);
+  const [positionChangesOnly, setPositionChangesOnly] = useState(false);
+  const [checkoutFrom, setCheckoutFrom] = useState<string | null>(null);
+  const [checkoutTo, setCheckoutTo] = useState<string | null>(null);
+  const [lookupTime, setLookupTime] = useState("");
   const [view, setView] = useState<ReflogView>("table");
   const [inventory, setInventory] = useState<ReflogInventory | null>(null);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -183,6 +193,10 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
     setEndDate(null);
     setOrder("git");
     setLatestOnly(false);
+    setPositionChangesOnly(false);
+    setCheckoutFrom(null);
+    setCheckoutTo(null);
+    setLookupTime("");
     setView("table");
     setInventory(null);
     setSelectedRecordId(null);
@@ -198,16 +212,24 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
   }, [clearInvestigation, pathAvailable]);
 
   const dateRangeError = useMemo(() => reflogDateRangeError(startDate, endDate), [endDate, startDate]);
-  const filtered = useMemo(
-    () => filterReflogInvestigation(inventory?.records ?? [], {
+  const filtered = useMemo(() => {
+    if (inventory === null) return [];
+    const records = positionChangesOnly ? reflogPositionChanges(inventory.records) : inventory.records;
+    return filterReflogInvestigation(filterReflogCheckout(records, checkoutFrom, checkoutTo), {
       query,
       actorFilter,
       operationFilter,
       startDate,
       endDate,
-    }) as ReflogRecord[],
-    [actorFilter, endDate, inventory?.records, operationFilter, query, startDate],
-  );
+    }) as ReflogRecord[];
+  }, [actorFilter, checkoutFrom, checkoutTo, endDate, inventory, operationFilter, positionChangesOnly, query, startDate]);
+  const lookupTimestamp = Date.parse(lookupTime);
+  const recordAtTime = useMemo(() =>
+    inventory !== null && Number.isFinite(lookupTimestamp)
+      ? reflogRecordAtTime(inventory.records, lookupTimestamp)
+      : null,
+  [inventory, lookupTimestamp]);
+  const oldestRecord = inventory?.records.at(-1);
   // Deduplication intentionally runs while the filtered rows still retain
   // Git's newest-first inventory order.  The selected semantic order is a
   // presentation concern applied only afterward.
@@ -236,6 +258,10 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
     setOperationFilter(null);
     setOrder("git");
     setLatestOnly(false);
+    setPositionChangesOnly(false);
+    setCheckoutFrom(null);
+    setCheckoutTo(null);
+    setLookupTime("");
     setInventory(null);
     setSelectedRecordId(null);
     setBaseRecordId(null);
@@ -365,7 +391,9 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
   }
 
   return (
-    <details className="reflog-explorer">
+    <details className="reflog-explorer" onToggle={(event) => {
+      if (event.target === event.currentTarget) setShowRecords(event.currentTarget.open);
+    }}>
       <summary>参照の移動履歴を調べる <span>reflog・絞り込み・並び替え・調査レポート</span></summary>
       <div className="reflog-explorer-body">
         <div className="reflog-explorer-heading">
@@ -424,22 +452,63 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
               <label className="reflog-explorer-search"><span>操作・メッセージ・hash・actorを検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="空白でAND検索" aria-label="reflogを検索" /></label>
               <label><span>actor（完全一致）</span><select aria-label="reflogのactorで絞り込み" value={actorFilter ?? ""} onChange={(event) => setActorFilter(event.target.value || null)}><option value="">すべて</option>{actors.map((actor) => <option key={actor} value={encodeReflogActor(actor)}>{actor}</option>)}{hasUnknownReflogActor(inventory.records) && <option value={UNKNOWN_ACTOR_FILTER}>actor未取得</option>}</select></label>
               <label><span>操作種別（prefix）</span><select aria-label="reflogの操作種別で絞り込み" value={operationFilter ?? ""} onChange={(event) => setOperationFilter(event.target.value || null)}><option value="">すべて</option>{operationKinds.map((kind) => <option key={kind} value={kind}>{kind}</option>)}{hasUnknownReflogOperation(inventory.records) && <option value={UNKNOWN_OPERATION_KIND_FILTER}>操作種別未取得</option>}</select></label>
+              <label className="reflog-explorer-checkout-from"><span>checkout の移動元（完全一致）</span><input type="text" value={checkoutFrom ?? ""} onChange={(event) => setCheckoutFrom(event.target.value === "" ? null : event.target.value)} /></label>
+              <label className="reflog-explorer-checkout-to"><span>checkout の移動先（完全一致）</span><input type="text" value={checkoutTo ?? ""} onChange={(event) => setCheckoutTo(event.target.value === "" ? null : event.target.value)} /></label>
               <label><span>開始日（ローカル）</span><input type="date" value={startDate ?? ""} onChange={(event) => setStartDate(event.target.value === "" ? null : event.target.value)} aria-invalid={Boolean(dateRangeError)} /></label>
               <label><span>終了日（ローカル）</span><input type="date" value={endDate ?? ""} onChange={(event) => setEndDate(event.target.value === "" ? null : event.target.value)} aria-invalid={Boolean(dateRangeError)} /></label>
               <label><span>並び順</span><select aria-label="reflogの並び順" value={order} onChange={(event) => setOrder(event.target.value as ReflogOrder)}><option value="git">Gitの履歴順</option><option value="newest">日時が新しい順</option><option value="oldest">日時が古い順</option></select></label>
               <div className="reflog-explorer-view-toggle" role="group" aria-label="reflogの表示形式"><span>表示形式</span><button type="button" className="subtle-button" aria-pressed={view === "table"} onClick={() => setView("table")}>表</button><button type="button" className="subtle-button" aria-pressed={view === "cards"} onClick={() => setView("cards")}>カード</button></div>
               <label className="reflog-explorer-latest-toggle"><input type="checkbox" checked={latestOnly} onChange={(event) => setLatestOnly(event.target.checked)} /> <span>コミットごとに最新の操作1件</span></label>
-              <button className="subtle-button" type="button" onClick={() => { setQuery(""); setActorFilter(null); setOperationFilter(null); setStartDate(null); setEndDate(null); setOrder("git"); setLatestOnly(false); setExportStatus(""); }} disabled={!query && actorFilter === null && operationFilter === null && startDate === null && endDate === null && order === "git" && !latestOnly}>条件をリセット</button>
+              <label className="reflog-explorer-position-toggle"><input type="checkbox" checked={positionChangesOnly} onChange={(event) => setPositionChangesOnly(event.target.checked)} /> <span>コミット位置が変わった操作のみ</span></label>
+              <button
+                className="subtle-button"
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setActorFilter(null);
+                  setOperationFilter(null);
+                  setStartDate(null);
+                  setEndDate(null);
+                  setOrder("git");
+                  setLatestOnly(false);
+                  setPositionChangesOnly(false);
+                  setCheckoutFrom(null);
+                  setCheckoutTo(null);
+                  setExportStatus("");
+                }}
+                disabled={!query && actorFilter === null && operationFilter === null && startDate === null && endDate === null && order === "git" && !latestOnly && !positionChangesOnly && checkoutFrom === null && checkoutTo === null}
+              >条件をリセット</button>
               <button className="subtle-button" type="button" onClick={exportCsv} disabled={visible.length === 0}>表示中をCSV保存</button>
               <button className="subtle-button" type="button" onClick={exportJson} disabled={visible.length === 0}>表示中をJSON保存</button>
               {visible.length > 0 && <CopyButton value={reflogHashList(visible)} label="表示中コミットのハッシュをコピー" />}
               {command && <CopyButton value={command} label="reflog確認コマンドをコピー" />}
             </div>
             {dateRangeError && <p className="reflog-explorer-date-error" role="alert">{dateRangeError}</p>}
+            {inventory.records.length > 0 && (
+              <div className="reflog-explorer-tools reflog-explorer-time-lookup" role="group" aria-label="指定時刻のコミットを調べる">
+                <label>
+                  <span>指定時刻（ローカル）</span>
+                  <input type="datetime-local" step={1} value={lookupTime} onChange={(event) => setLookupTime(event.target.value)} />
+                </label>
+                {lookupTime !== "" && (
+                  <p className="reflog-explorer-time-result" role="status">
+                    {recordAtTime ? (
+                      <>指定時刻の <code>{inventory.ref}</code> <code title={recordAtTime.hash}>{shortHash(recordAtTime.hash)}</code>（記録日時 <time dateTime={recordAtTime.date ?? undefined}>{exactDate(recordAtTime.date)}</time>）</>
+                    ) : Number.isFinite(lookupTimestamp)
+                      ? "範囲外（指定時刻以前の日時を持つ取得済みの記録がありません）"
+                      : "有効な日時を指定してください。"}
+                  </p>
+                )}
+                {recordAtTime && (
+                  <button className="subtle-button" type="button" onClick={() => setSelectedRecordId(recordAtTime.recordId)}>この操作を表示</button>
+                )}
+              </div>
+            )}
             <div className="reflog-explorer-coverage" role="status">
               <span>表示 {visible.length} / 一致 {filtered.length} / 取得済み {inventory.records.length}件</span>
               <span>{inventory.ref}</span>
               {latestOnly && <span>コミットごとに最新の操作のみ</span>}
+              {positionChangesOnly && oldestRecord && <span>直前の記録が取得範囲外のため、最古の1件は除外</span>}
               {navigation.index >= 0 && <span>選択 {navigation.index + 1} / {navigation.count}</span>}
               {selectedRecordId !== null && navigation.index < 0 && <span>選択中の操作は現在の条件外</span>}
               {exportStatus && <span>{exportStatus}</span>}
@@ -452,10 +521,10 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
                 {(baseRecord || targetRecord) && <button className="subtle-button" type="button" onClick={() => { setBaseRecordId(null); setTargetRecordId(null); }}>比較選択を解除</button>}
               </div>
             )}
-            {operationRange.length > 0 && (
-              <details className="reflog-explorer-range" open>
+            {showRecords && operationRange.length > 0 && (
+              <details className="reflog-explorer-range" open={rangeOpen} onToggle={(event) => setRangeOpen(event.currentTarget.open)}>
                 <summary>選択区間の操作 {operationRange.length}件（Gitの履歴順）</summary>
-                <ol>
+                {rangeOpen && <ol>
                   {operationRange.map((record) => (
                     <li key={record.recordId}>
                       {record.recordId === targetRecordId && <strong>比較先 </strong>}
@@ -465,10 +534,10 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
                       {messageValue(record)}
                     </li>
                   ))}
-                </ol>
+                </ol>}
               </details>
             )}
-            {inventory.records.length === 0 ? (
+            {showRecords && (inventory.records.length === 0 ? (
               <p className="reflog-explorer-empty" role="status">{inventory.available ? "保存された移動記録は0件です。" : "この参照の移動履歴は保存されていません（参照が存在しない場合もあります）。"}</p>
             ) : visible.length === 0 ? (
               <p className="reflog-explorer-empty" role="status">取得済みの reflog に一致する履歴はありません。</p>
@@ -481,7 +550,7 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
                     const kind = reflogOperationKind(record);
                     return <tr key={record.recordId} className={selected ? "is-selected" : undefined}>
                       <td><time dateTime={record.date ?? undefined}>{exactDate(record.date)}</time></td>
-                      <td className="reflog-explorer-message"><strong>{kind ?? "操作種別未取得"}</strong><span>{messageValue(record)}</span></td>
+                      <td className="reflog-explorer-message"><strong>{kind ?? "操作種別未取得"}</strong><span>{messageValue(record)}</span>{record === oldestRecord && <span className="reflog-explorer-previous-unknown">直前の記録なし・位置変化は不明</span>}</td>
                       <td>{record.actor || "actor未取得"}</td>
                       <td className="reflog-explorer-hash"><code title={record.hash}>{shortHash(record.hash)}</code><CopyButton value={record.hash} label="コミットIDをコピー" /></td>
                       <td><div className="reflog-explorer-row-actions"><button className="table-action" type="button" onClick={() => setSelectedRecordId(record.recordId)}>{selected ? "表示中" : "操作を表示"}</button>{comparisonActions(record)}</div></td>
@@ -497,12 +566,13 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
                   return <article className={`reflog-explorer-card${selected ? " is-selected" : ""}`} key={record.recordId} role="listitem">
                     <div className="reflog-explorer-card-heading"><strong>{kind ?? "操作種別未取得"}</strong><time dateTime={record.date ?? undefined}>{exactDate(record.date)}</time></div>
                     <p className="reflog-explorer-card-message">{messageValue(record)}</p>
+                    {record === oldestRecord && <span className="reflog-explorer-previous-unknown">直前の記録なし・位置変化は不明</span>}
                     <dl><div><dt>actor</dt><dd>{record.actor || "actor未取得"}</dd></div><div><dt>hash</dt><dd><code title={record.hash}>{shortHash(record.hash)}</code></dd></div><div><dt>selector</dt><dd><code>{record.selector || "selector未取得"}</code></dd></div></dl>
                     <div className="reflog-explorer-card-actions"><CopyButton value={record.hash} label="コミットIDをコピー" /><button className="table-action" type="button" onClick={() => setSelectedRecordId(record.recordId)}>{selected ? "表示中" : "操作を表示"}</button>{comparisonActions(record)}</div>
                   </article>;
                 })}
               </div>
-            )}
+            ))}
             <div className="reflog-explorer-navigation" role="group" aria-label="表示中reflogの移動">
               <button type="button" className="subtle-button" onClick={() => navigation.previous && setSelectedRecordId(navigation.previous.recordId)} disabled={navigation.previous === null}>← 前の操作</button>
               <button type="button" className="subtle-button" onClick={() => navigation.next && setSelectedRecordId(navigation.next.recordId)} disabled={navigation.next === null}>次の操作 →</button>

@@ -6,6 +6,8 @@ import { runInNewContext } from "node:vm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { isAcknowledged, updateAcknowledgements } from "../app/agent-acknowledgements.mjs";
+import { classifyCurrentAgentRows } from "../app/agent-timeline-tools.mjs";
 
 import {
   TIMELINE_KIND_ALL,
@@ -272,6 +274,54 @@ test("history shows explicit status changes within each project and branch, incl
   }));
   assert.equal((html.match(/実装中 → 入力待ち/g) ?? []).length, 1);
   assert.match(html, /class="agent-timeline-status">入力待ち<\/span>/);
+});
+
+test("project counts use only the unacknowledged decision rows under current filters", () => {
+  const timestamp = "2026-10-01T10:00:00+09:00";
+  const row = (project, branch, status, summary) => ({
+    project: { ...project, name: "同名のプロジェクト" },
+    task: event(branch, timestamp, { project_id: project.id, branch, status, summary }),
+  });
+  const waiting = row(projectA, "first", "waiting_for_user", "対象");
+  const rows = [
+    waiting,
+    row(projectA, "second", "review_required", "対象"),
+    row(projectA, "third", "blocked", "除外"),
+    row(projectA, "fourth", "testing", "対象"),
+    row(projectB, "first", "merge_ready", "対象"),
+  ];
+  const counts = (options, acknowledged) => [...classifyCurrentAgentRows(
+    filterTimelineCurrentRows(rows, options).filter(({ task }) => !isAcknowledged(task, acknowledged)),
+    Date.parse(timestamp),
+  ).decisionCountsByProject];
+  const query = { query: "対象" };
+  const acknowledged = updateAcknowledgements([waiting.task], {}, true);
+  assert.deepEqual(counts(filters(query), {}), [[projectA.id, 2], [projectB.id, 1]]);
+  assert.deepEqual(counts(filters({ ...query, projectId: projectA.id }), {}), [[projectA.id, 2]]);
+  assert.deepEqual(counts(filters(query), acknowledged), [[projectA.id, 1], [projectB.id, 1]]);
+});
+
+test("work resumption requires a transition from a decision status to explicit progress", () => {
+  const timestamp = "2026-11-21T08:55:00+09:00";
+  const report = (eventId, sequence, status, extra = {}) => event(eventId, timestamp, { sequence, status, ...extra });
+  const waiting = report("waiting", 2733, "waiting_for_user");
+  const questionUpdate = { ...report("question-update", 2734, "waiting_for_user"), decision: { question: "更新" } };
+  const resumed = report("resumed", 2735, "testing");
+  const events = [
+    waiting,
+    questionUpdate,
+    report("lifecycle", 2735, "testing", { kind: "lifecycle" }),
+    report("different-branch", 2735, "investigating", { branch: "other" }),
+    report("different-project", 2735, "implementing", { project_id: projectB.id }),
+    resumed,
+    report("still-working", 2736, "reviewing"),
+    report("blocked", 2737, "blocked"),
+    report("stopped", 2738, "stopped"),
+  ];
+  const comparisons = timelineStatusComparisons(events);
+  assert.deepEqual([...comparisons.workResumptions], [resumed.event_id]);
+  assert.equal(comparisons.previousReports.get(resumed.event_id), questionUpdate);
+  assert.equal(timelineStatusComparisons([resumed]).workResumptions.size, 0);
 });
 
 test("detached status changes require the same reported worktree", () => {

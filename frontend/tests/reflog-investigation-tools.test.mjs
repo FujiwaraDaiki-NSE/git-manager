@@ -6,6 +6,7 @@ import {
   adjacentReflogRecords,
   deduplicateReflogByHash,
   encodeReflogActor,
+  filterReflogCheckout,
   filterReflogInvestigation,
   hasUnknownReflogActor,
   hasUnknownReflogOperation,
@@ -15,6 +16,8 @@ import {
   reflogInvestigationMarkdown,
   reflogOperationKind,
   reflogOperationKinds,
+  reflogPositionChanges,
+  reflogRecordAtTime,
   reflogRecordIdentity,
   reflogRecordRange,
   reflogWorktreeOptions,
@@ -123,6 +126,45 @@ test("latest-per-hash keeps the first Git-order row and does not mutate input", 
   assert.deepEqual(reduced.map((record) => record.selector), [records[0].selector, records[1].selector]);
   assert.deepEqual(deduplicateReflogByHash(input), reduced);
   assert.deepEqual(input, [records[0], duplicate, records[1]]);
+});
+
+test("position changes compare Git-order neighbors before searching or sorting", () => {
+  const commit = { ...records[0], message: "commit: fix" };
+  const reset = { ...commit, message: "reset: moving to HEAD" };
+  const inventory = [reset, commit, records[1], records[2]];
+  const changed = reflogPositionChanges(inventory);
+  assert.deepEqual(changed, [commit, records[1]]);
+  assert.deepEqual(filterReflogInvestigation(changed, options({ query: "fix" })), [commit]);
+  assert.deepEqual(sortReflog(changed, "oldest"), [records[1], commit]);
+  assert.deepEqual(reflogPositionChanges([records[2]]), []);
+});
+
+test("time lookup uses the first eligible reflog entry in Git order", () => {
+  const first = { ...records[1], date: "2026-10-02T03:00:00Z" };
+  const inventory = [records[0], first, records[2], records[1], records[4]];
+  assert.equal(reflogRecordAtTime(inventory, Date.parse("2026-10-02T12:00:00+09:00")), first);
+  assert.equal(reflogRecordAtTime(inventory, Date.parse("2026-10-03T09:00:00+09:00")), first);
+  assert.equal(reflogRecordAtTime(inventory, Date.parse("2026-10-01T11:59:59+09:00")), null);
+  assert.throws(() => reflogRecordAtTime(inventory, undefined), /finite number/);
+});
+
+test("time lookup follows Git order when reflog timestamps are out of order", () => {
+  const inventory = [records[0], records[2], records[1]];
+  assert.equal(reflogRecordAtTime(inventory, Date.parse("2026-10-02T13:00:00+09:00")), records[2]);
+});
+
+test("checkout direction filters rows independently of hash with case-sensitive exact endpoints", () => {
+  const outward = records[0];
+  const inward = { ...outward, message: "checkout: moving from feature to main" };
+  const malformed = { ...outward, message: "checkout: moving from main to" };
+  const inventory = [outward, malformed, inward, records[1]];
+  assert.deepEqual(filterReflogCheckout(inventory, "main", "feature"), [outward]);
+  assert.deepEqual(filterReflogCheckout(inventory, "feature", "main"), [inward]);
+  assert.deepEqual(filterReflogCheckout(inventory, null, "main"), [inward]);
+  assert.deepEqual(filterReflogCheckout(inventory, "main", null), [outward]);
+  assert.deepEqual(filterReflogCheckout(inventory, "Main", "feat"), []);
+  assert.deepEqual(filterReflogCheckout(inventory, null, null), inventory);
+  assert.throws(() => filterReflogCheckout(inventory, "main"), /non-empty string/);
 });
 
 test("adjacent navigation follows visible record identities, including duplicate hashes", () => {

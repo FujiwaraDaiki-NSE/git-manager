@@ -21,9 +21,11 @@ const {
   stashComparison,
   stashDateRangeError,
   stashHashList,
+  stashHeadWorktrees,
   stashInventoryCsv,
   stashInvestigationMarkdown,
   stashPartLabel,
+  stashPathComparison,
   stashWorktreeOverlap,
   sortStashes,
 } = stashTools as typeof stashTools & {
@@ -84,6 +86,18 @@ async function fetchStash(path: string, hash: string, signal: AbortSignal): Prom
   return await response.json() as StashDetail;
 }
 
+function StashPathList({ label, paths }: { label: string; paths: string[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="stash-explorer-paths" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{label} · {paths.length}件</summary>
+      {open && (paths.length > 0 ? (
+        <ul>{paths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>
+      ) : <p className="stash-explorer-state">該当するパスはありません。</p>)}
+    </details>
+  );
+}
+
 function StashComparisonResult({ path, baseHash, targetHash }: { path: string; baseHash: string; targetHash: string }) {
   const [details, setDetails] = useState<[StashDetail, StashDetail] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +121,21 @@ function StashComparisonResult({ path, baseHash, targetHash }: { path: string; b
   const [base, target] = details;
   const comparison = stashComparison(base, target);
   if (comparison === null) {
-    return <p className="stash-explorer-state" role="status">同じHEADから作られた2つのstashを選んでください。</p>;
+    if (!base.head_parent || !target.head_parent) {
+      return <p className="stash-explorer-state" role="status">退避元のコミットは未取得です。</p>;
+    }
+    const { common, baseOnly, targetOnly } = stashPathComparison(base, target);
+    return (
+      <div className="stash-explorer-path-comparison">
+        <p className="stash-explorer-state">
+          退避元が異なります（比較元 <code title={base.head_parent}>{shortHash(base.head_parent)}</code> · 比較先 <code title={target.head_parent}>{shortHash(target.head_parent)}</code>）。
+          作業ツリー側の追跡済み変更と未追跡ファイルを対象に、保存パスの完全一致を表示します。インデックスだけに保存された変更は含みません。
+        </p>
+        <StashPathList label="共通のパス" paths={common} />
+        <StashPathList label="比較元のみにあるパス" paths={baseOnly} />
+        <StashPathList label="比較先のみにあるパス" paths={targetOnly} />
+      </div>
+    );
   }
   return (
     <>
@@ -123,6 +151,35 @@ function StashComparisonResult({ path, baseHash, targetHash }: { path: string; b
         ))}
       </div>
     </>
+  );
+}
+
+function StashHeadWorktrees({ headParent, worktrees }: { headParent: string; worktrees: ProjectWorktree[] }) {
+  const [open, setOpen] = useState(false);
+  const matches = stashHeadWorktrees(headParent, worktrees);
+  return (
+    <div className="stash-explorer-part stash-explorer-head-worktrees stash-explorer-paths">
+      {matches === null ? <p className="stash-explorer-state">退避元のコミットは未取得です。</p> : (
+        <>
+          <p className="stash-explorer-state">退避元（stashの第1親） <code>{headParent}</code></p>
+          {matches.length === 0 ? (
+            <p className="stash-explorer-state">退避元と同じHEADのworktreeはありません。</p>
+          ) : (
+            <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+              <summary>退避元と同じHEADのworktree · {matches.length}件</summary>
+              {open && (
+                <ul>{matches.map((worktree) => (
+                  <li key={worktree.path}>
+                    <code>{worktree.path}</code>
+                    {worktree.detached ? " · detached HEAD" : worktree.branch !== null && <> · <code>{worktree.branch}</code></>}
+                  </li>
+                ))}</ul>
+              )}
+            </details>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -503,6 +560,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                 <CopyButton value={stashInvestigationMarkdown(detail, path)} label="選択したstashの調査レポートをコピー" />
               </div>
             </div>
+            <StashHeadWorktrees key={detail.hash} headParent={detail.head_parent} worktrees={projectWorktrees} />
             <section className="stash-explorer-part" aria-labelledby="stash-containment-title">
               <div className="stash-explorer-part-heading">
                 <h4 id="stash-containment-title">退避元を含むブランチ</h4>

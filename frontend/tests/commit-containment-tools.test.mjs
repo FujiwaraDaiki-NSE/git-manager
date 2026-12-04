@@ -6,6 +6,7 @@ import {
   buildContainmentJson,
   buildContainmentRefMapping,
   buildContainmentRefMarkdown,
+  compareContainmentRefs,
   containmentRefNavigation,
   containmentRemoteNamespace,
   containmentRemoteNamespaces,
@@ -16,6 +17,7 @@ import {
   filterContainmentRemoteRefs,
   groupContainmentRefs,
   isValidContainmentRevision,
+  matchContainmentCheckouts,
   sortContainmentRefs,
 } from "../app/commit-containment-tools.mjs";
 
@@ -34,6 +36,47 @@ const snapshot = {
   record_limit: 1000,
   byte_limit: 4194304,
 };
+
+test("containment comparison joins complete ref names even when the same ref has moved", () => {
+  const mainAtSecondObservation = { ...refs[0], object_hash: target, peeled_commit: target };
+  const first = { refs: refs.slice(0, 2), truncated: false };
+  const second = { refs: [mainAtSecondObservation, refs[2]], truncated: false };
+  assert.deepEqual(compareContainmentRefs(first, second), {
+    both: [[refs[0], mainAtSecondObservation]],
+    firstOnly: [[refs[1]]],
+    secondOnly: [[refs[2]]],
+    secondUnknown: [],
+    firstUnknown: [],
+  });
+  const partial = compareContainmentRefs(first, { ...second, truncated: true });
+  assert.deepEqual(partial.firstOnly, []);
+  assert.deepEqual(partial.secondUnknown, [[refs[1]]]);
+  assert.deepEqual(partial.secondOnly, [[refs[2]]]);
+  const bothPartial = compareContainmentRefs({ ...first, truncated: true }, { ...second, truncated: true });
+  assert.deepEqual(bothPartial.both, [[refs[0], mainAtSecondObservation]]);
+  assert.deepEqual(bothPartial.secondOnly, []);
+  assert.deepEqual(bothPartial.firstUnknown, [[refs[2]]]);
+});
+
+test("checkout links require the same common directory, local branch and complete ref tip", () => {
+  const path = "/repo";
+  const matching = { path: "/repo.worktree/main", common_dir: "/repo/.git", branch: "main", head: pinned };
+  const repos = new Map([
+    [path, { ...matching, path, branch: "other" }],
+    [matching.path, matching],
+    ["/second", { ...matching, path: "/second", head: pinned.toUpperCase() }],
+    ["/fork", { ...matching, path: "/fork", common_dir: "/fork/.git" }],
+    ["/moved", { ...matching, path: "/moved", head: target }],
+    ["/short", { ...matching, path: "/short", head: pinned.slice(0, 7) }],
+    ["/detached", { ...matching, path: "/detached", detached: true }],
+    ["/prunable", { ...matching, path: "/prunable", worktree_state: "prunable" }],
+    ["/pending", { ...matching, path: "/pending", pending: true }],
+    ["/error", { ...matching, path: "/error", error: "unavailable" }],
+  ]);
+  assert.deepEqual([...matchContainmentCheckouts(repos, path, refs)], [[refs[0], [matching.path, "/second"]]]);
+  assert.equal(matchContainmentCheckouts(repos, "/unknown", refs).size, 0);
+  assert.equal(matchContainmentCheckouts(repos, path, [{ ...refs[0], type: "remote" }]).size, 0);
+});
 
 test("default containment state is explicit and does not invent a revision", () => {
   assert.deepEqual(defaultCommitContainment({ path: "/tmp/repo", initialRevision: null }), {
