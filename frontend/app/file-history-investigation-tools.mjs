@@ -1,4 +1,5 @@
-import { filterFileHistory } from "./file-history-tools.mjs";
+import { fileHistoryPatch, filterFileHistory } from "./file-history-tools.mjs";
+import { shellQuote } from "./status-file-tools.mjs";
 
 /** Pure view helpers for the already retrieved file-history snapshot. */
 
@@ -203,6 +204,93 @@ export function adjacentFileHistory(records, selectedHash) {
     count: records.length,
     previous: index > 0 ? records[index - 1] : null,
     next: index >= 0 && index + 1 < records.length ? records[index + 1] : null,
+  };
+}
+
+export function compareFileHistoryPaths(comparison, before, after) {
+  if (!before || !after) return [];
+  const exact = comparison.files.find((file) => file.path === after &&
+    (before === after ? file.old_path === undefined : file.old_path === before));
+  if (exact) {
+    return [{ file: exact, patch: fileHistoryPatch(comparison.patch, { path: after, old_path: before, status: null }) }];
+  }
+  if (before === after) return [];
+
+  // Git can report a rename with extensive edits as a deletion and an addition.
+  // A modification at either path may belong to a different file.
+  return comparison.files.flatMap((file) => {
+    if (file.old_path !== undefined || (file.path !== before && file.path !== after)) return [];
+    const patch = fileHistoryPatch(comparison.patch, { path: file.path, old_path: file.path, status: null });
+    const marker = file.path === before ? "deleted file mode " : "new file mode ";
+    return patch?.slice(patch.indexOf("\n") + 1).startsWith(marker) ? [{ file, patch }] : [];
+  });
+}
+
+export function fileHistoryDiffCommand(path, base, target, before, after) {
+  const paths = before === after ? [before] : [before, after];
+  return `git -C ${shellQuote(path)} -c core.quotepath=false --literal-pathspecs diff --no-ext-diff --no-textconv --find-renames --find-copies --patch --binary --unified=3 ${shellQuote(base)} ${shellQuote(target)} -- ${paths.map(shellQuote).join(" ")}`;
+}
+
+/** Build a display hunk from complete file texts when the Git patch is unavailable. */
+export function fileHistoryTextHunk(before, after) {
+  const oldLines = before.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const newLines = after.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  let start = 0;
+  while (start < oldLines.length && oldLines[start] === newLines[start]) start++;
+  if (start === oldLines.length && start === newLines.length) return null;
+
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  const oldCount = oldEnd - start;
+  const newCount = newEnd - start;
+  // Bound both the table size and the amount of work on the browser thread.
+  const stride = newCount + 1;
+  if ((oldCount + 1) * stride > 2_000_000) return null;
+  const lengths = new Uint32Array((oldCount + 1) * stride);
+  for (let i = oldCount - 1; i >= 0; i--) {
+    for (let j = newCount - 1; j >= 0; j--) {
+      lengths[i * stride + j] = oldLines[start + i] === newLines[start + j]
+        ? lengths[(i + 1) * stride + j + 1] + 1
+        : Math.max(lengths[(i + 1) * stride + j], lengths[i * stride + j + 1]);
+    }
+  }
+
+  const contextStart = Math.max(0, start - 3);
+  const trailing = Math.min(3, oldLines.length - oldEnd);
+  const oldLength = oldEnd + trailing - contextStart;
+  const newLength = newEnd + trailing - contextStart;
+  const hunk = [`@@ -${contextStart + Number(oldLength > 0)},${oldLength} +${contextStart + Number(newLength > 0)},${newLength} @@\n`];
+  const append = (prefix, line) => hunk.push(`${prefix}${line}${line.endsWith("\n") ? "" : "\n\\ No newline at end of file\n"}`);
+  for (const line of oldLines.slice(contextStart, start)) append(" ", line);
+  let i = 0;
+  let j = 0;
+  while (i < oldCount || j < newCount) {
+    if (i < oldCount && j < newCount && oldLines[start + i] === newLines[start + j]) {
+      append(" ", oldLines[start + i]);
+      i++;
+      j++;
+    } else if (i < oldCount && (j === newCount || lengths[(i + 1) * stride + j] >= lengths[i * stride + j + 1])) {
+      append("-", oldLines[start + i]);
+      i++;
+    } else {
+      append("+", newLines[start + j]);
+      j++;
+    }
+  }
+  for (const line of oldLines.slice(oldEnd, oldEnd + trailing)) append(" ", line);
+  return hunk.join("");
+}
+
+export function commonFileHistory(first, second) {
+  const hashes = new Set(second.commits.map(({ hash }) => hash));
+  return {
+    commits: first.commits.filter(({ hash }) => hashes.has(hash)),
+    partial: first.has_more || second.has_more || first.limit_reached || second.limit_reached,
   };
 }
 

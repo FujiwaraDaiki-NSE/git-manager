@@ -73,3 +73,25 @@
 .size-workbook-body > * {
   min-width: 0;
 }
+.size-workbook-comparison-details {
+  display: grid;
+  gap: 8px;
+  margin-block: 10px;
+}
+.size-workbook-comparison-details details {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+}
+.size-workbook-comparison-details summary {
+  cursor: pointer;
+}
+.size-workbook-comparison-details details[open] > summary {
+  margin-bottom: 8px;
+}
+.size-workbook-directory-delta + .size-workbook-directory-delta {
+  margin-top: 6px;
+}
+.size-workbook-blob-hash {
+  display: block;
+}

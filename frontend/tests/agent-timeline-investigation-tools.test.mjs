@@ -21,14 +21,20 @@ import {
   filterTimelineHistoryEvents,
   filterTimelineSnapshot,
   localTimelineCalendarDate,
+  parseTimelineReadPositions,
+  sortTimelineBySequence,
   timelineDateRangeError,
   timelineDecisionChanges,
   timelineHistoryCsv,
   timelineHistoryDetails,
+  timelineHistoryPage,
   timelineLifecycleActions,
   timelinePreviousStatuses,
+  timelineReadPosition,
   timelineSessionIntervals,
   timelineStatusComparisons,
+  timelineWaitingIntervals,
+  timelineWorktreeOptions,
   sortTimelineHistory,
 } from "../app/agent-timeline-investigation-tools.mjs";
 
@@ -66,6 +72,60 @@ const filters = (overrides = {}) => ({
   endDate: "",
   sort: TIMELINE_SORT_NEWEST,
   ...overrides,
+});
+
+test("a read position requires the report's project, worktree and sequence", () => {
+  const report = event("review", "2026-11-27T08:32:30+09:00", { sequence: 3665, status: "reviewing" });
+  const position = { projectId: report.project_id, worktree: report.worktree, sequence: 3665 };
+  assert.deepEqual(timelineReadPosition(report), position);
+  assert.equal(timelineReadPosition({ ...report, sequence: undefined }), null);
+  assert.equal(timelineReadPosition({ ...report, worktree: null }), null);
+  assert.deepEqual(parseTimelineReadPositions(JSON.stringify([position])), [position]);
+  assert.throws(() => parseTimelineReadPositions(JSON.stringify([{ ...position, projectId: null }])));
+});
+
+test("waiting time starts at the first consecutive waiting report only when its boundary is loaded", () => {
+  const row = (sequence, seconds, status) => event(String(sequence), `2026-11-21T08:58:${seconds}+09:00`, { sequence, status });
+  const working = row(1, "02", "implementing");
+  const start = row(2, "15", "review_required");
+  const unrelated = { ...row(3, "16", "implementing"), worktree: "/workspace/another" };
+  const waiting = row(5, "22", "waiting_for_user");
+  const resume = row(6, "28", "testing");
+  const history = [resume, unrelated, waiting, start];
+  assert.deepEqual(timelineWaitingIntervals([...history, working]).get("6"), { start, seconds: 13 });
+  assert.deepEqual(timelineWaitingIntervals(history).get("6"), { start: null, seconds: null });
+  assert.deepEqual(timelineWaitingIntervals([...history, { ...working, status: null }]).get("6"), { start: null, seconds: null });
+  assert.equal(timelineWaitingIntervals([...history, working].map((row) =>
+    row === start ? { ...row, occurred_at: null } : row)).get("6")?.seconds, null);
+});
+
+test("worktree options use current branches and keep history-only paths", () => {
+  const reports = [
+    event("switched", null, { worktree: "/workspace/alpha", branch: "old-topic" }),
+    event("detached", null, { worktree: "/workspace/detached", branch: "old-detached-topic" }),
+    event("removed", null, { worktree: "/workspace/removed", branch: "removed-topic" }),
+  ];
+  const repos = [
+    { common_dir: projectA.id, path: "/workspace/alpha", branch: "current-topic" },
+    { common_dir: projectA.id, path: "/workspace/detached", branch: null },
+  ];
+  assert.deepEqual(timelineWorktreeOptions(projectA.id, reports, repos), [
+    ["/workspace/alpha", "current-topic"],
+    ["/workspace/detached", null],
+    ["/workspace/removed", "removed-topic"],
+  ]);
+});
+
+test("two worktree pages use sequence order and retain the older rows for the next page", () => {
+  const row = (sequence, occurred_at) => event(String(sequence), occurred_at, { sequence });
+  const a = [row(3529, "2026-11-26T19:00:00+09:00"), row(3537, "2026-11-26T18:00:00+09:00")];
+  const b = [row(3528, null), row(3530, "2026-11-26T18:30:00+09:00"), row(3534, "2026-11-26T18:40:00+09:00")];
+  const page = timelineHistoryPage([a, b], 2);
+  assert.equal(page.before, 3530);
+  assert.deepEqual(sortTimelineBySequence(page.events, TIMELINE_SORT_OLDEST).map((row) => row.sequence), [3530, 3534, 3537]);
+  const older = timelineHistoryPage([[a[0]], [b[0]]], 2);
+  assert.equal(older.before, null);
+  assert.deepEqual(sortTimelineBySequence([...page.events, ...older.events], TIMELINE_SORT_OLDEST).map((row) => row.sequence), [3528, 3529, 3530, 3534, 3537]);
 });
 
 function loadTimeline(projectsError = null) {

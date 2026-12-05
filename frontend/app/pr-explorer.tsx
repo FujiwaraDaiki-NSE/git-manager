@@ -5,8 +5,10 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ScrollShadow from "./scroll-shadow";
 import CopyButton from "./copy-button";
-import { buildComparisonQuery } from "./commit-compare-tools.mjs";
+import { buildComparisonQuery, comparisonReproductionCommand } from "./commit-compare-tools.mjs";
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
+import PatchView from "./patch-view";
+import { pullRequestFilePatch } from "./pr-file-patch.mjs";
 import { CommitPane } from "./repo-detail";
 import {
   buildPullRequestExplorerData,
@@ -32,7 +34,7 @@ import {
   validHttpUrl,
 } from "./pr-tools.mjs";
 import { updateProjectUrl } from "./project-flow.mjs";
-import type { OpenPullRequest, ProjectResponse } from "./types";
+import type { Numstat, OpenPullRequest, ProjectResponse } from "./types";
 
 type PrRange = "7" | "30" | "all" | "custom";
 type PrSort = "newest" | "oldest" | "number";
@@ -96,7 +98,9 @@ function githubStatusMessage(status: string) {
 }
 
 type OpenPullRequestRevisions = { number: number; base: string; target: string };
-type CommonFilesResult = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; paths: string[] };
+type OpenPullRequestFiles = { files: Numstat[]; patch: string; patch_truncated: boolean; command: string };
+type CommonFilesResult = { state: "loading" } | { state: "error"; message: string }
+  | { state: "ready"; paths: string[]; left: OpenPullRequestFiles; right: OpenPullRequestFiles };
 
 async function fetchOpenPullRequestFiles(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal) {
   let status: number | null = null;
@@ -107,13 +111,51 @@ async function fetchOpenPullRequestFiles(path: string, revisions: OpenPullReques
       status = response.status;
       throw new Error();
     }
-    const data = await response.json() as { files: { path: string }[] };
+    const data = await response.json() as OpenPullRequestFiles;
     if (!Array.isArray(data.files) || data.files.some((file) => typeof file?.path !== "string")) throw new Error();
-    return data.files;
+    if (typeof data.patch !== "string" || typeof data.patch_truncated !== "boolean" || typeof data.command !== "string") throw new Error();
+    return data;
   } catch {
     const detail = status === null ? "" : `（HTTP ${status}）`;
     throw new Error(`PR #${revisions.number} の変更ファイルを取得できませんでした${detail}。`);
   }
+}
+
+function OpenPullRequestFilePatch({ path, file, number, comparison }: {
+  path: string; file: string; number: number; comparison: OpenPullRequestFiles;
+}) {
+  const changes = comparison.files.filter((change) => change.path === file || change.old_path === file);
+  const patches = changes.map((change) => ({ change, ...pullRequestFilePatch(comparison.patch, change, comparison.patch_truncated) }));
+  return <section className="pr-explorer-common-file-side">
+    <h5>{recordNumber(number)}</h5>
+    {patches.map(({ change, patch, truncated }) => <div key={change.path}>
+      <p className="pr-explorer-inline-note">
+        {changes.length > 1 && <><code>{change.path}</code>{" · "}</>}
+        {change.binary ? "バイナリ" : <>+{change.additions} / −{change.deletions}</>}
+      </p>
+      {patch !== null && <PatchView patch={patch} patchComplete={!truncated} />}
+      {truncated ? <p className="pr-explorer-inline-note" role="status">
+        {patch === null ? "パッチの取得上限に達したため、このファイルの差分本文は未取得です。" : "パッチの取得上限に達したため、このファイルの差分本文は一部のみです。"}
+      </p> : patch === null && <p className="pr-explorer-inline-note">差分本文は未取得です。</p>}
+    </div>)}
+    {patches.some(({ truncated }) => truncated) && <CopyButton
+      value={comparisonReproductionCommand(path, comparison.command)} label="比較の再現コマンドをコピー" />}
+  </section>;
+}
+
+function OpenPullRequestCommonFile({ path, file, left, right, firstNumber, secondNumber }: {
+  path: string; file: string; left: OpenPullRequestFiles; right: OpenPullRequestFiles; firstNumber: number; secondNumber: number;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return <li>
+    <details className="pr-explorer-common-file" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary><code>{file}</code></summary>
+      {expanded && <div className="pr-explorer-common-file-patches">
+        <OpenPullRequestFilePatch path={path} file={file} number={firstNumber} comparison={left} />
+        <OpenPullRequestFilePatch path={path} file={file} number={secondNumber} comparison={right} />
+      </div>}
+    </details>
+  </li>;
 }
 
 function OpenPullRequestFileResult({ path, first, second }: {
@@ -135,7 +177,7 @@ function OpenPullRequestFileResult({ path, first, second }: {
         fetchOpenPullRequestFiles(path, first, controller.signal),
         fetchOpenPullRequestFiles(path, second, controller.signal),
       ]);
-      if (!controller.signal.aborted) setResult({ state: "ready", paths: commonPullRequestFilePaths(left, right) });
+      if (!controller.signal.aborted) setResult({ state: "ready", paths: commonPullRequestFilePaths(left.files, right.files), left, right });
     } catch (error) {
       if (!controller.signal.aborted) {
         setResult({ state: "error", message: (error as Error).message });
@@ -150,11 +192,23 @@ function OpenPullRequestFileResult({ path, first, second }: {
     <button className="subtle-button pr-explorer-compare-common" type="button" disabled={first === null || second === null || result?.state === "loading"} onClick={compare}>共通ファイルを比較</button>
     {result?.state === "loading" && <p className="pr-explorer-inline-note" role="status">変更ファイルを取得中…</p>}
     {result?.state === "error" && <p className="pr-explorer-inline-note pr-explorer-inline-error" role="alert">{result.message}</p>}
-    {result?.state === "ready" && <div className="pr-explorer-common-files-result">
+    {result?.state === "ready" && first !== null && second !== null && <div className="pr-explorer-common-files-result">
       <p className="pr-explorer-inline-note" role="status">共通ファイル {result.paths.length}件</p>
-      {result.paths.length > 0 && <ul className="pr-explorer-open-list">{result.paths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>}
+      {result.paths.length > 0 && <ul className="pr-explorer-open-list">{result.paths.map((file) => <OpenPullRequestCommonFile
+        key={file} path={path} file={file} left={result.left} right={result.right} firstNumber={first.number} secondNumber={second.number} />)}</ul>}
     </div>}
   </>;
+}
+
+function DirectPullRequestComparisonLink({ path, revisions, className, label }: {
+  path: string; revisions: { base: string; target: string }; className: string; label: string;
+}) {
+  const href = buildInvestigationShareUrl(`/project?${new URLSearchParams({ path, tab: "info" })}#commit-compare`, "compare", {
+    ...revisions, mode: "direct",
+  });
+  return <a className={`subtle-button ${className}`} href={href} target="_blank" rel="noreferrer">
+    {label} <span aria-label="新しいタブで開く">↗</span>
+  </a>;
 }
 
 function OpenPullRequestFileComparison({ path, pulls }: { path: string; pulls: OpenPullRequest[] }) {
@@ -164,6 +218,7 @@ function OpenPullRequestFileComparison({ path, pulls }: { path: string; pulls: O
   const second = pulls.find((pr) => String(pr.number) === secondNumber);
   const firstRevisions = first === undefined ? null : pullRequestComparisonRevisions(first.baseRefOid, first.headRefOid);
   const secondRevisions = second === undefined ? null : pullRequestComparisonRevisions(second.baseRefOid, second.headRefOid);
+  const baseRevisions = first === undefined || second === undefined ? null : pullRequestComparisonRevisions(first.baseRefOid, second.baseRefOid);
   const selectOptions = (otherNumber: number | undefined) => <>
     <option value="">PRを選択</option>
     {pulls.map((pr) => <option key={pr.number} value={pr.number} disabled={pr.number === otherNumber}>#{pr.number} {pr.title}</option>)}
@@ -176,9 +231,15 @@ function OpenPullRequestFileComparison({ path, pulls }: { path: string; pulls: O
       <label className="pr-explorer-select"><span>2本目のPR</span><select value={second === undefined ? "" : secondNumber} onChange={(event) => setSecondNumber(event.target.value)}>{selectOptions(first?.number)}</select></label>
     </div>
     {[first, second].map((pr, index) => pr === undefined ? null : <div className="pr-explorer-inline-note pr-explorer-common-files-sha" key={index}>
-      PR #{pr.number}　取り込み先 <code>{pr.baseRefOid || "SHA未取得"}</code> → 提出側 <code>{pr.headRefOid || "SHA未取得"}</code>
-      {(index === 0 ? firstRevisions : secondRevisions) === null && "（比較には両端のSHAが必要です）"}
+      PR #{pr.number}　取り込み先 <code>{pr.baseRefName || "未取得"}</code> <code>{pr.baseRefOid || "SHA未取得"}</code> → 提出側 <code>{pr.headRefOid || "SHA未取得"}</code>
+      {(index === 0 ? firstRevisions : secondRevisions) === null && "（共通ファイルの比較には両端のSHAが必要です）"}
     </div>)}
+    <div className="pr-explorer-compare-controls">
+      {first !== undefined && second !== undefined && (baseRevisions === null
+        ? <p className="pr-explorer-inline-note">取り込み先の比較に必要なSHAが未取得です。</p>
+        : <DirectPullRequestComparisonLink path={path} revisions={baseRevisions} className="pr-explorer-compare-bases"
+          label={`PR #${first.number} の取り込み先 → PR #${second.number} の取り込み先を比較`} />)}
+    </div>
     <OpenPullRequestFileResult key={JSON.stringify([path, first?.number, firstRevisions, second?.number, secondRevisions])} path={path}
       first={first !== undefined && firstRevisions !== null ? { number: first.number, ...firstRevisions } : null}
       second={second !== undefined && secondRevisions !== null ? { number: second.number, ...secondRevisions } : null} />
@@ -190,6 +251,32 @@ function OpenPullRequestCommonFiles({ path, pulls }: { path: string; pulls: Open
   return <details className="pr-explorer-common-files" onToggle={(event) => setExpanded(event.currentTarget.open)}>
     <summary>2本のオープンPRの共通ファイル</summary>
     {expanded && <OpenPullRequestFileComparison path={path} pulls={pulls} />}
+  </details>;
+}
+
+function OpenPullRequestWorktreeComparison({ path, pr, worktrees }: {
+  path: string; pr: OpenPullRequest; worktrees: ProjectResponse["worktrees"];
+}) {
+  const [selectedPath, setSelectedPath] = useState("");
+  const selected = worktrees.find((worktree) => worktree.path === selectedPath);
+  const revisions = selected === undefined ? null : pullRequestComparisonRevisions(pr.headRefOid, selected.head);
+  return <details className="pr-explorer-worktree-compare">
+    <summary>提出版とworktreeのHEADを比較</summary>
+    <div className="pr-explorer-inline-note">提出版 <code>{pr.headRefOid || "SHA未取得"}</code></div>
+    {worktrees.length === 0 ? <p className="pr-explorer-inline-note">選択できるworktreeはありません。</p> : <>
+      <label className="pr-explorer-select">
+        <span>比較するworktree</span>
+        <select value={selected === undefined ? "" : selectedPath} onChange={(event) => setSelectedPath(event.target.value)}>
+          <option value="">worktreeを選択</option>
+          {worktrees.map((worktree) => <option key={worktree.path} value={worktree.path}>
+            {worktree.branch === null ? worktree.path : `${worktree.branch} · ${worktree.path}`}
+          </option>)}
+        </select>
+      </label>
+      {selected !== undefined && <div className="pr-explorer-inline-note">worktreeのHEAD <code>{selected.head || "SHA未取得"}</code></div>}
+      {revisions !== null && <DirectPullRequestComparisonLink path={path} revisions={revisions}
+        className="pr-explorer-compare-worktree-head" label="提出版 → worktreeのHEADを比較" />}
+    </>}
   </details>;
 }
 
@@ -380,6 +467,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                               })}><code>{worktree.path}</code> のGit詳細を開く</Link>
                             </div>
                           ))}
+                          <OpenPullRequestWorktreeComparison key={path} path={path} pr={pr} worktrees={worktrees} />
                         </div>
                         <dl className="pr-explorer-open-status">
                           <div><dt>レビュー</dt><dd>{review}</dd></div>

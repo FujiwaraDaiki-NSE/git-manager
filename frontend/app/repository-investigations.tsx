@@ -2,6 +2,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { agentStateLabel, agentTaskState } from "./agent-overview.mjs";
 import { fileStatusDescription } from "./file-status.mjs";
+import { buildWorktreeOverlapDiffCommand, groupWorktreeOverlapPairs } from "./worktree-overlap-tools.mjs";
+import type { WorktreeOverlap, WorktreeOverlapPair } from "./worktree-overlap-tools.mjs";
 import CopyButton from "./copy-button";
 import CommitFiles from "./commit-files";
 import PatchView from "./patch-view";
@@ -13,7 +15,7 @@ const patchLabels = { "<": "Aのみ", ">": "Bのみ", "=": "同等" } as const;
 type PatchMark = keyof typeof patchLabels;
 const patchMarks: PatchMark[] = ["<", ">", "="];
 type Commit = { hash: string; subject: string; date: string; author: string; committer_date?: string; body?: string; mark?: PatchMark; is_tip?: boolean; sources?: { selector: string; message: string }[]; command?: string };
-type Result = { commits?: Commit[]; scope?: string; fixed_shas?: string[]; offset?: number; has_more?: boolean; left?: string; right?: string; left_sha?: string; right_sha?: string; command?: string | null; complete?: boolean; unavailable?: string[]; overlaps?: { path: string; worktrees: { worktree: string; branch: string | null; xy: string[] }[] }[] };
+type Result = { commits?: Commit[]; scope?: string; fixed_shas?: string[]; offset?: number; has_more?: boolean; left?: string; right?: string; left_sha?: string; right_sha?: string; command?: string | null; complete?: boolean; unavailable?: string[]; overlaps?: WorktreeOverlap[] };
 async function read<T,>(url: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, cache: "no-store", signal });
   if (!response.ok) {
@@ -68,6 +70,35 @@ const settings = {
   recovery: ["到達不能コミットの復旧候補", "recovery-candidates", "現在のref・HEADから到達できない、reflogに残る履歴を表示します。reflog保存期間外は検出できません。復旧コマンドは対象リポジトリで実行してください。"],
   cherry: ["パッチ同等コミットの判定", "patch-equivalence", "パッチ同等＝安全な重複とは限りません。= はパッチ同等、< はAのみ、> はBのみです。共通コミットは表示しません。"],
 };
+function overlapBranchLabel(branch: string | null | undefined) {
+  return branch === null ? "detached HEAD（ブランチなし）" : branch?.replace(/^refs\/heads\//, "") || "未取得";
+}
+
+function WorktreePairDetails({ pair }: { pair: WorktreeOverlapPair }) {
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [left, right] = pair.worktrees;
+  const command = buildWorktreeOverlapDiffCommand(left.worktree, right.worktree, selectedPath);
+  return <details className="tag-explorer-commit">
+    <summary className="tag-explorer-collapse-label">
+      <strong>{overlapBranchLabel(left.branch)} ／ {overlapBranchLabel(right.branch)}</strong>（{pair.paths.length}件）
+    </summary>
+    <div className="tag-explorer-commit-meta"><code>{left.worktree}</code><code>{right.worktree}</code></div>
+    <ul className="repository-investigation-list">
+      {pair.paths.map(path => <li key={path}>
+        <button className="tag-explorer-select" type="button" aria-pressed={path === selectedPath} onClick={() => setSelectedPath(path)}><code>{path}</code></button>
+      </li>)}
+    </ul>
+    {selectedPath !== null && (pair.deletedPaths.has(selectedPath)
+      ? <p className="tag-explorer-note">片方のworktreeでこのパスが削除されているため、比較できません。</p>
+      : command === null
+        ? <p className="tag-explorer-note">比較コマンドを作れません。絶対パスが未取得です。</p>
+        : <>
+          <div className="tag-explorer-commit-meta"><code>{command}</code><CopyButton value={command} label="ファイル比較コマンドをコピー" /></div>
+          <p className="tag-explorer-note">片方で削除されたパスや改名元のパスは、実ファイルがない場合に比較できません。</p>
+        </>)}
+  </details>;
+}
+
 function Investigation(props: InvestigationProps) {
   const { path, kind } = props;
   const inputId = useId();
@@ -80,8 +111,10 @@ function Investigation(props: InvestigationProps) {
   const [pageLoading, setPageLoading] = useState<string | null>(null);
   const [overlapWorktree, setOverlapWorktree] = useState("");
   const [tipsOnly, setTipsOnly] = useState(false);
-  const overlapWorktrees = data?.overlaps && [...new Set(data.overlaps.flatMap(item => item.worktrees.map(w => w.worktree)))].sort();
+  const overlapWorktrees = data?.overlaps && [...new Set(data.overlaps.flatMap(item => item.worktrees.map(w => w.worktree)).filter((worktree): worktree is string => Boolean(worktree)))].sort();
   const overlaps = data?.overlaps?.filter(item => overlapWorktree === "" || item.worktrees.some(w => w.worktree === overlapWorktree));
+  const overlapPairs = data?.overlaps && groupWorktreeOverlapPairs(data.overlaps)
+    .filter(pair => overlapWorktree === "" || pair.worktrees.some(w => w.worktree === overlapWorktree));
   const commits = tipsOnly ? data?.commits?.filter(c => c.is_tip === true) : data?.commits;
   const invalidDates = kind === "search" && fields.since !== "" && fields.until !== "" && fields.since > fields.until;
   const dateErrorId = `${inputId}-date-error`;
@@ -148,7 +181,8 @@ function Investigation(props: InvestigationProps) {
           {kind === "search" && data.commits && data.commits.length > 0 && <p className="tag-explorer-note">{data.offset! + 1}〜{data.offset! + data.commits.length}件目を表示</p>}
           {data.left && <p className="tag-explorer-note">A: {data.left} @ {data.left_sha?.slice(0, 12)} ／ B: {data.right} @ {data.right_sha?.slice(0, 12)}</p>}
           {data.command && <p className="tag-explorer-note">{kind === "search" && "再現用コマンド（対象リポジトリで実行） "}<code>{data.command}</code>{kind === "search" && <> <CopyButton value={data.command} label="再現用コマンドをコピー" /></>}</p>}
-          {data.unavailable && data.unavailable.length > 0 && <p className="tag-explorer-error" role="alert">一部worktreeを取得できませんでした。重なりの一覧は不完全です: {data.unavailable.join("、")}</p>}
+          {kind === "overlaps" && data.complete === false && <p className="tag-explorer-error" role="alert">取得できたworktreeのみを集計しました。未取得のworktree {data.unavailable?.length ? data.unavailable.join("、") : "未取得"}</p>}
+          {kind === "overlaps" && data.complete == null && <p className="tag-explorer-note">集計範囲は未取得です。</p>}
           {kind === "overlaps" && overlapWorktrees && overlapWorktrees.length > 0 && <div className="tag-explorer-tools">
             <label>
               <span>対象worktree</span>
@@ -158,31 +192,40 @@ function Investigation(props: InvestigationProps) {
               </select>
             </label>
           </div>}
+          {kind === "overlaps" && overlapPairs && overlapPairs.length > 0 && <section className="tag-explorer-detail">
+            <div className="tag-explorer-detail-heading"><h3>worktreeの組別（重複パスが多い順）</h3></div>
+            {overlapPairs.map(pair => <WorktreePairDetails key={pair.key} pair={pair} />)}
+          </section>}
+          {kind === "overlaps" && !overlaps && <p className="tag-explorer-note">重複パスは未取得です。</p>}
           {kind === "overlaps" && overlaps && (overlaps.length ? (
-            <ul className="repository-investigation-list">
-              {overlaps.map(item => <li className="tag-explorer-commit" key={item.path}>
-                <div className="tag-explorer-commit-heading"><strong><code>{item.path}</code></strong></div>
-                <ul className="repository-investigation-list">
-                  {item.worktrees.map(w => {
-                    const branch = w.branch === null ? null : w.branch.replace(/^refs\/heads\//, "");
-                    const task = branch === null ? undefined : props.agentTasks?.find(task => task.branch === branch && agentTaskState(task) !== null);
-                    return <li className="tag-explorer-commit-meta" key={w.worktree}>
-                      <span>{w.worktree}</span>
-                      <span>{branch === null ? "detached HEAD（ブランチなし）" : branch}</span>
-                      {w.xy.map((xy) => <span key={xy}><code className="repository-investigation-xy">{xy}</code> {fileStatusDescription(xy)}</span>)}
-                      {task && <div className="repository-investigation-agent-report">
-                        <strong>ブランチのagent報告</strong> <span>{agentStateLabel(agentTaskState(task))}</span>
-                        {task.summary !== null && <div>{task.summary}</div>}
-                        {task.decision && <div>質問 {task.decision.question}</div>}
-                        {task.occurred_at !== null && <div>報告時刻 <time dateTime={task.occurred_at}>{new Date(task.occurred_at).toLocaleString("ja-JP")}</time></div>}
-                      </div>}
-                      <button className="tag-explorer-export" type="button" onClick={() => props.onOpenWorktree(w.worktree)}>このworktreeの状態を開く</button>
-                    </li>;
-                  })}
-                </ul>
-              </li>)}
-            </ul>
-          ) : <p className="tag-explorer-empty">{data.complete ? "変更パスの重なりはありません。" : "取得できたworktree間では変更パスの重なりはありません。"}</p>)}
+            <section className="tag-explorer-detail">
+              <div className="tag-explorer-detail-heading"><h3>パス別</h3></div>
+              <ul className="repository-investigation-list">
+                {overlaps.map((item, index) => <li className="tag-explorer-commit" key={item.path || index}>
+                  <div className="tag-explorer-commit-heading"><strong><code>{item.path || "未取得"}</code></strong></div>
+                  <ul className="repository-investigation-list">
+                    {item.worktrees.map((w, index) => {
+                      const branch = w.branch?.replace(/^refs\/heads\//, "");
+                      const task = branch ? props.agentTasks?.find(task => task.branch === branch && agentTaskState(task) !== null) : undefined;
+                      const worktree = w.worktree;
+                      return <li className="tag-explorer-commit-meta" key={worktree || index}>
+                        <span>{worktree || "未取得"}</span>
+                        <span>{overlapBranchLabel(w.branch)}</span>
+                        {w.xy.map((xy) => <span key={xy}><code className="repository-investigation-xy">{xy}</code> {fileStatusDescription(xy)}</span>)}
+                        {task && <div className="repository-investigation-agent-report">
+                          <strong>ブランチのagent報告</strong> <span>{agentStateLabel(agentTaskState(task))}</span>
+                          {task.summary !== null && <div>{task.summary}</div>}
+                          {task.decision && <div>質問 {task.decision.question}</div>}
+                          {task.occurred_at !== null && <div>報告時刻 <time dateTime={task.occurred_at}>{new Date(task.occurred_at).toLocaleString("ja-JP")}</time></div>}
+                        </div>}
+                        {worktree && <button className="tag-explorer-export" type="button" onClick={() => props.onOpenWorktree(worktree)}>このworktreeの状態を開く</button>}
+                      </li>;
+                    })}
+                  </ul>
+                </li>)}
+              </ul>
+            </section>
+          ) : <p className="tag-explorer-empty">{data.complete === true ? "変更パスの重なりはありません。" : "取得できたworktree間では変更パスの重なりはありません。"}</p>)}
           {kind === "recovery" && data.commits && data.commits.length > 0 && <label className="repository-investigation-tips">
             <input type="checkbox" checked={tipsOnly} onChange={e => {
               const checked = e.target.checked;

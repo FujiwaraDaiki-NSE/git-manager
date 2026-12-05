@@ -1,0 +1,35 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-06</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>agent報告の読了位置・判断待ち時間・2worktreeの履歴、worktreeの組別の重なり、PRの提出版とworktree／共通ファイルのパッチ／取り込み先の比較、グラフの祖先経路とマージ親の比較、容量の増減調査、ファイル履歴の2版差分・共通コミット・worktree照合、stashのパス突合と横断検索（2026-12-06）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + 5 × 19 = 125点 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため、今回は通常の改善です。変更は frontend のみで、backend の変更はありません（ホストの gh 認証が切れたままのため backend は再作成していません）。</p>
+
+<h2>機能追加（+5 × 19）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>agentタイムライン: 「この報告まで読んだ」で読了位置を残し、その後の報告だけを古い順に読む</td><td>git-manager main の #3665（11/27 08:32）に印 →「#3665 の後を読む」で 11/27 08:37 の完了報告から今日までの76件。#3665 自身は出ない</td></tr>
+<tr><td>agentタイムライン: 判断待ちの開始から作業再開までを一組で表示</td><td>git-manager 11/21 09:00 時点 → main「入力待ち → テスト中」08:58:28 に、開始 08:58:15・当時の判断依頼・0分13秒</td></tr>
+<tr><td>agentタイムライン: 選んだ2つのworktreeの報告を一列で読む</td><td>design_db 11/26 19:00 時点、<code>feat/jhs-dictionary-symbols</code> と <code>feat/cfihos-adoption</code> → 109件（17 + 92）がworktree名付きで報告順。18:53:49 → 18:53:53 → 18:56:02 → 18:58:26 と交互に並ぶ</td></tr>
+<tr><td>worktree間の変更パス重なり: 重複パスが多いworktreeの組を表示</td><td>thinkplatform → 10組。<code>feat/routing-agent-resources ／ feat/routing-automation-devices</code>（3件）に <code>navigationGuard.ts</code> など3ファイル。未取得のworktreeも明示</td></tr>
+<tr><td>worktree間の変更パス重なり: 2つの作業場所の同名ファイルを比べるコマンド</td><td>上の組で <code>navigationGuard.ts</code> → <code>git diff --no-index --</code> に両方の絶対パス。ターミナルで実行し差分なし・終了値0</td></tr>
+<tr><td>オープンPR: 提出版と選んだworktreeのHEADを比較</td><td>design_db #353 → <code>feat/cfihos-adoption</code> は同じ <code>e3ec5804</code>、<code>development</code>（<code>371a8c58</code>）は993ファイル</td></tr>
+<tr><td>オープンPR: 共通ファイルについて各PRのパッチを並べる</td><td>design_db #353 × #484 の <code>mcp_server/tests/test_mcp_proxy.py</code> → #353 は +6 / −6（本文は上限で未取得と明示）、#484 は +23 / −14 と差分本文</td></tr>
+<tr><td>オープンPR: 2本が記録した取り込み先の版を比較</td><td>design_db #353 × #484 → <code>0f76ae12 → 684450d3</code> の直接比較で26ファイル</td></tr>
+<tr><td>グラフ: 選んだ2コミットを結ぶ祖先経路を強調</td><td>git-manager 起点 <code>57f2ea2</code>・選択 <code>4f5e8ca</code> → <code>904f4d7</code> を経由する経路を含め3コミット・6本の線を強調</td></tr>
+<tr><td>グラフ: マージの第1親と第2親を直接比較</td><td>git-manager <code>63bff97</code>（PR #49）→ 既存の比較画面で <code>362090f → a56d6c3</code> の14ファイル（<code>backend/app/branch_history.py</code> を含む）</td></tr>
+<tr><td>容量ワークシート: 2版間の増減をディレクトリ別に集計</td><td>git-manager <code>389f1e3 → bb44954</code> → <code>frontend</code> +62,817 B（<code>git ls-tree -l</code> の合計差と一致）、<code>docs</code> +6,636 B</td></tr>
+<tr><td>容量ワークシート: 指定サイズに今回初めて達したファイル</td><td>同じ2版で 32 KiB → <code>blame-explorer.tsx</code> 29,572 → 35,459 B、<code>reflog-explorer.tsx</code> 31,198 → 35,725 B</td></tr>
+<tr><td>容量ワークシート: サイズが同じで内容だけ変わったファイル</td><td>git-manager <code>549b0fe → acf8a83</code> → <code>backend/app/project_snapshots.py</code> 8,490 B 同士で blob <code>37055936…</code> / <code>32da7cb3…</code></td></tr>
+<tr><td>ファイル履歴: 履歴から2版を選び、そのファイルだけの差分を読む</td><td>git-manager <code>branch-relation.mjs</code>（名前変更を追跡）<code>815c088 → a927351</code> → <code>.js → .mjs</code> の +6／−11</td></tr>
+<tr><td>ファイル履歴: 2ファイルが同時に変更されたコミット</td><td>git-manager <code>bb44954</code> で <code>pr-explorer.tsx</code> × <code>pr-tools.mjs</code> → 共通14件（<code>bb44954</code>、<code>389f1e3</code>、<code>2afc0d3</code> を含む）</td></tr>
+<tr><td>ファイル履歴: 同じファイルの最終変更を2つのworktreeで照合</td><td>git-manager <code>main</code> × <code>codex/agent-timeline</code> → <code>agent-timeline.tsx</code> は <code>bb44954</code> と <code>d8a9240</code> で不一致、<code>README.md</code> は両方 <code>d8a9240</code> で一致</td></tr>
+<tr><td>stash: ステージ済み・未ステージの変更をパス単位で突合</td><td>thinkplatform <code>b0b6a6a18</code> → ステージ済み25・未ステージ12・両方5（<code>control_plane_authorization_inventory.py</code> を含む）</td></tr>
+<tr><td>stash: 退避後に適用先でもコミットされたパス</td><td>thinkplatform <code>a32e80a70</code>、適用先HEAD <code>9330ad5f26</code> → 両側で変更4件（<code>git diff --name-only</code> の共通部分と一致）。競合の確定とは区別して表示</td></tr>
+<tr><td>stash: 指定パスを保存しているstashを横断検索</td><td>thinkplatform で3件を選び <code>app/api/control_plane_authorization_inventory.py</code> → <code>12d95a628</code> と <code>b0b6a6a18</code> の2件</td></tr>
+</table>
+
+<h2>加点していないもの</h2>
+<ul>
+<li>レビュー指摘の修正8件（読了位置の直後から昇順に読み切る、連続する待機状態の開始を保持、削除されたパスでは比較コマンドを出さず理由を表示、worktree照合は開いているリポジトリと最新のHEADを使う、stash一覧が変わったら検索結果を破棄、worktree選択肢は現在のブランチ名、差分なしと未取得の区別）。</li>
+<li>マージ親の比較は当初専用ページを新設する実装だったため、既存の比較画面へのリンクに作り直しました。</li>
+</ul>
+
+<p>テスト: frontend 691件すべて成功、型検査成功。backend は変更なしのため再実行していません。</p>

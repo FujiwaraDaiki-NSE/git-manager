@@ -7,6 +7,9 @@ import {
   workbookDuplicates,
   workbookCoverage,
   workbookDelta,
+  workbookDirectoryDeltas,
+  workbookThresholdCrossings,
+  workbookSameSizeContentChanges,
   workbookMarkdown,
 } from "../app/tree-size-workbook-tools.mjs";
 const a = {
@@ -103,6 +106,65 @@ test("comparison detects mode-only changes, additions, removals and unknown delt
   assert.equal(changes.find((e) => e.path === c.path).delta, null);
   assert.equal(changes.find((e) => e.path === "new").delta, 10);
   assert.deepEqual(workbookDelta(all, all), []);
+});
+test("directory totals sum descendant changes and preserve unavailable comparisons", () => {
+  const nested = { ...a, path: "src/nested/new.txt", size: 4 };
+  const unknown = { ...c, path: "src/submodule" };
+  const changes = workbookDelta(
+    [a, b, unknown],
+    [{ ...a, size: 20 }, nested],
+  );
+  const [src, root] = workbookDirectoryDeltas(changes, false, false);
+  assert.deepEqual(src, {
+    directory: "src",
+    bytes: 14,
+    unknown: 1,
+    rows: [
+      { path: a.path, delta: 10 },
+      { path: nested.path, delta: 4 },
+      { path: unknown.path, delta: null },
+    ],
+  });
+  assert.deepEqual(root, {
+    directory: "",
+    bytes: -10,
+    unknown: 0,
+    rows: [{ path: b.path, delta: -10 }],
+  });
+  const [partialSrc, partialRoot] = workbookDirectoryDeltas(changes, true, true);
+  assert.equal(partialSrc.bytes, 10);
+  assert.equal(partialSrc.rows.find((row) => row.path === nested.path).delta, null);
+  assert.deepEqual(partialRoot.rows, [{ path: b.path, delta: null }]);
+});
+test("threshold crossings require two known sizes and include the new-size boundary", () => {
+  const threshold = 32 * 1024;
+  const atLimit = { ...a, size: threshold };
+  const changed = { ...b, size: threshold + 1 };
+  const changes = workbookDelta(
+    [a, { ...b, size: threshold }, c],
+    [atLimit, changed, { ...c, size: threshold }, { ...atLimit, path: "added" }],
+  );
+  assert.deepEqual(workbookThresholdCrossings(changes, threshold), [
+    { before: a, after: atLimit },
+  ]);
+});
+test("same-size content changes require two blobs with known equal sizes and different hashes", () => {
+  const changed = { ...a, hash: "d".repeat(40) };
+  const nonBlob = { ...a, path: "other-object", type: "commit" };
+  const changes = workbookDelta(
+    [a, b, c, nonBlob, { ...a, path: "resized" }],
+    [
+      changed,
+      { ...b, mode: "100755" },
+      { ...c, hash: changed.hash, type: "blob" },
+      { ...nonBlob, hash: changed.hash, type: "blob" },
+      { ...changed, path: "added" },
+      { ...changed, path: "resized", size: 11 },
+    ],
+  );
+  assert.deepEqual(workbookSameSizeContentChanges(changes), [
+    { before: a, after: changed },
+  ]);
 });
 test("Markdown includes immutable identity, conditions, partial coverage and exact paths", () => {
   const s = workbookMarkdown(

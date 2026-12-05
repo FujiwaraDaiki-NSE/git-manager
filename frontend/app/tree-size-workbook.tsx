@@ -9,6 +9,9 @@ import {
   workbookDuplicates,
   workbookCoverage,
   workbookDelta,
+  workbookDirectoryDeltas,
+  workbookThresholdCrossings,
+  workbookSameSizeContentChanges,
   workbookMarkdown,
 } from "./tree-size-workbook-tools.mjs";
 import "./tree-size-workbook.css";
@@ -28,6 +31,144 @@ type Inventory = {
   limit: number;
   byte_limit: number;
 };
+
+function formatDelta(bytes: number | null) {
+  if (bytes === null) return "未取得";
+  return `${bytes > 0 ? "+" : ""}${bytes.toLocaleString("ja-JP")} B`;
+}
+
+function MatchedSizeTable({
+  label,
+  rows,
+  showHashes,
+}: {
+  label: string;
+  rows: { before: Entry; after: Entry }[];
+  showHashes: boolean;
+}) {
+  return (
+    <div className="tree-sizes-table-wrap" tabIndex={0} role="region" aria-label={label}>
+      <table className="tree-sizes-table">
+        <thead>
+          <tr>
+            <th scope="col">パス</th>
+            <th scope="col">比較元の容量{showHashes && " / blob SHA"}</th>
+            <th scope="col">今回の容量{showHashes && " / blob SHA"}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ before, after }) => (
+            <tr key={after.path}>
+              <th scope="row"><code>{after.path}</code></th>
+              <td>
+                {formatTreeSizeBytes(before.size)}
+                {showHashes && <code className="size-workbook-blob-hash">{before.hash}</code>}
+              </td>
+              <td>
+                {formatTreeSizeBytes(after.size)}
+                {showHashes && <code className="size-workbook-blob-hash">{after.hash}</code>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SizeComparisonDetails({
+  changes,
+  beforeTruncated,
+  afterTruncated,
+}: {
+  changes: ReturnType<typeof workbookDelta>;
+  beforeTruncated: boolean;
+  afterTruncated: boolean;
+}) {
+  const [threshold, setThreshold] = useState("");
+  const parsed = optionalWholeNumber(threshold);
+  const thresholdBytes = parsed.value === null ? null : parsed.value * 1024;
+  const thresholdError = parsed.error ||
+    (thresholdBytes !== null && !Number.isSafeInteger(thresholdBytes)
+      ? "基準をバイトに換算すると安全な整数の範囲を超えます。"
+      : null);
+  const crossings = thresholdBytes === null || thresholdError
+    ? null
+    : workbookThresholdCrossings(changes, thresholdBytes);
+  const directories = useMemo(
+    () => workbookDirectoryDeltas(changes, beforeTruncated, afterTruncated),
+    [changes, beforeTruncated, afterTruncated],
+  );
+  const sameSize = useMemo(() => workbookSameSizeContentChanges(changes), [changes]);
+
+  return (
+    <div className="size-workbook-comparison-details">
+      <details className="size-workbook-directory-deltas">
+        <summary>ディレクトリ別の容量増減</summary>
+        {directories.length === 0 && <p>容量差のあるパスや、差を算出できない変更パスはありません。</p>}
+        {directories.map(({ directory, bytes, unknown, rows }) => (
+          <details className="size-workbook-directory-delta" key={directory}>
+            <summary>
+              <code>{directory === "" ? "ルート直下" : directory}</code>
+              {" · "}
+              {unknown > 0 && unknown < rows.length && "判明分 "}
+              {formatDelta(unknown === rows.length ? null : bytes)}
+              {unknown > 0 && ` · 差が未取得 ${unknown}件`}
+            </summary>
+            <div
+              className="tree-sizes-table-wrap"
+              tabIndex={0}
+              role="region"
+              aria-label={`${directory === "" ? "ルート直下" : directory}のパス別容量増減`}
+            >
+              <table className="tree-sizes-table">
+                <thead>
+                  <tr><th scope="col">パス</th><th scope="col">容量差</th></tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.path}>
+                      <th scope="row"><code>{row.path}</code></th>
+                      <td>{formatDelta(row.delta)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        ))}
+      </details>
+      <details className="size-workbook-threshold-crossings">
+        <summary>指定サイズに今回初めて達したファイル</summary>
+        <div className="size-workbook-actions">
+          <label>
+            基準サイズ（KiB）
+            <input
+              className="size-workbook-threshold"
+              inputMode="numeric"
+              placeholder="未指定"
+              value={threshold}
+              aria-invalid={Boolean(thresholdError)}
+              onChange={(e) => setThreshold(e.target.value)}
+            />
+          </label>
+          <p>比較元で基準未満、今回の版で基準以上。両版でサイズを取得済みのパスが対象です。</p>
+        </div>
+        {thresholdError && <p role="alert">{thresholdError}</p>}
+        {crossings !== null && (crossings.length > 0
+          ? <MatchedSizeTable label="指定サイズに今回初めて達したファイル" rows={crossings} showHashes={false} />
+          : <p role="status">取得済みのパスに該当するファイルはありません。</p>)}
+      </details>
+      <details className="size-workbook-same-size-changes">
+        <summary>サイズが同じで内容が変わったファイル（{sameSize.length}件）</summary>
+        {sameSize.length > 0
+          ? <MatchedSizeTable label="サイズが同じで内容が変わったファイル" rows={sameSize} showHashes />
+          : <p>取得済みのパスに該当するファイルはありません。</p>}
+      </details>
+    </div>
+  );
+}
+
 function download(value: string, name: string, type: string) {
   const url = URL.createObjectURL(new Blob([value], { type }));
   const a = document.createElement("a");
@@ -528,7 +669,7 @@ export default function TreeSizeWorkbook({
               </p>
               {(baseline.truncated || inventory.truncated) && (
                 <p role="status">
-                  取得上限による部分比較です。未取得パスが追加・削除と表示される可能性があります。
+                  取得上限による部分比較です。パス別一覧では未取得パスが追加・削除と表示される可能性があります。ディレクトリ別集計では差を確定できないパスを「未取得」と表示し、基準到達と内容変更は両版で取得済みのパスを判定します。
                 </p>
               )}
               <CopyButton
@@ -545,6 +686,11 @@ export default function TreeSizeWorkbook({
                     2,
                   ) + "\n"
                 }
+              />
+              <SizeComparisonDetails
+                changes={delta}
+                beforeTruncated={baseline.truncated}
+                afterTruncated={inventory.truncated}
               />
               <div
                 className="tree-sizes-table-wrap"

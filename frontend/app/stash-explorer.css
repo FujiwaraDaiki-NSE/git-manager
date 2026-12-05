@@ -316,12 +316,40 @@
 .stash-explorer-paths ul { margin: 6px 0 0; padding-inline-start: 20px; }
 .stash-explorer-head-worktrees > .stash-explorer-state:first-child { margin-top: 0; }
 .stash-explorer-head-worktrees summary,
-.stash-explorer-path-comparison summary {
+.stash-explorer-path-comparison summary,
+.stash-explorer-stage-paths .stash-explorer-paths summary,
+.stash-explorer-committed-paths .stash-explorer-paths summary {
   margin-top: 8px;
   color: var(--control-ink);
   cursor: pointer;
   font-weight: 700;
 }
+.stash-explorer-search-candidates {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  color: var(--control-ink);
+  font: 11px/1.5 var(--control-mono);
+}
+
+.stash-explorer-search-candidates > div {
+  max-height: 15rem;
+  overflow: auto;
+}
+
+.stash-explorer-search-candidates label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.stash-explorer-path-search-results li + li { margin-top: 6px; }
+
 .stash-explorer-untracked-comparison {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));

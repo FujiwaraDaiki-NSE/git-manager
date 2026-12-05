@@ -82,6 +82,7 @@ test("commit search pages send large SHA arrays in POST bodies and refresh with 
 async function investigationHarness(kind, initial, fetchResult, props = {}) {
   const { fileStatusDescription } = await import("../app/file-status.mjs");
   const agentOverview = await import("../app/agent-overview.mjs");
+  const worktreeOverlapTools = await import("../app/worktree-overlap-tools.mjs");
   const source = readFileSync(new URL("../app/repository-investigations.tsx", import.meta.url), "utf8").replace(/^import .*\.css";$/gm, "");
   const compiled = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const module = { exports: {} };
@@ -96,6 +97,7 @@ async function investigationHarness(kind, initial, fetchResult, props = {}) {
       useState: value => { const index = cursor++; if (!(index in states)) states[index] = value; return [states[index], next => { states[index] = next; }]; } }
       : id === "./file-status.mjs" ? { fileStatusDescription }
       : id === "./agent-overview.mjs" ? agentOverview
+      : id === "./worktree-overlap-tools.mjs" ? worktreeOverlapTools
       : id.startsWith("./") ? { __esModule: true, default: () => null } : baseRequire(id),
   });
   function render() {
@@ -249,6 +251,20 @@ test("overlaps retain XY codes and caution alongside shared Japanese status desc
     openButton.props.onClick();
   }
   assert.deepEqual(opened, ["/repo0", "/repo1"]);
+});
+
+test("overlaps display the partial aggregation scope and shared paths in each pair", async () => {
+  const a = { worktree: "/repo/a", branch: "refs/heads/topic-a", xy: ["??"] };
+  const b = { worktree: "/repo/b", branch: "refs/heads/topic-b", xy: ["??"] };
+  const h = await investigationHarness("WorktreeOverlaps", [searchFields, {
+    complete: false, unavailable: ["/repo/unavailable"],
+    overlaps: [{ path: "src/one.ts", worktrees: [a, b] }, { path: "src/two.ts", worktrees: [b, a] }],
+  }], undefined, { agentTasks: null, onOpenWorktree() {} });
+  const html = h.html();
+  assert.match(html, /取得できたworktreeのみを集計しました。未取得のworktree \/repo\/unavailable/);
+  assert.match(html, /topic-a ／ topic-b<\/strong>（2件）/);
+  assert.match(html, /aria-pressed="false"><code>src\/one.ts<\/code>/);
+  assert.match(html, /aria-pressed="false"><code>src\/two.ts<\/code>/);
 });
 
 test("overlaps show each explicit report by exact branch name, including its own question and time", async () => {

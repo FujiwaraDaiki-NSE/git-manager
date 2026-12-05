@@ -54,5 +54,15 @@ export function stashPathComparison(base: StashDetail, target: StashDetail): {
   baseOnly: string[];
   targetOnly: string[];
 };
+type ChangedPath = Pick<StashFile, "path" | "old_path">;
+export function stashStagePaths(staged: ChangedPath[], unstaged: ChangedPath[]): {
+  stagedCount: number;
+  unstagedCount: number;
+  common: string[];
+  stagedOnly: string[];
+  unstagedOnly: string[];
+};
+export function stashCommittedOverlap(tracked: ChangedPath[], committed: ChangedPath[]): string[];
+export function stashHasSavedPath(stash: Pick<StashDetail, "tracked" | "untracked">, path: string): boolean;
 export function stashCommand(path: string, command: string | null | undefined): string | null;
 export function stashPartLabel(part: "tracked" | "untracked"): string;

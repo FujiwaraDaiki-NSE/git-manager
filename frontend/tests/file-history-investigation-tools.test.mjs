@@ -2,9 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   adjacentFileHistory,
+  commonFileHistory,
+  compareFileHistoryPaths,
   fileHistoryChangeKind,
   fileHistoryCommitMarkdown,
   fileHistoryDateRangeError,
+  fileHistoryDiffCommand,
+  fileHistoryTextHunk,
   fileHistoryJson,
   fileHistoryTopology,
   filterFileHistoryInvestigation,
@@ -20,6 +24,47 @@ import {
   localFileHistoryCalendarDate,
   sortFileHistory,
 } from "../app/file-history-investigation-tools.mjs";
+
+test("version comparison selects the exact rename and its patch among other files", () => {
+  const renamed = { old_path: "src/logic.js", path: "src/logic.mjs", additions: 6, deletions: 11 };
+  const patch = "diff --git a/src/logic.js b/src/logic.mjs\nrename from src/logic.js\nrename to src/logic.mjs\n";
+  const other = "diff --git a/src/logic.js b/src/logic.js\nnew file mode 100644\n";
+  const comparison = { files: [{ path: "src/logic.js" }, renamed], patch: other + patch };
+  assert.deepEqual(compareFileHistoryPaths(comparison, "src/logic.js", "src/logic.mjs"), [{ file: renamed, patch }]);
+  assert.deepEqual(compareFileHistoryPaths(comparison, null, "src/logic.mjs"), []);
+  assert.deepEqual(compareFileHistoryPaths({ ...comparison, patch: other }, "src/logic.js", "src/logic.mjs"), [{ file: renamed, patch: null }]);
+  assert.match(fileHistoryDiffCommand("/my repo", "base", "target", "src/logic.js", "src/logic.mjs"), /-C '\/my repo'.*--literal-pathspecs.* -- 'src\/logic.js' 'src\/logic.mjs'$/);
+});
+
+test("different paths accept a confirmed deletion and addition but exclude edits to a reused path", () => {
+  const old = { path: "old.js", additions: 0, deletions: 20 };
+  const added = { path: "new.js", additions: 10, deletions: 0 };
+  const deletion = "diff --git a/old.js b/old.js\ndeleted file mode 100644\n";
+  const addition = "diff --git a/new.js b/new.js\nnew file mode 100644\n";
+  const edit = "diff --git a/old.js b/old.js\nindex 123..abc 100644\n";
+  assert.deepEqual(compareFileHistoryPaths({ files: [old, added], patch: deletion + addition }, "old.js", "new.js"),
+    [{ file: old, patch: deletion }, { file: added, patch: addition }]);
+  assert.deepEqual(compareFileHistoryPaths({ files: [old, added], patch: edit + addition }, "old.js", "new.js"),
+    [{ file: added, patch: addition }]);
+});
+
+test("a display hunk from complete source texts preserves line endings and context", () => {
+  assert.equal(fileHistoryTextHunk("same\n", "same\n"), null);
+  assert.equal(fileHistoryTextHunk("", "new\n"), "@@ -0,0 +1,1 @@\n+new\n");
+  assert.equal(fileHistoryTextHunk("zero\none\ntwo\nthree\nold\ntail", "zero\none\ntwo\nthree\nnew\ntail\n"),
+    "@@ -2,5 +2,5 @@\n one\n two\n three\n-old\n-tail\n\\ No newline at end of file\n+new\n+tail\n");
+  assert.equal(fileHistoryTextHunk("old\n".repeat(1500), "new\n".repeat(1500)), null);
+});
+
+test("common history uses the complete hash and reports partial coverage on either path", () => {
+  const commit = { hash: "a".repeat(40), short: "aaaaaaa" };
+  const colliding = { hash: "a".repeat(39) + "b", short: "aaaaaaa" };
+  const first = { commits: [commit, colliding], has_more: false, limit_reached: false };
+  const second = { commits: [commit], has_more: false, limit_reached: false };
+  assert.deepEqual(commonFileHistory(first, second), { commits: [commit], partial: false });
+  assert.deepEqual(commonFileHistory(first, { ...second, commits: [], has_more: true }), { commits: [], partial: true });
+  assert.deepEqual(commonFileHistory({ ...first, limit_reached: true }, second), { commits: [commit], partial: true });
+});
 
 const records = [
   { hash: "merge", short: "merge", subject: "Merge feature", author: "Ren", date: "2026-10-03T10:00:00Z", parents: ["p1", "p2"], status: null, path: "src/file.ts", old_path: null },

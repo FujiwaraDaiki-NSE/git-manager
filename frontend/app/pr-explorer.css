@@ -118,6 +118,7 @@
 .pr-explorer-open-list a { color: var(--pr-blue); }
 
 .pr-explorer-common-files {
+  container-type: inline-size;
   margin-block: 12px;
   padding: 10px;
   border: 1px solid var(--pr-border);
@@ -125,6 +126,17 @@
 }
 
 .pr-explorer-common-files-sha { overflow-wrap: anywhere; }
+.pr-explorer-common-file { width: 100%; min-width: 0; }
+.pr-explorer-common-file-patches { display: grid; align-items: start; gap: 12px; margin-top: 8px; }
+.pr-explorer-common-file-side { min-width: 0; padding: 10px; border: 1px solid var(--pr-border); border-radius: 7px; }
+.pr-explorer-common-file-side h5 { margin: 0; }
+@container (min-width: 52rem) {
+  .pr-explorer-common-file-patches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.pr-explorer-worktree-compare { margin-top: 8px; min-width: 0; }
+.pr-explorer-worktree-compare select { width: 100%; }
+.pr-explorer-compare-worktree-head, .pr-explorer-compare-bases { gap: 4px; text-decoration: none; }
 .pr-explorer-compare-common:disabled { cursor: default; opacity: 0.6; }
 .pr-explorer-compare-merged { gap: 4px; text-decoration: none; }
 

@@ -278,13 +278,46 @@ function stashSavedPaths(stash) {
 
 /** Partition the exact saved paths, regardless of how they were tracked. */
 export function stashPathComparison(base, target) {
-  const basePaths = stashSavedPaths(base);
-  const targetPaths = stashSavedPaths(target);
+  return partitionPaths(stashSavedPaths(base), stashSavedPaths(target));
+}
+
+function partitionPaths(basePaths, targetPaths) {
   return {
     common: [...basePaths].filter((path) => targetPaths.has(path)).sort(),
     baseOnly: [...basePaths].filter((path) => !targetPaths.has(path)).sort(),
     targetOnly: [...targetPaths].filter((path) => !basePaths.has(path)).sort(),
   };
+}
+
+function changedPaths(files) {
+  const paths = new Set();
+  for (const { path, old_path } of files) {
+    paths.add(path);
+    if (old_path) paths.add(old_path);
+  }
+  return paths;
+}
+
+export function stashStagePaths(staged, unstaged) {
+  const stagedPaths = changedPaths(staged);
+  const unstagedPaths = changedPaths(unstaged);
+  const { common, baseOnly, targetOnly } = partitionPaths(stagedPaths, unstagedPaths);
+  return {
+    stagedCount: stagedPaths.size,
+    unstagedCount: unstagedPaths.size,
+    common,
+    stagedOnly: baseOnly,
+    unstagedOnly: targetOnly,
+  };
+}
+
+export function stashCommittedOverlap(tracked, committed) {
+  const committedPaths = changedPaths(committed);
+  return [...changedPaths(tracked)].filter((path) => committedPaths.has(path)).sort();
+}
+
+export function stashHasSavedPath(stash, path) {
+  return stashSavedPaths(stash).has(path);
 }
 
 /** Match exact saved paths against a worktree's reported status entries. */

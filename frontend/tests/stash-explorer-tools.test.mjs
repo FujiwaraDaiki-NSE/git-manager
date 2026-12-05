@@ -8,13 +8,16 @@ import {
   sortStashes,
   stashCommand,
   stashComparison,
+  stashCommittedOverlap,
   stashDateRangeError,
   stashHashList,
+  stashHasSavedPath,
   stashHeadWorktrees,
   stashInventoryCsv,
   stashInvestigationMarkdown,
   stashPartLabel,
   stashPathComparison,
+  stashStagePaths,
   stashWorktreeOverlap,
 } from "../app/stash-explorer-tools.mjs";
 
@@ -22,6 +25,37 @@ const stashes = [
   { hash: "a".repeat(40), selector: "stash@{0}", subject: "On main: fix parser", date: "2026-10-16T10:00:00+09:00" },
   { hash: "b".repeat(40), selector: "stash@{1}", subject: "On feature: docs", date: "2026-10-15T10:00:00+09:00" },
 ];
+
+test("stash stage paths count distinct paths and classify changes in both intervals", () => {
+  const staged = [{ path: "staged" }, { path: "shared" }, { path: "renamed", old_path: "original" }];
+  const unstaged = [{ path: "shared" }, { path: "original" }, { path: "unstaged" }];
+  assert.deepEqual(stashStagePaths(staged, unstaged), {
+    stagedCount: 4,
+    unstagedCount: 3,
+    common: ["original", "shared"],
+    stagedOnly: ["renamed", "staged"],
+    unstagedOnly: ["unstaged"],
+  });
+});
+
+test("stash committed overlap matches tracked paths including a checkout-side rename source", () => {
+  assert.deepEqual(stashCommittedOverlap(
+    [{ path: "tracked" }, { path: "before" }, { path: "tracked-only" }],
+    [{ path: "tracked" }, { path: "after", old_path: "before" }, { path: "checkout-only" }],
+  ), ["before", "tracked"]);
+});
+
+test("stash saved path search uses exact paths from tracked changes and untracked files", () => {
+  const stash = {
+    tracked: { files: [{ path: "dir/file.ts" }] },
+    untracked: { files: [{ path: "untracked.txt " }] },
+  };
+  assert.equal(stashHasSavedPath(stash, "dir/file.ts"), true);
+  assert.equal(stashHasSavedPath(stash, "untracked.txt "), true);
+  assert.equal(stashHasSavedPath(stash, "untracked.txt"), false);
+  assert.equal(stashHasSavedPath(stash, "file.ts"), false);
+  assert.equal(stashHasSavedPath(stash, "dir/File.ts"), false);
+});
 
 test("stash search matches subject and immutable hash while preserving inventory order", () => {
   assert.deepEqual(searchStashes(stashes, "PARSER"), [stashes[0]]);

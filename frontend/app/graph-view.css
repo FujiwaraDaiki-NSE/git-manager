@@ -33,6 +33,21 @@
   padding-inline-start: 4px;
 }
 
+.graph-ancestry-controls {
+  margin-block: 8px;
+}
+
+.graph-line-ancestry,
+.graph-node-ancestry,
+.graph-row-ancestry-start .graph-node-commit {
+  color: var(--accent);
+  stroke-width: 3px;
+}
+
+.graph-row-ancestry-start .graph-node-commit {
+  fill: var(--panel);
+}
+
 .graph-search-matches .copy,
 .graph-parent-navigation .copy,
 .graph-child-navigation .copy {

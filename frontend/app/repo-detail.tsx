@@ -965,6 +965,7 @@ export default function RepoDetail({
               )}
               {graph.rows.length > 0 || virtualNode ? (
                 <GraphView
+                  repoPath={repo.path}
                   rows={graph.rows}
                   maxLane={graph.max_lane}
                   selectedHash={selection?.hash ?? null}

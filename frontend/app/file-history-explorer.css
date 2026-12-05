@@ -322,3 +322,63 @@
 .file-history-explorer-body > *, .file-history-commit > * { min-width: 0; }
 .file-history-table-wrap { position: relative; }
 .file-history-inputs input[type="text"], .file-history-tools input, .file-history-tools select { min-width: 0; max-width: 100%; }
+
+.file-history-investigation {
+  min-width: 0;
+  border-top: 1px solid var(--control-border);
+  padding-top: 12px;
+}
+
+.file-history-investigation > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.file-history-investigation > :not(summary) {
+  margin-top: 10px;
+}
+
+.file-history-investigation .file-history-inputs label {
+  max-width: min(100%, 380px);
+}
+
+.file-history-investigation .file-history-inputs select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: var(--control-panel-soft);
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.file-history-investigation-result {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.file-history-investigation-result h4,
+.file-history-investigation-result p {
+  margin: 6px 0;
+}
+
+.file-history-investigation-result ul {
+  margin: 8px 0;
+  padding-inline-start: 1.5em;
+}
+
+.file-history-investigation-result li + li {
+  margin-top: 6px;
+}
+
+.file-history-reconstructed-patch {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  padding: 8px;
+  background: var(--control-panel-soft);
+}

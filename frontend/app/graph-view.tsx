@@ -9,6 +9,8 @@ import {
   graphWidth,
   laneX,
 } from "./branch-relation.mjs";
+import { graphAncestry, type AncestrySegments } from "./graph-ancestry.mjs";
+import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
 import type {
   BranchRelationSummary,
   GraphRef,
@@ -28,6 +30,7 @@ export type GraphSelection = { hash: string; fromArrow: boolean };
 export type GraphViewProps = {
   rows: GraphRow[];
   maxLane: number;
+  repoPath: string | null;
   virtualNode?: GraphVirtualNode | null;
   selectedHash?: string | null;
   onSelect?: (selection: GraphSelection) => void;
@@ -115,6 +118,7 @@ const rowStyle: CSSProperties = {
 type GraphSvgProps = {
   item: GraphItem;
   width: number;
+  ancestry?: AncestrySegments;
   connectFromVirtualLane?: number;
   throughVirtualLane?: number;
 };
@@ -122,6 +126,7 @@ type GraphSvgProps = {
 function GraphSvg({
   item,
   width,
+  ancestry,
   connectFromVirtualLane,
   throughVirtualLane,
 }: GraphSvgProps) {
@@ -158,17 +163,17 @@ function GraphSvg({
               },
             ]),
         ...item.through.map((lineLane) => ({
-          className: "graph-line graph-line-through",
+          className: `graph-line graph-line-through${ancestry?.through.includes(lineLane) ? " graph-line-ancestry" : ""}`,
           d: connectorPath(lineLane, lineLane, 0, ROW_HEIGHT),
           key: `through-${lineLane}`,
         })),
         ...item.in_lanes.map((lineLane) => ({
-          className: "graph-line graph-line-in",
+          className: `graph-line graph-line-in${ancestry?.incoming.includes(lineLane) ? " graph-line-ancestry" : ""}`,
           d: connectorPath(lineLane, lane, 0, ROW_HEIGHT / 2),
           key: `in-${lineLane}`,
         })),
         ...item.out_lanes.map((lineLane, index) => ({
-          className: "graph-line graph-line-out",
+          className: `graph-line graph-line-out${ancestry?.outgoingIndices.includes(index) ? " graph-line-ancestry" : ""}`,
           d: connectorPath(lane, lineLane, ROW_HEIGHT / 2, ROW_HEIGHT),
           key: `out-${lineLane}-${index}`,
         })),
@@ -204,7 +209,7 @@ function GraphSvg({
       <circle
         className={
           isGraphRow(item)
-            ? "graph-node graph-node-commit"
+            ? `graph-node graph-node-commit${ancestry?.node ? " graph-node-ancestry" : ""}`
             : "graph-node graph-node-virtual"
         }
         cx={nodeX}
@@ -240,6 +245,8 @@ type GraphRowViewProps = {
   selected: boolean;
   active: boolean;
   firstParent: boolean;
+  ancestry?: AncestrySegments;
+  ancestryStart: boolean;
   width: number;
   onClick?: (item: GraphItem) => void;
   onMove?: (item: GraphItem, direction: -1 | 1) => void;
@@ -252,6 +259,8 @@ function GraphRowView({
   selected,
   active,
   firstParent,
+  ancestry,
+  ancestryStart,
   width,
   onClick,
   onMove,
@@ -283,6 +292,7 @@ function GraphRowView({
     commit?.is_head ? "graph-row-head" : "",
     commit?.is_merge ? "graph-row-merge" : "",
     firstParent ? "graph-row-first-parent" : "",
+    ancestryStart ? "graph-row-ancestry-start" : "",
     !commit ? "graph-row-virtual" : "",
   ]
     .filter(Boolean)
@@ -290,7 +300,12 @@ function GraphRowView({
 
   return (
     <div
-      aria-label={firstParent ? `${rowLabel(item)}、HEADの第1親履歴` : rowLabel(item)}
+      aria-label={[
+        rowLabel(item),
+        firstParent && "HEADの第1親履歴",
+        ancestryStart && "祖先経路の起点",
+        ancestry?.node && "選んだ2コミット間の祖先経路",
+      ].filter(Boolean).join("、")}
       aria-current={selected ? "true" : undefined}
       aria-pressed={interactive ? selected : undefined}
       className={classes}
@@ -304,6 +319,7 @@ function GraphRowView({
       <GraphSvg
         item={item}
         width={width}
+        ancestry={ancestry}
         connectFromVirtualLane={connectFromVirtualLane}
         throughVirtualLane={throughVirtualLane}
       />
@@ -585,6 +601,7 @@ export function BranchRelationSummary({
 export function GraphView({
   rows,
   maxLane,
+  repoPath,
   virtualNode = null,
   selectedHash = null,
   onSelect,
@@ -607,6 +624,7 @@ export function GraphView({
   const [subjectQuery, setSubjectQuery] = useState("");
   const [searchResults, setSearchResults] = useState<"sha" | "subject" | null>(null);
   const [previousHash, setPreviousHash] = useState<string | null>(null);
+  const [ancestryStart, setAncestryStart] = useState<Pick<GraphRow, "hash" | "short"> | null>(null);
   const shaPrefix = shaQuery.trim().toLowerCase();
   const shaMatches = shaPrefix ? rows.filter((row) => row.hash.startsWith(shaPrefix)) : [];
   const subjectTerm = subjectQuery.trim().toLowerCase();
@@ -617,6 +635,19 @@ export function GraphView({
   const selectedRow = rows.find((row) => row.hash === selectedHash);
   const previousRow = rows.find((row) => row.hash === previousHash);
   const history = useMemo(() => showFirstParent ? firstParentHistory(rows) : null, [rows, showFirstParent]);
+  const ancestry = useMemo(() => {
+    if (ancestryStart === null || selectedHash === null || ancestryStart.hash === selectedHash) return null;
+    return graphAncestry(rows, ancestryStart.hash, selectedHash);
+  }, [ancestryStart, rows, selectedHash]);
+  const firstParent = selectedRow?.parents[0];
+  const secondParent = selectedRow?.parents[1];
+  const compareHref = repoPath && firstParent && secondParent
+    ? buildInvestigationShareUrl(`/project?${new URLSearchParams({ path: repoPath, tab: "info" })}#commit-compare`, "compare", {
+        base: firstParent,
+        target: secondParent,
+        mode: "direct",
+      })
+    : null;
   useEffect(() => {
     setActiveKey((current) => {
       if (selectedHash && rows.some((row) => row.hash === selectedHash))
@@ -689,6 +720,8 @@ export function GraphView({
         return (
           <GraphRowView
             active={interactive && rowKey(item) === activeKey}
+            ancestry={commit ? ancestry?.segments.get(item.hash) : undefined}
+            ancestryStart={commit && ancestryStart?.hash === item.hash}
             connectFromVirtualLane={
               isVirtualHeadRow ? virtualNode?.lane : undefined
             }
@@ -791,6 +824,42 @@ export function GraphView({
             </>
           )}
         </>
+      )}
+      {onSelect && (
+        <div className="commit-meta graph-ancestry-controls">
+          <button
+            className="copy"
+            type="button"
+            disabled={ancestryStart === null && !selectedRow}
+            onClick={() => setAncestryStart(ancestryStart === null && selectedRow
+              ? { hash: selectedRow.hash, short: selectedRow.short }
+              : null)}
+          >
+            {ancestryStart === null ? "選択中のコミットを祖先経路の起点にする" : "祖先経路の起点を解除"}
+          </button>
+          <span role="status">
+            {ancestryStart !== null && (
+              <>
+                起点 <code>{ancestryStart.short}</code>
+                {selectedHash !== ancestryStart.hash && selectedHash !== null && (
+                  <> ／ 選択 <code>{selectedRow ? selectedRow.short : "未取得"}</code></>
+                )}
+                {ancestry === null ? " ／ もう一方のコミットを選んでください"
+                  : ancestry.segments.size > 0
+                    ? " ／ 取得済みの祖先経路を強調"
+                    : !ancestry.incomplete && " ／ 祖先経路はありません"}
+                {ancestry?.incomplete && " ／ 取得範囲では確認できず"}
+              </>
+            )}
+          </span>
+        </div>
+      )}
+      {selectedRow?.is_merge && (
+        <div className="commit-meta graph-parent-comparison">
+          <span>第1親 <code>{firstParent ? firstParent.slice(0, 7) : "未取得"}</code> → 第2親 <code>{secondParent ? secondParent.slice(0, 7) : "未取得"}</code></span>
+          {compareHref !== null && <a className="table-action graph-parent-compare-link" href={compareHref}>親同士を比較</a>}
+          {!repoPath && <span>リポジトリのパス未取得</span>}
+        </div>
       )}
       {graphRows}
       {onSelect && (

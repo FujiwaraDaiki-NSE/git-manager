@@ -5,6 +5,7 @@ import CopyButton from "./copy-button";
 import CommitFiles from "./commit-files";
 import PatchView from "./patch-view";
 import RepositoryFileSource from "./repository-file-source";
+import { CommonFileHistory, FileHistoryVersionComparison, WorktreeFileHistory } from "./file-history-investigations";
 import InvestigationPresets, { type FileHistoryPresetValues } from "./investigation-presets";
 import {
   adjacentFileHistory,
@@ -23,6 +24,8 @@ import {
   FILE_HISTORY_TOPOLOGY_MERGE,
   FILE_HISTORY_TOPOLOGY_NON_MERGE,
   sortFileHistory,
+  type FileHistoryPage,
+  type FileHistoryRecord,
 } from "./file-history-investigation-tools.mjs";
 import {
   deletedFileSource,
@@ -36,32 +39,8 @@ import {
   hasUnknownFileHistoryAuthor,
   UNKNOWN_FILE_HISTORY_AUTHOR_FILTER,
 } from "./file-history-tools.mjs";
-import type { CommitDetail } from "./types";
+import type { CommitDetail, ProjectWorktree } from "./types";
 import "./file-history-explorer.css";
-
-type FileHistoryRecord = {
-  hash: string;
-  short: string;
-  subject: string | null;
-  author: string | null;
-  date: string | null;
-  parents: string[];
-  status: string | null;
-  path: string | null;
-  old_path: string | null;
-};
-
-type FileHistoryPage = {
-  commits: FileHistoryRecord[];
-  file: string;
-  revision: string;
-  pinned_hash: string;
-  follow: boolean;
-  offset: number;
-  has_more: boolean;
-  next_offset: number | null;
-  limit_reached: boolean;
-};
 
 type LoadState = "idle" | "loading" | "ready" | "error";
 type FileHistoryOrder = "git" | "newest" | "oldest" | "subject";
@@ -260,7 +239,7 @@ function CommitDetailPane({
   </section>;
 }
 
-export default function FileHistoryExplorer({ path }: { path: string }) {
+export default function FileHistoryExplorer({ path, projectWorktrees }: { path: string; projectWorktrees: ProjectWorktree[] }) {
   const [revision, setRevision] = useState("");
   const [file, setFile] = useState("");
   const [follow, setFollow] = useState(false);
@@ -512,8 +491,11 @@ export default function FileHistoryExplorer({ path }: { path: string }) {
             <button type="button" className="subtle-button" onClick={() => navigation.next && setSelectedHash(navigation.next.hash)} disabled={navigation.next === null} aria-label="次の表示中コミットを選択">次のコミット →</button>
           </div>
           {selectedHash && <CommitDetailPane key={selectedHash} path={path} file={file} hash={selectedHash} record={selectedRecord} revision={revision} pinnedHash={pinnedHash} follow={follow} />}
+          {records.length > 0 && <FileHistoryVersionComparison key={activeKey} path={path} records={records} />}
+          <CommonFileHistory key={JSON.stringify([activeKey, pinnedHash])} path={path} pinnedHash={pinnedHash} file={file} />
         </>}
         {state === "idle" && <p className="file-history-empty" role="status">対象を入力して履歴を取得してください。</p>}
+        <WorktreeFileHistory key={path} path={path} projectWorktrees={projectWorktrees} />
       </div>
   </details>;
 }

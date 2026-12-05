@@ -1,4 +1,4 @@
-import type { AgentDecision, AgentEvent, AgentTask, ProjectResponse, ProjectSummary } from "./types";
+import type { AgentDecision, AgentEvent, AgentTask, ProjectResponse, ProjectSummary, Repo } from "./types";
 
 export const TIMELINE_STATUS_ALL: "all";
 export const TIMELINE_STATUS_UNKNOWN: "unknown";
@@ -49,6 +49,17 @@ export type TimelineDecisionChange = {
   before: string | string[] | null;
   after: string | string[] | null;
 };
+
+export type TimelineReadPosition = { projectId: string; worktree: string; sequence: number };
+export type TimelineWaitingInterval = { start: AgentEvent | null; seconds: number | null };
+export function timelineSequence(event: Pick<AgentEvent, "sequence">): number | null;
+export function timelineReadPosition(event: AgentEvent): TimelineReadPosition | null;
+export function sameTimelineReadScope(left: TimelineReadPosition, right: TimelineReadPosition): boolean;
+export function parseTimelineReadPositions(value: string | null): TimelineReadPosition[];
+export function timelineWorktreeOptions(projectId: string | null, events: AgentEvent[], repos: Iterable<Repo>): [string, string | null][];
+export function sortTimelineBySequence(events: AgentEvent[], sort: TimelineFilterOptions["sort"]): AgentEvent[];
+export function timelineHistoryPage(pages: AgentEvent[][], size: number): { events: AgentEvent[]; before: number | null };
+export function timelineWaitingIntervals(events: AgentEvent[]): Map<string, TimelineWaitingInterval>;
 
 export function parseTimelineCalendarDate(value: string | null | undefined): string | null;
 export function timelineDateRangeError(startDate: string | null, endDate: string | null): string | null;

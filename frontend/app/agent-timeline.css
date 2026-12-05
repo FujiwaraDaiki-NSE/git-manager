@@ -534,3 +534,24 @@
 .agent-timeline-history-times dl > div { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .agent-timeline-history-times dd { margin: 0; }
 .agent-timeline-history-times dd p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.agent-timeline-read-positions {
+  margin: 6px 4px;
+  overflow-wrap: anywhere;
+}
+.agent-timeline-read-positions > summary { cursor: pointer; }
+.agent-timeline-read-positions li { margin-top: 4px; }
+.agent-timeline-resume-reading { max-width: 100%; text-align: left; white-space: normal; }
+.agent-timeline-mark-read[aria-disabled="true"] { cursor: default; }
+
+.agent-timeline-worktree-pair {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+}
+.agent-timeline-worktree-pair select { width: 100%; min-width: 0; }
+.agent-timeline-history-worktree-name { overflow-wrap: anywhere; }

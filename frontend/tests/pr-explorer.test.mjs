@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import * as projectFlow from "../app/project-flow.mjs";
 import * as prTools from "../app/pr-tools.mjs";
+import * as prFilePatch from "../app/pr-file-patch.mjs";
 import * as investigationPresetsTools from "../app/investigation-presets-tools.mjs";
 import * as commitCompareTools from "../app/commit-compare-tools.mjs";
 
@@ -24,6 +25,8 @@ runInNewContext(compiled.outputText, {
   require(id) {
     if (id === "react") return { ...require(id), useState: (initial) => openState === null ? useState(initial) : openState.shift() };
     if (id === "./pr-tools.mjs") return prTools;
+    if (id === "./pr-file-patch.mjs") return prFilePatch;
+    if (id === "./patch-view") return () => null;
     if (id === "./investigation-presets-tools.mjs") return investigationPresetsTools;
     if (id === "./commit-compare-tools.mjs") return commitCompareTools;
     if (id === "./project-flow.mjs") return projectFlow;

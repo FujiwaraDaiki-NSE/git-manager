@@ -7,6 +7,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import * as branchRelation from "../app/branch-relation.mjs";
+import * as graphAncestry from "../app/graph-ancestry.mjs";
 import * as investigationPresets from "../app/investigation-presets-tools.mjs";
 import * as reflogTools from "../app/reflog-explorer-tools.mjs";
 import * as reflogInvestigation from "../app/reflog-investigation-tools.mjs";
@@ -41,6 +42,8 @@ function componentHarness(filename, dependencies, fetch, window) {
   };
   new Function("require", "exports", "fetch", "window", compiled.outputText)((id) => {
     if (id === "react") return hooks;
+    if (id === "./graph-ancestry.mjs") return graphAncestry;
+    if (id === "./investigation-presets-tools.mjs") return investigationPresets;
     if (id.endsWith(".css")) return {};
     return dependencies[id] ?? require(id);
   }, exports, fetch, window);
@@ -128,6 +131,38 @@ test("graph marks the visible first-parent history in place and extends it when 
   assert.deepEqual(marked(expanded), ["head", "first", "root"]);
   assert.doesNotMatch(expanded, /取得範囲の端/);
   assert.match(renderToStaticMarkup(render([rows[0]])), /取得範囲にHEADがありません/);
+});
+
+test("graph pins the selected endpoint and compares the first two parents in the selected repository", () => {
+  const graph = componentHarness("graph-view.tsx", { "./branch-relation.mjs": branchRelation });
+  const repoPath = "/worktrees/feature & review";
+  const row = (hash, parents, lane, in_lanes, through, out_lanes) => ({
+    hash, short: hash.slice(0, 7), subject: hash, refs: [], is_merge: parents.length > 1,
+    parents, lane, in_lanes, through, out_lanes,
+  });
+  const base = "b".repeat(40);
+  const side = "c".repeat(40);
+  const merge = row("merge", [base, side], 0, [], [], [0, 1]);
+  const baseRow = row(base, [], 0, [0], [1], []);
+  const render = (selectedHash, rows = [merge, baseRow], path = repoPath) =>
+    graph({ rows, maxLane: 1, selectedHash, repoPath: path, onSelect() {} });
+  const start = findNode(render(base), (node) => node.type === "button" && node.props.children === "選択中のコミットを祖先経路の起点にする");
+  start.props.onClick();
+  const tree = render(merge.hash);
+  assert.match(renderToStaticMarkup(tree), /取得範囲では確認できず/);
+  assert.match(renderToStaticMarkup(tree), /graph-row-ancestry-start/);
+  const link = findNode(tree, (node) => node.props.children === "親同士を比較");
+  const url = new URL(link.props.href, "http://localhost");
+  assert.equal(url.pathname, "/project");
+  assert.equal(url.hash, "#commit-compare");
+  assert.equal(url.searchParams.get("path"), repoPath);
+  assert.equal(url.searchParams.get("tab"), "info");
+  assert.deepEqual(investigationPresets.parseInvestigationUrl(url.search).values, { base, target: side, mode: "direct" });
+
+  const missingParent = render(merge.hash, [{ ...merge, parents: [base], out_lanes: [0] }, baseRow]);
+  assert.match(renderToStaticMarkup(missingParent), /第2親 <code>未取得<\/code>/);
+  assert.equal(findNode(missingParent, (node) => node.props.children === "親同士を比較"), undefined);
+  assert.match(renderToStaticMarkup(render(merge.hash, [merge, baseRow], null)), /リポジトリのパス未取得/);
 });
 
 test("graph navigates to each loaded child, including a merge's second-parent link", (t) => {

@@ -336,6 +336,96 @@ export function timelinePreviousStatuses(events) {
   return timelineStatusComparisons(events).previousStatuses;
 }
 
+export function timelineSequence(event) {
+  return Number.isSafeInteger(event.sequence) && event.sequence > 0 ? event.sequence : null;
+}
+
+export function timelineReadPosition(event) {
+  const sequence = timelineSequence(event);
+  return sequence !== null && typeof event.project_id === "string" && event.project_id !== ""
+    && typeof event.worktree === "string" && event.worktree !== ""
+    ? { projectId: event.project_id, worktree: event.worktree, sequence }
+    : null;
+}
+
+export function sameTimelineReadScope(left, right) {
+  return left.projectId === right.projectId && left.worktree === right.worktree;
+}
+
+export function timelineWorktreeOptions(projectId, events, repos) {
+  const choices = new Map();
+  if (projectId === null || projectId === "") return [];
+  for (const report of events) {
+    if (report.project_id === projectId && report.worktree && !choices.has(report.worktree)) {
+      choices.set(report.worktree, typeof report.branch === "string" ? report.branch : null);
+    }
+  }
+  for (const repo of repos) {
+    if (repo.common_dir === projectId && repo.path) {
+      choices.set(repo.path, typeof repo.branch === "string" ? repo.branch : null);
+    }
+  }
+  return [...choices.entries()].sort(([left], [right]) => left.localeCompare(right));
+}
+
+export function parseTimelineReadPositions(value) {
+  if (value === null) return [];
+  const positions = JSON.parse(value);
+  if (!Array.isArray(positions) || !positions.every((position) => position
+    && typeof position.projectId === "string" && position.projectId !== ""
+    && typeof position.worktree === "string" && position.worktree !== ""
+    && timelineSequence(position) !== null)) {
+    throw new TypeError("読了位置の形式が不正です");
+  }
+  return positions;
+}
+
+export function sortTimelineBySequence(events, sort) {
+  const direction = sort === TIMELINE_SORT_OLDEST ? 1 : -1;
+  return [...events].sort((left, right) => {
+    const a = timelineSequence(left);
+    const b = timelineSequence(right);
+    if (a === null) return b === null ? 0 : 1;
+    if (b === null) return -1;
+    return (a - b) * direction;
+  });
+}
+
+// Use the newest cutoff so pagination never skips a row of the busier worktree.
+export function timelineHistoryPage(pages, size) {
+  const cutoffs = pages.filter((rows) => rows.length > size).map((rows) => rows[1].sequence);
+  const before = cutoffs.length === 0 ? null : Math.max(...cutoffs);
+  const events = pages.flat().filter((event) => before === null || event.sequence >= before);
+  return { events, before };
+}
+
+/** A waiting run needs a known preceding state to establish its start. */
+export function timelineWaitingIntervals(events) {
+  const previous = new Map();
+  const intervals = new Map();
+  for (const event of sortTimelineBySequence(events, TIMELINE_SORT_OLDEST)) {
+    if (event.kind !== TIMELINE_KIND_STATUS || !event.project_id || !event.worktree
+      || !event.branch || timelineSequence(event) === null) continue;
+    const key = JSON.stringify([event.project_id, event.worktree, event.branch]);
+    const prior = previous.get(key);
+    const waiting = AGENT_DECISION_STATUSES.includes(event.status);
+    if (prior?.waiting && AGENT_PROGRESS_STATUSES.has(event.status)) {
+      const start = prior.start;
+      const elapsed = start === null ? NaN : timelineTimestamp(event.occurred_at) - timelineTimestamp(start.occurred_at);
+      intervals.set(event.event_id, {
+        start,
+        seconds: Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed / 1000) : null,
+      });
+    }
+    previous.set(key, {
+      waiting,
+      known: isExplicitAgentStatus(event),
+      start: waiting ? (prior?.waiting ? prior.start : prior?.known ? event : null) : null,
+    });
+  }
+  return intervals;
+}
+
 /** Pair the loaded start and end hooks for the selected project and session. */
 export function timelineSessionIntervals(events, session) {
   const hooks = events.filter((event) => event.kind === TIMELINE_KIND_LIFECYCLE

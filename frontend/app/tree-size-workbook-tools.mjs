@@ -1,4 +1,5 @@
 /** @typedef {{path:string, mode:string, type:string, hash:string, size:number|null}} Entry */
+/** @typedef {{path:string, kind:"追加"|"削除"|"変更", before:Entry|null, after:Entry|null, delta:number|null}} Change */
 /** @param {string} text */
 export function optionalWholeNumber(text) {
   if (text === "") return { value: null, error: null };
@@ -80,7 +81,7 @@ export function workbookCoverage(entries, count) {
   };
 }
 /** Null deltas mean unknown, never zero. Only matching paths are compared; renamed paths appear as removed/added. */
-/** @param {Entry[]} before @param {Entry[]} after */
+/** @param {Entry[]} before @param {Entry[]} after @returns {Change[]} */
 export function workbookDelta(before, after) {
   const old = new Map(before.map((e) => [e.path, e]));
   const next = new Map(after.map((e) => [e.path, e]));
@@ -113,6 +114,56 @@ export function workbookDelta(before, after) {
       ];
     });
 }
+
+/** @param {Change[]} changes @param {boolean} beforeTruncated @param {boolean} afterTruncated */
+export function workbookDirectoryDeltas(changes, beforeTruncated, afterTruncated) {
+  /** @type {Map<string,{directory:string, bytes:number, unknown:number, rows:{path:string, delta:number|null}[]}>} */
+  const groups = new Map();
+  for (const change of changes) {
+    const delta =
+      (change.before === null && beforeTruncated) ||
+      (change.after === null && afterTruncated)
+        ? null
+        : change.delta;
+    if (delta === 0) continue;
+
+    const slash = change.path.indexOf("/");
+    const directory = slash === -1 ? "" : change.path.slice(0, slash);
+    let group = groups.get(directory);
+    if (!group) {
+      group = { directory, bytes: 0, unknown: 0, rows: [] };
+      groups.set(directory, group);
+    }
+    group.rows.push({ path: change.path, delta });
+    if (delta === null) group.unknown++;
+    else group.bytes += delta;
+  }
+  return [...groups.values()].sort(
+    (a, b) => b.bytes - a.bytes || a.directory.localeCompare(b.directory),
+  );
+}
+
+/** @param {Change[]} changes @param {number} threshold */
+export function workbookThresholdCrossings(changes, threshold) {
+  return changes.flatMap(({ before, after }) =>
+    before && after && before.size !== null && after.size !== null &&
+    before.size < threshold && after.size >= threshold
+      ? [{ before, after }]
+      : [],
+  );
+}
+
+/** @param {Change[]} changes */
+export function workbookSameSizeContentChanges(changes) {
+  return changes.flatMap(({ before, after }) =>
+    before?.type === "blob" && after?.type === "blob" &&
+    before.size !== null && before.size === after.size &&
+    before.hash && after.hash && before.hash !== after.hash
+      ? [{ before, after }]
+      : [],
+  );
+}
+
 /** @param {string} path @param {{revision:string,pinned_hash:string,truncated:boolean}} inventory @param {Entry[]} entries @param {object} conditions */
 export function workbookMarkdown(path, inventory, entries, conditions) {
   const known = entries.reduce((n, e) => n + (e.size === null ? 0 : e.size), 0);
