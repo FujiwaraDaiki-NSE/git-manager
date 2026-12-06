@@ -482,6 +482,28 @@
 .agent-timeline-current-row > .agent-decision { padding: 0 10px 10px; }
 .agent-timeline-question-note,
 .agent-timeline-report-path { color: var(--control-muted); font: 10px/1.5 var(--control-sans); margin: 0 10px 8px; overflow-wrap: anywhere; }
+.agent-timeline-memo {
+  color: var(--control-muted);
+  font: 11px/1.5 var(--control-sans);
+  margin: 0 10px 8px;
+}
+.agent-timeline-memo > summary { cursor: pointer; }
+.agent-timeline-memo > textarea {
+  background: var(--control-bg);
+  border: 1px solid var(--control-border-strong);
+  border-radius: 4px;
+  box-sizing: border-box;
+  color: var(--control-ink);
+  display: block;
+  font: inherit;
+  margin: 6px 0;
+  padding: 5px 6px;
+  resize: vertical;
+  width: 100%;
+}
+.agent-timeline-memo > :is(summary, textarea):focus-visible { outline: 2px solid var(--control-blue); outline-offset: 2px; }
+.agent-timeline-memo-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-timeline-memo > [role="alert"] { color: var(--control-red); margin: 6px 0 0; }
 .agent-timeline-report-path > code, .agent-timeline-report-path > span { display: block; }
 .agent-timeline-history-worktree {
   color: var(--control-muted);

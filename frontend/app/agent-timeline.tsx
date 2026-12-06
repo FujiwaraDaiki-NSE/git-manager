@@ -92,6 +92,7 @@ type TimelineSnapshot = {
 
 const HISTORY_PAGE_SIZE = 100;
 const READ_POSITIONS_STORAGE_KEY = "gitdash.agent-timeline-read-positions";
+const REPORT_MEMO_STORAGE_PREFIX = "gitdash.agent-timeline-memo:";
 
 function latestHistorySequence(events: AgentEvent[]) {
   return events.reduce((latest, event) =>
@@ -185,6 +186,61 @@ function currentStatus(task: AgentTask) {
   return agentStateLabel(agentTaskState(task));
 }
 
+function reportMemoStorageKey(projectId: AgentTask["project_id"], identity: ReturnType<typeof reportIdentity>) {
+  return projectId && identity !== null ? REPORT_MEMO_STORAGE_PREFIX + JSON.stringify([projectId, identity]) : null;
+}
+
+function ReportMemo({ storageKey, savedOnly }: { storageKey: string; savedOnly: boolean }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const loadMemo = () => {
+      try {
+        const value = localStorage.getItem(storageKey);
+        setSaved(value);
+        setDraft(value === null ? "" : value);
+        setError(null);
+      } catch {
+        setError("自分用メモを読み込めませんでした。");
+      }
+    };
+    loadMemo();
+    window.addEventListener(storageKey, loadMemo);
+    return () => window.removeEventListener(storageKey, loadMemo);
+  }, [storageKey]);
+
+  const saveMemo = (value: string | null) => {
+    try {
+      if (value === null) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, value);
+      setSaved(value);
+      setDraft(value === null ? "" : value);
+      setError(null);
+      window.dispatchEvent(new Event(storageKey));
+    } catch {
+      setError(value === null ? "自分用メモを削除できませんでした。" : "自分用メモを保存できませんでした。");
+    }
+  };
+
+  if (savedOnly && saved === null) return null;
+
+  return (
+    <details className="agent-timeline-memo">
+      <summary>自分用メモ{saved !== null && "（保存済み）"}</summary>
+      {draft !== null && <>
+        <textarea aria-label="自分用メモ" rows={3} value={draft} onChange={(event) => setDraft(event.currentTarget.value)} />
+        <div className="agent-timeline-memo-actions">
+          <button type="button" className="agent-timeline-pause" disabled={!draft.trim() || draft === saved} onClick={() => saveMemo(draft)}>保存</button>
+          <button type="button" className="agent-timeline-pause" disabled={saved === null} onClick={() => saveMemo(null)}>削除</button>
+        </div>
+      </>}
+      {error !== null && <p role="alert">{error}</p>}
+    </details>
+  );
+}
+
 function CurrentRow({ project, name, task, repos, group, acknowledged, onAcknowledge, onOpenHistory, now }: {
   project: TimelineProject; name: string; task: AgentTask; repos: ReadonlyMap<string, Repo> | null; group: "oldDecision" | null;
   now: number; acknowledged: boolean; onAcknowledge: (task: AgentTask, acknowledged: boolean) => void;
@@ -202,6 +258,7 @@ function CurrentRow({ project, name, task, repos, group, acknowledged, onAcknowl
   const identity = reportIdentity(task);
   const canAcknowledge = reportKey !== null && identity !== null;
   const reportProjectId = task.project_id;
+  const memoStorageKey = decision ? reportMemoStorageKey(reportProjectId, identity) : null;
   const branch = task.branch;
   const showBranchHistory = reportProjectId && branch;
   return (
@@ -215,6 +272,7 @@ function CurrentRow({ project, name, task, repos, group, acknowledged, onAcknowl
       </ProjectBranch>
       {agentTaskState(task) === "waiting_for_user" && !task.decision?.question.trim() && <p className="agent-timeline-question-note">質問の記載なし</p>}
       <AgentDecisionDetails key={JSON.stringify(identity)} decision={task.decision} replyTarget={reportProjectId && branch ? { projectId: reportProjectId, branch, worktree } : undefined} />
+      {memoStorageKey !== null && <ReportMemo key={memoStorageKey} storageKey={memoStorageKey} savedOnly={false} />}
       {location !== null && <p className="agent-timeline-report-path">
         報告時のパス <code>{worktree}</code>{location.note !== null && <span role="status">{location.note}</span>}
       </p>}
@@ -287,6 +345,7 @@ function HistoryRow({ event, project, repos, decisionChanges, previousStatus, pr
   const name = projectLabel(project, event.project_id);
   const status = historicalStatus(event);
   const { project_id: projectId, task_id: taskId } = event;
+  const memoStorageKey = isExplicitAgentStatus(event) ? reportMemoStorageKey(projectId, reportIdentity(event)) : null;
   const session = event.kind === TIMELINE_KIND_LIFECYCLE && projectId && taskId ? { projectId, taskId } : null;
   const receivedTime = Number.isFinite(event.observed_at) ? new Date(event.observed_at * 1000) : null;
   const receivedAt = receivedTime !== null && Number.isFinite(receivedTime.getTime()) ? receivedTime.toISOString() : null;
@@ -343,6 +402,7 @@ function HistoryRow({ event, project, repos, decisionChanges, previousStatus, pr
         </dl>
       </details>}
       {event.decision != null && <details><summary>当時の判断依頼</summary><AgentDecisionDetails decision={event.decision} /></details>}
+      {memoStorageKey !== null && <ReportMemo key={memoStorageKey} storageKey={memoStorageKey} savedOnly={true} />}
       {decisionChanges !== undefined && <details>
         <summary>前回の報告と比較</summary>
         <div className="agent-decision">

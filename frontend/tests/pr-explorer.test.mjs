@@ -19,11 +19,23 @@ const compiled = ts.transpileModule(source, {
 const exports = {};
 const require = createRequire(import.meta.url);
 let openState = null;
+let worktreeFixture = null;
 runInNewContext(compiled.outputText, {
   exports,
   URLSearchParams,
+  AbortController,
+  fetch: (...args) => worktreeFixture.fetch(...args),
   require(id) {
-    if (id === "react") return { ...require(id), useState: (initial) => openState === null ? useState(initial) : openState.shift() };
+    if (id === "react") {
+      const react = require(id);
+      return {
+        ...react,
+        useState: (initial) => openState === null ? useState(initial) : openState.shift(),
+        useRef: (initial) => worktreeFixture === null ? react.useRef(initial) : worktreeFixture.request,
+        useEffect: (effect, deps) => worktreeFixture === null ? react.useEffect(effect, deps) : undefined,
+      };
+    }
+    if (id === "./repo-stream") return { useRepoStream: () => ({ repos: worktreeFixture.repos, reposLoading: false }) };
     if (id === "./pr-tools.mjs") return prTools;
     if (id === "./pr-file-patch.mjs") return prFilePatch;
     if (id === "./patch-view") return () => null;
@@ -36,6 +48,73 @@ runInNewContext(compiled.outputText, {
     if (id === "./copy-button") return () => null;
     return require(id);
   },
+});
+
+test("選んだworktreeの未コミット変更を、操作時に取得したPR差分と改名前後のパスで照合する", async () => {
+  const path = "/repo";
+  const worktree = { path: "/selected", branch: "topic", head: "c".repeat(40), git_dir_missing: false };
+  const pr = { number: 1514, title: "変更", baseRefName: "main", baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40) };
+  const open = { status: "available", checked_at: null, pulls: [pr] };
+  let selectedPath = "";
+  let result = null;
+  const entries = [
+    { path: "local-new", original_path: "before" },
+    { path: "after", original_path: null },
+    { path: "worktree-only", original_path: null },
+    { xy: "??", path: "newdir/", original_path: null },
+  ];
+  const calls = [];
+  worktreeFixture = {
+    repos: new Map([[worktree.path, { entries, error: null }], [path, { entries: [{ path: "pr-only" }] }]]),
+    request: { current: null },
+    fetch(url) {
+      calls.push(new URL(url, "http://localhost"));
+      return { ok: true, json: async () => ({
+        files: [{ path: "after", old_path: "before" }, { path: "pr-only" },
+          { path: "newdir/nested/file", old_path: "newdir/old-file" }, { path: "newdir-other/file" }],
+        patch: "", patch_truncated: false, command: "git diff",
+      }) };
+    },
+  };
+  function find(node, predicate) {
+    if (predicate(node)) return node;
+    return Children.toArray(node?.props?.children).map((child) => find(child, predicate)).find(Boolean);
+  }
+  function render(node, ...state) {
+    openState = state;
+    try { return node.type(node.props); }
+    finally { openState = null; }
+  }
+  try {
+    const [attention] = exports.default({ project: { main_path: path, github: { open }, branch_rows: [], worktrees: [worktree] } }).props.children;
+    const list = render(attention, ...["", "", false, false, "", "", "", "", "newest", false].map((value) => [value]));
+    const comparison = find(list, (node) => node?.type?.name === "OpenPullRequestWorktreeComparison");
+    const renderComparison = () => render(comparison, [selectedPath, (value) => { selectedPath = value; }]);
+    find(renderComparison(), (node) => node?.type === "select").props.onChange({ target: { value: worktree.path } });
+    const overlap = find(renderComparison(), (node) => node?.type?.name === "OpenPullRequestWorktreeOverlap");
+    const renderOverlap = () => render(overlap, [result, (value) => { result = value; }]);
+    const button = find(renderOverlap(), (node) => node?.type === "button");
+    assert.equal(button.props.disabled, false);
+    assert.equal(calls.length, 0);
+    await button.props.onClick();
+    assert.deepEqual(calls.map(({ pathname, searchParams }) => [pathname, Object.fromEntries(searchParams)]), [
+      ["/api/repo/compare", { path, base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base" }],
+    ]);
+    const html = renderToStaticMarkup(renderOverlap());
+    assert.match(html, /共通パス 2件<\/p><ul><li><code>after<\/code><\/li><li><code>before<\/code><\/li><\/ul>/);
+    assert.match(html, /未追跡ディレクトリ配下のため個別ファイルを照合できないPRのパス 2件.*<code>newdir\/nested\/file<\/code>.*<code>newdir\/old-file<\/code>/);
+    assert.doesNotMatch(html, /local-new|worktree-only|pr-only|newdir-other/);
+
+    worktreeFixture.repos.set(worktree.path, { entries: [], error: "git status failed" });
+    assert.match(renderToStaticMarkup(renderOverlap()), /disabled="".*照合できません/);
+    assert.doesNotMatch(renderToStaticMarkup(renderOverlap()), /共通パス/);
+    worktreeFixture.repos.set(worktree.path, { entries: [], error: null });
+    const empty = renderToStaticMarkup(renderOverlap());
+    assert.match(empty, /共通パス 0件/);
+    assert.doesNotMatch(empty, /未追跡ディレクトリ配下/);
+  } finally {
+    worktreeFixture = null;
+  }
 });
 
 test("ローカル追跡ブランチの絞り込みはPR番号を使い、追跡情報が戻るまで結果を保留する", () => {

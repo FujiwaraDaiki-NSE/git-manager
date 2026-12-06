@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent 
 import CommitCompare from "./commit-compare";
 import { comparisonReproductionCommand } from "./commit-compare-tools.mjs";
 import CopyButton from "./copy-button";
-import type { CommitDetail } from "./types";
+import type { CommitDetail, ProjectLane, ProjectWorktree } from "./types";
+import { buildWorktreeInventory, worktreeState, worktreeStateLabel } from "./worktree-tools.mjs";
 import {
   adjacentTags,
   encodeTagCreatorFilter,
@@ -117,7 +118,54 @@ function TagTarget({ detail, commit, state, error }: { detail: TagDetail; commit
   );
 }
 
-export default function TagExplorer({ path }: { path: string }) {
+function TagWorktreeMatches({ detail, worktrees, lanes }: {
+  detail: TagDetail;
+  worktrees: ProjectWorktree[];
+  lanes: ProjectLane[];
+}) {
+  if (!isCommitTag(detail)) return null;
+  const matches: { worktree: ProjectWorktree; lane: ProjectLane | null }[] = buildWorktreeInventory({
+    worktrees: worktrees.filter((worktree) => worktree.head === detail.peeled_hash),
+    lanes,
+  });
+
+  return (
+    <div className="tag-explorer-target">
+      <h4>この版をチェックアウトしているworktree</h4>
+      {worktrees.length === 0 ? (
+        <p className="tag-explorer-note">worktree一覧を取得できていないため照合できません</p>
+      ) : matches.length === 0 ? (
+        <p className="tag-explorer-note">登録上のHEADが一致するworktreeはありません。</p>
+      ) : (
+        <>
+          <p className="tag-explorer-note">登録上のHEADが一致するworktree {matches.length}件</p>
+          <ul className="tag-explorer-worktrees" role="list">
+            {matches.map(({ worktree, lane }) => (
+              <li key={worktree.path} className="tag-explorer-commit">
+                <strong>{worktree.branch === null ? (worktree.detached ? "detached HEAD" : "ブランチ未取得") : worktree.branch}</strong>
+                <code>{worktree.path}</code>
+                <div className="tag-explorer-commit-meta">
+                  {worktreeState(worktree) !== "ok" && <span>{worktreeStateLabel(worktree)}</span>}
+                  {lane?.error && lane.error !== "未取得" ? (
+                    <span className="tag-explorer-worktree-error">Git状態の取得に失敗</span>
+                  ) : (
+                    <span>{lane?.error === null && typeof lane.dirty === "boolean" ? "Git状態を取得済み" : "Git状態は未取得"}</span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
+  path: string;
+  projectWorktrees: ProjectWorktree[];
+  projectLanes: ProjectLane[];
+}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [matchMode, setMatchMode] = useState<"exact" | "prefix">("exact");
@@ -233,6 +281,7 @@ export default function TagExplorer({ path }: { path: string }) {
         const response = await fetch(`/api/repo/tag?${params.toString()}`, { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error(await responseError(response));
         const result = await response.json() as TagDetail;
+        if (controller.signal.aborted) return;
         setDetail(result);
         setDetailState("ready");
         loadedDetail = true;
@@ -463,7 +512,9 @@ export default function TagExplorer({ path }: { path: string }) {
 
         {detailState === "loading" && <p className="tag-explorer-state" role="status">選択したタグを読み込んでいます…</p>}
         {detailError && <p className="tag-explorer-error" role="alert">{detailError}</p>}
-        {detail && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><code>{detail.hash}</code><CopyButton value={detail.hash} label={`${detail.name} のtag object hashをコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div></section>}
+        {detail && detail.name === selectedName && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><code>{detail.hash}</code><CopyButton value={detail.hash} label={`${detail.name} のtag object hashをコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div>
+          <TagWorktreeMatches detail={detail} worktrees={projectWorktrees} lanes={projectLanes} />
+        </section>}
       </div>
     </details>
   );

@@ -1,0 +1,58 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-07</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>既存画面の誤表示・フォーカス喪失・重複描画の修正と、判断待ちメモ／タグのworktree照合／PRと未コミット変更の共通パス／blame範囲の履歴コマンド（2026-12-07）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×3 + 5×7 + 2×7 + 1×10 + 1×2) = 106点 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため、今回は通常の改善です。ここ数日は調査機能の追加に偏っていたため、既存画面のバグ・文言・キーボード操作・体感速度を優先しました。変更は frontend のみです（ホストの gh 認証が切れたままのため backend は再作成していません）。</p>
+
+<h2>高速化（+5 × 3）</h2>
+<table><tr><th>改善</th><th>実測と本番の実データでの確認</th></tr>
+<tr><td>変更ファイル表のパス順ソートで <code>Intl.Collator</code> を再利用</td><td>thinkplatform <code>90b70bb7 → 8876958</code> の3,899件、Node 21回の中央値 昇順 33.0 → 1.1 ms／降順 37.0 → 1.3 ms、順序は変更前後で一致。本番の同じ比較で 3899 / 3899 ファイルのパス順表示を確認</td></tr>
+<tr><td>固定した版のファイルパス検索結果を50行ずつ表示</td><td>thinkplatform <code>887695893</code> で <code>.py</code> → 837件。同じChromeで入力から表のレイアウト確定まで中央値 37.1 → 3.0 ms（30回）。本番で「1〜50 / 837件」→「51〜100 / 837件」、CSV・コピーは837件のまま、ページ切替時の追加通信0回</td></tr>
+<tr><td>reflogで同じコミットを指す行を続けて開いても詳細を再取得しない</td><td><code>/api/repo/commit</code> の呼び出し 3回 → 1回。本番 git-manager HEAD の <code>75df43ff49</code>（reset 2件 + commit 1件）を順に開いて1回だけ</td></tr>
+</table>
+
+<h2>機能追加（+5 × 7）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>Ctrl K: プロジェクト名・ブランチ名と報告本文を組み合わせて検索</td><td><code>design_db 完了</code> → 0件だったものが35件。すべて design_db の報告で本文に「完了」</td></tr>
+<tr><td>agentタイムライン: 読了位置を1件ずつ解除</td><td>git-manager main に読了位置（#4909）を作成 →「読了位置を解除」で一覧と保存内容から消える</td></tr>
+<tr><td>stash: <code>stash@{n}</code> で検索</td><td>thinkplatform（49件）で <code>stash@{1}</code> → 先頭が該当のstash、詳細も同じ件名</td></tr>
+<tr><td>判断待ちカードに自分用メモ（このブラウザに保存）</td><td>design_db <code>fix/agent-aggregate-result-guidance</code>（質問の記載なし）に保存 → 再読み込み後も同じ1枚だけに「保存済み」で復元、未確認件数（7）と古い判断待ち（98件）は不変、削除で保存内容も消える</td></tr>
+<tr><td>タグ詳細: この版をチェックアウトしているworktree</td><td>thinkplatform <code>v0.2.102</code> → main 1件（Git状態を取得済み）。<code>v0.1.1</code> → <code>rzr</code>・<code>ypw</code> の detached HEAD 2件（Git状態の取得に失敗）。<code>git worktree list</code> と一致</td></tr>
+<tr><td>オープンPR: 選んだworktreeの未コミット変更と共通するパス</td><td>thinkplatform PR #1514 × <code>feat/personal-bot-p37-routines</code> → 共通パス 1件（<code>contracts/authorization/thinkplatform-control-plane-authority.inventory.v1.json</code>）</td></tr>
+<tr><td>blame: 取得した行範囲の変更履歴を <code>git log -L</code> でコピー</td><td>git-manager <code>b35251c</code> の README.md 10〜20行 → 「取得範囲の git log -L コマンドをコピー」で <code>git -C '…' --literal-pathspecs log -L '10,20:README.md' b35251c1…</code>。実行すると <code>56c0b65</code> と <code>8cdbbb8</code> の2コミット</td></tr>
+</table>
+
+<h2>リッチ化（+2 × 7）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>Ctrl K: 結果の種類（プロジェクト／作業ディレクトリ／agent報告）の先頭へ移動</td><td><code>main</code> → 2 / 71 / 20。「agent報告」で先頭の報告リンクにフォーカス</td></tr>
+<tr><td>worktree台帳: 共有URLに並び順と表示方式</td><td>thinkplatform <code>worktreeOrder=upstream-behind&amp;worktreeView=directory</code> を別読み込みで復元。不正値は「URLの台帳設定が無効です（worktreeOrder）」</td></tr>
+<tr><td>変更ファイル表: 選択済みファイルの内訳と条件外件数、個別に外す</td><td>git-manager <code>b35251c</code> で .css と .tsx を選択し .tsx に絞る → 条件外 1件、.css だけ外せる</td></tr>
+<tr><td>stash: 「調べる」で詳細見出しへフォーカスし、元の行へ戻れる</td><td>thinkplatform で読み込み中から完了まで見出しにフォーカス、「一覧の元の行に戻る」で「調べる」へ</td></tr>
+<tr><td>stash: 0件の画面を簡潔に</td><td>git-manager（0件）は「一時退避した変更はありません」と「一覧を更新」のみ。thinkplatform の絞り込み0件は「条件をリセット」付き</td></tr>
+<tr><td>ホーム: Git状態ボタンの件数を現在の検索条件で集計</td><td>「変更あり 64」→ <code>design_db</code> で 1、<code>thinkplatform</code> で 8、解除で 64</td></tr>
+<tr><td>reflog: 無効なrefの直し方を入力欄に表示し、Enterで取得</td><td><code>main</code> → 説明表示・Enterで通信0回。<code>refs/heads/main</code> → Enterで1回取得（113行）</td></tr>
+</table>
+
+<h2>バグ修正（+1 × 10）・文言修正（+1 × 2）</h2>
+<table><tr><th>改善</th><th>本番の実データでの確認</th></tr>
+<tr><td>worktree台帳: 並べ替えると開いた明細が閉じる</td><td>thinkplatform <code>feat/mcp-oauth-integration</code> の「追跡先にないコミット（11件）」を開いてパス順へ（55番目→42番目）、開いたまま</td></tr>
+<tr><td>worktree台帳: 無効な入力で「該当なし」と表示される</td><td>behind に <code>-1</code> → 入力エラーのみ。<code>99999</code> → 0 / 47 件、空欄 → 47件</td></tr>
+<tr><td>ブランチ履歴: 同名の対象行を識別できない</td><td>thinkplatform の detached HEAD がパス付きで区別でき、<code>verify/personal-bot-mixed-reply-before</code> と <code>…u02-before-persistence</code> を選び分けられる</td></tr>
+<tr><td>ブランチ履歴: ブランチ切り替え後に作成者条件が見えなくなる</td><td>git-manager <code>claude/agent-panel</code> で fujiwara.daiki → main へ。「選択中・この取得範囲に該当なし」、解除で 200件</td></tr>
+<tr><td>差分: 切り詰められた差分を「全体」としてコピー</td><td>thinkplatform の比較は「取得済みの部分差分をコピー」、git-manager <code>b35251c</code> は「差分全体をコピー」</td></tr>
+<tr><td>差分: 検索の「次へ」が画面のファイル順と違う</td><td>git-manager <code>b35251c</code>、変更行数順で <code>const</code> → 1件目は先頭の <code>file-history-investigations.tsx</code>、「前へ」で末尾、「次へ」で先頭</td></tr>
+<tr><td>差分: レビュー済みを隠すとフォーカスを失う</td><td>4ファイルに絞り順にレビュー済みへ。フォーカスは次のファイル、最後はレビュー進捗へ</td></tr>
+<tr><td>プロジェクト画面: タブ移動の取得中にフォーカスを失う</td><td>git-manager「ブランチ」で → キー。取得中も取得後も「作業一覧」タブにフォーカス</td></tr>
+<tr><td>プロジェクト画面: 同じタブの再選択で履歴が増える</td><td>design_db で「プロジェクト情報」を3回 → 履歴は+1、戻る1回で「作業一覧」</td></tr>
+<tr><td>ファイルビュー: 「次のファイル」を押すとボタンが消える</td><td>git-manager <code>b35251c</code> の <code>frontend/app</code> で2回続けて押下、同じボタンにフォーカスのまま 3 / 178 へ</td></tr>
+<tr><td>文言: 古い判断カードの時刻を「最終報告 N日前 · 日時」に一本化</td><td>design_db のカードで「最終報告 26日前 · 2026/11/11 2:59:39」</td></tr>
+<tr><td>文言: agent件数の <code>?</code> を「未取得」に</td><td>thinkplatform は「未取得」、取得できた項目は数値（マージ準備完了 260）</td></tr>
+</table>
+
+<h2>加点しなかったもの</h2>
+<ul>
+<li>閉じたCtrl Kの結果を描画しない（560本 → 0本、閉じた状態の描画 1.9 → 0.02 ms）と、古い判断待ちの初回展開までの遅延描画（98枚 → 0枚、2.7 → 0.9 ms）: 実測はあるが差が数msで体感差にならないため。</li>
+<li>ホームの並び替え保留が再設定を繰り返す問題の修正: 本番では順位変動を再現できず、回帰テストと保存応答での確認のみ。</li>
+<li>Codexレビュー指摘の修正: 1回目5件中4件を採用（閉じると入力途中の回答が消える、空の <code>path</code> で読み込みが終わらない、空の <code>lane</code> で詳細ペインが開く、stash見出しのselector）。<code>git stash store</code> で同じhashが2行ある場合のフォーカス復帰は実データで起きないため却下。2回目8件中5件を採用（未追跡ディレクトリ配下のPRパスを共通パスと分けて表示、次の報告が来た後も履歴行から保存済みメモを読める・消せる、worktree一覧が空のときは「照合できません」、<code>--literal-pathspecs</code>、コピーボタンの文言）。prunableな入れ子worktree・メモの複数タブ同期・<code>backend/uv.lock</code> は推測的／過剰／対象外として却下。</li>
+</ul>
+
+<p>テスト: frontend 716件すべて成功、型検査成功。backend は変更なしのため再実行していません。</p>

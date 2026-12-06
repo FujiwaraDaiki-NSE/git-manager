@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { createElement } from "react";
+import { Children, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
@@ -178,17 +178,19 @@ test("freshness partitions explicit reports at 24h without changing status", asy
   assert.deepEqual(rows, before);
 });
 
-test("a closed old decision group shows its count without rendering its cards", () => {
+function loadTimeline(react, browser) {
   const source = new URL("../app/agent-timeline.tsx", import.meta.url);
   const require = createRequire(source);
   const exports = {};
   const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
-  runInNewContext(outputText, {
+  runInNewContext(`${outputText}\nexports.HistoryRow = HistoryRow;`, {
     exports,
     Map,
+    ...browser,
     require(name) {
+      if (name === "react" && react !== null) return { ...require(name), ...react };
       if (name === "./agent-decision") return { AgentDecisionDetails: () => null };
       if (name === "./repo-stream") return { useRepoStream: () => ({ repos: new Map() }) };
       if (name === "next/navigation") return { usePathname: () => "/", useSearchParams: () => new URLSearchParams() };
@@ -197,18 +199,90 @@ test("a closed old decision group shows its count without rendering its cards", 
       return require(name);
     },
   });
+  return exports;
+}
 
-  const recent = event("recent", new Date().toISOString(), { branch: "recent", status: "waiting_for_user" });
-  const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });
-  const html = renderToStaticMarkup(createElement(exports.default, {
+function renderTimeline(tasks) {
+  const exports = loadTimeline(null, {});
+  return renderToStaticMarkup(createElement(exports.default, {
     agentEvents: [],
-    projectSummaries: [{ id: recent.project_id, name: "project", main_path: null, agent_tasks: [recent, old] }],
+    projectSummaries: [{ id: tasks[0].project_id, name: "project", main_path: null, agent_tasks: tasks }],
     connected: true,
   }));
+}
+
+test("a closed old decision group shows its count without rendering its cards", () => {
+  const recent = event("recent", new Date().toISOString(), { branch: "recent", status: "waiting_for_user" });
+  const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });
+  const html = renderTimeline([recent, old]);
 
   assert.match(html, /<summary>古い判断待ち · 1件（最終報告から24時間以上）<\/summary><\/details>/);
   assert.equal((html.match(/<li class="agent-timeline-current-row/g) || []).length, 1);
   assert.match(html, /<span>recent<\/span>/);
+});
+
+test("a decision card with a report identity offers a memo even without a question", () => {
+  const now = new Date().toISOString();
+  const waiting = event("waiting", now, { branch: "development", status: "waiting_for_user", sequence: 2124 });
+  const unidentified = { ...waiting, branch: "unidentified", event_id: null, sequence: null };
+  const active = event("active", now, { branch: "active" });
+  const html = renderTimeline([waiting, unidentified, active]);
+
+  assert.match(html, /<span>development<\/span>.*?質問の記載なし<\/p><details class="agent-timeline-memo"><summary>自分用メモ<\/summary>/);
+  assert.equal((html.match(/<summary>自分用メモ<\/summary>/g) || []).length, 1);
+  assert.match(html, /未確認の判断待ち · 2件/);
+});
+
+test("履歴ではその報告の保存済みメモだけを表示し、編集と削除ができる", () => {
+  const report = event("previous", "2026-10-19T01:00:00Z", { status: "waiting_for_user" });
+  const storageKey = `gitdash.agent-timeline-memo:${JSON.stringify([report.project_id, { eventId: report.event_id, sequence: report.sequence }])}`;
+  const storage = new Map([[storageKey, "前の報告のメモ"]]);
+  const window = new EventTarget();
+  let state;
+  let cursor;
+  let effect;
+  const { HistoryRow } = loadTimeline({
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+    useEffect(callback) { effect = callback; },
+  }, {
+    window, Event,
+    localStorage: {
+      getItem: (key) => storage.has(key) ? storage.get(key) : null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
+  });
+  function memoFor(event) {
+    state = [];
+    cursor = 0;
+    const row = HistoryRow({ event, project: null, repos: null, showWorktree: false });
+    const memo = Children.toArray(row.props.children).find((child) => child.type?.name === "ReportMemo");
+    state = [];
+    const render = () => { cursor = 0; return memo.type(memo.props); };
+    render();
+    return { render, cleanup: effect() };
+  }
+  const other = memoFor({ ...report, event_id: "next", sequence: 2 });
+  assert.equal(other.render(), null);
+  other.cleanup();
+
+  const historical = memoFor(report);
+  const details = historical.render();
+  const [textarea] = details.props.children[1].props.children;
+  assert.equal(textarea.props.value, "前の報告のメモ");
+  textarea.props.onChange({ currentTarget: { value: "編集したメモ" } });
+  const [, actions] = historical.render().props.children[1].props.children;
+  const [save, remove] = actions.props.children;
+  save.props.onClick();
+  assert.equal(storage.get(storageKey), "編集したメモ");
+  remove.props.onClick();
+  assert.equal(storage.has(storageKey), false);
+  assert.equal(historical.render(), null);
+  historical.cleanup();
 });
 
 test("missing and invalid report timestamps remain unknown rather than recent or old", async () => {

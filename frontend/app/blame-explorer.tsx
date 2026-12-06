@@ -26,6 +26,7 @@ import {
   blameCommitSummary,
   blameIntroductionPatch,
   blameJson,
+  blameLineHistoryCommand,
   blameRawLineContent,
   blameRawLineContentIsNonContiguous,
   blameReproductionCommand,
@@ -342,7 +343,7 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
   const [subsetStart, setSubsetStart] = useState("");
   const [subsetEnd, setSubsetEnd] = useState("");
   const [lineOrder, setLineOrder] = useState(BLAME_LINE_ORDER_CURRENT);
-  const [result, setResult] = useState<(BlameResponse & { reproductionCommand: string }) | null>(null);
+  const [result, setResult] = useState<(BlameResponse & { reproductionCommand: string; lineHistoryCommand: string }) | null>(null);
   const lines = result === null ? EMPTY_BLAME_LINES : result.lines;
   const [sourcePathFilter, setSourcePathFilter] = useState<string | null>(null);
   const [sourcePathsOpen, setSourcePathsOpen] = useState(false);
@@ -431,7 +432,11 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
       return await response.json() as BlameResponse;
     }).then((result) => {
       if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;
-      setResult({ ...result, reproductionCommand: blameReproductionCommand(path, result) });
+      setResult({
+        ...result,
+        reproductionCommand: blameReproductionCommand(path, result),
+        lineHistoryCommand: blameLineHistoryCommand(path, result),
+      });
       setState("ready");
     }).catch((caught: unknown) => {
       if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;
@@ -522,6 +527,10 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
         {result !== null && <div className="blame-reproduction">
           <code>{result.reproductionCommand}</code>
           <CopyButton value={result.reproductionCommand} label="取得範囲の git blame コマンドをコピー" />
+        </div>}
+        {result !== null && <div className="blame-reproduction">
+          <span>履歴の対象行 {result.start}–{result.end}</span>
+          <CopyButton value={result.lineHistoryCommand} label="取得範囲の git log -L コマンドをコピー" />
         </div>}
         {sourcePaths !== null && sourcePaths.previousPaths.size > 0 && <details className="blame-source-paths" onToggle={(event) => setSourcePathsOpen(event.currentTarget.open)}>
           <summary>旧パス由来の行（{sourcePaths.previousPaths.size}パス）{sourcePathFilter !== null && <> · <code>{sourcePathFilter}</code> で絞り込み中</>}</summary>

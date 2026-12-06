@@ -333,6 +333,25 @@
 .tag-explorer-commit-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 7px; color: var(--control-muted); font: 10px/1.5 var(--control-mono); }
 .tag-explorer-commit-meta code { color: var(--control-blue); overflow-wrap: anywhere; }
 
+.tag-explorer-worktrees {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag-explorer-worktrees > li {
+  min-width: 0;
+  margin: 0;
+  color: var(--control-ink);
+  font: 12px/1.5 var(--control-sans);
+  overflow-wrap: anywhere;
+}
+
+.tag-explorer-worktrees code { display: block; }
+.tag-explorer-worktree-error { color: var(--control-red); }
+
 .tag-explorer-navigation {
   display: flex;
   align-items: center;

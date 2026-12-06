@@ -5,6 +5,7 @@ import {
   blameCommitSummary,
   blameIntroductionPatch,
   blameJson,
+  blameLineHistoryCommand,
   blameRawLineContent,
   blameRawLineContentIsNonContiguous,
   blameReproductionCommand,
@@ -86,6 +87,24 @@ test("blame reproduction uses the pinned revision and range and shell-quotes lit
     `git -C '/work tree/it'\\''s repo' -c core.quotepath=false --literal-pathspecs blame --line-porcelain --no-textconv --encoding=UTF-8 -L 10,20 ${commitA} -- ':(glob)src/what'\\''s [new].js'`);
   assert.throws(() => blameReproductionCommand("/repo", { ...result, pinned_hash: "HEAD" }), /pinned_hash/);
   assert.throws(() => blameReproductionCommand("/repo", { ...result, source_file: undefined }), /Shell value/);
+});
+
+test("line history uses the full fetched range and pinned commit and quotes shell arguments", () => {
+  const result = {
+    revision: "HEAD",
+    pinned_hash: commitA,
+    source_file: "src/what's $new.js",
+    start: 10,
+    end: 20,
+    lines: [{ final_line: 12 }, { final_line: 16 }],
+  };
+  assert.equal(blameLineHistoryCommand("/work tree/it's repo", result),
+    `git -C '/work tree/it'\\''s repo' --literal-pathspecs log -L '10,20:src/what'\\''s $new.js' ${commitA}`);
+  assert.equal(blameLineHistoryCommand("/repo", { ...result, source_file: ":notes" }),
+    `git -C '/repo' --literal-pathspecs log -L '10,20::notes' ${commitA}`);
+  assert.throws(() => blameLineHistoryCommand("/repo", { ...result, pinned_hash: "HEAD" }), /pinned_hash/);
+  assert.throws(() => blameLineHistoryCommand("/repo", { ...result, end: undefined }), /valid range/);
+  assert.throws(() => blameLineHistoryCommand("/repo", { ...result, source_file: undefined }), /source_file/);
 });
 
 test("fetched-line subset accepts explicit blank bounds and validates positive safe integers", () => {

@@ -153,6 +153,15 @@ export function blameReproductionCommand(repo, result) {
   return `git -C ${shellQuote(repo)} -c core.quotepath=false --literal-pathspecs blame --line-porcelain --no-textconv --encoding=UTF-8 -L ${start},${end} ${pinned_hash} -- ${shellQuote(source_file)}`;
 }
 
+/** Trace the continuous line range returned by blame at its pinned commit. */
+export function blameLineHistoryCommand(repo, result) {
+  const { pinned_hash, source_file, start, end } = result;
+  assertRequestedRange(result);
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(pinned_hash)) throw new TypeError("pinned_hash must be a full commit ID");
+  assertString(source_file, "source_file");
+  return `git -C ${shellQuote(repo)} --literal-pathspecs log -L ${shellQuote(`${start},${end}:${source_file}`)} ${pinned_hash}`;
+}
+
 function assertOrder(order) {
   assertString(order, "order");
   if (!BLAME_LINE_ORDER_VALUES.includes(order)) throw new Error("行の並び順を選択してください。");

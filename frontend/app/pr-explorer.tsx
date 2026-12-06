@@ -34,6 +34,7 @@ import {
   validHttpUrl,
 } from "./pr-tools.mjs";
 import { updateProjectUrl } from "./project-flow.mjs";
+import { useRepoStream } from "./repo-stream";
 import type { Numstat, OpenPullRequest, ProjectResponse } from "./types";
 
 type PrRange = "7" | "30" | "all" | "custom";
@@ -254,14 +255,73 @@ function OpenPullRequestCommonFiles({ path, pulls }: { path: string; pulls: Open
   </details>;
 }
 
+function OpenPullRequestWorktreeOverlap({ path, worktree, revisions }: {
+  path: string;
+  worktree: ProjectResponse["worktrees"][number];
+  revisions: OpenPullRequestRevisions | null;
+}) {
+  const { repos, reposLoading } = useRepoStream();
+  const repo = repos.get(worktree.path);
+  const entries = !reposLoading && !worktree.git_dir_missing && repo !== undefined && !repo.pending && repo.error == null && Array.isArray(repo.entries)
+    ? repo.entries : null;
+  const [result, setResult] = useState<{ state: "loading" } | { state: "error"; message: string }
+    | { state: "ready"; files: Numstat[] } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  const compare = async () => {
+    if (entries === null || revisions === null || request.current !== null) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setResult({ state: "loading" });
+    try {
+      const { files } = await fetchOpenPullRequestFiles(path, revisions, controller.signal);
+      if (!controller.signal.aborted) setResult({ state: "ready", files });
+    } catch (error) {
+      if (!controller.signal.aborted) setResult({ state: "error", message: (error as Error).message });
+    } finally {
+      request.current = null;
+    }
+  };
+  let commonPaths: string[] | null = null;
+  const unverifiedPaths = new Set<string>();
+  if (entries !== null && result?.state === "ready") {
+    const untrackedDirectories = entries.filter(({ xy, path }) => xy === "??" && path.endsWith("/")).map(({ path }) => path);
+    const prPaths = result.files.flatMap(({ path, old_path }) => typeof old_path === "string" ? [path, old_path] : [path]);
+    for (const file of prPaths.sort()) {
+      if (untrackedDirectories.some((directory) => file.startsWith(directory))) unverifiedPaths.add(file);
+    }
+    commonPaths = commonPullRequestFilePaths(result.files, entries.map(({ path, original_path }) => ({ path, old_path: original_path })))
+      .filter((file) => !unverifiedPaths.has(file));
+  }
+
+  return <div className="pr-explorer-worktree-overlap">
+    <button className="subtle-button pr-explorer-compare-common" type="button"
+      disabled={entries === null || revisions === null || result?.state === "loading"} onClick={compare}>未コミット変更と照合</button>
+    {entries === null ? <p className="pr-explorer-inline-note" role="status">worktreeのGit状態を取得できないため、照合できません。</p>
+      : revisions === null ? <p className="pr-explorer-inline-note" role="status">PRの比較に必要なSHAが未取得のため、照合できません。</p>
+      : result?.state === "loading" ? <p className="pr-explorer-inline-note" role="status">PRの変更ファイルを取得中…</p>
+      : result?.state === "error" ? <p className="pr-explorer-inline-note pr-explorer-inline-error" role="alert">{result.message}</p>
+      : commonPaths !== null && <>
+        <p className="pr-explorer-inline-note" role="status">共通パス {commonPaths.length}件</p>
+        {commonPaths.length > 0 && <ul>{commonPaths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>}
+        {unverifiedPaths.size > 0 && <>
+          <p className="pr-explorer-inline-note" role="status">未追跡ディレクトリ配下のため個別ファイルを照合できないPRのパス {unverifiedPaths.size}件</p>
+          <ul>{Array.from(unverifiedPaths, (file) => <li key={file}><code>{file}</code></li>)}</ul>
+        </>}
+      </>}
+  </div>;
+}
+
 function OpenPullRequestWorktreeComparison({ path, pr, worktrees }: {
   path: string; pr: OpenPullRequest; worktrees: ProjectResponse["worktrees"];
 }) {
   const [selectedPath, setSelectedPath] = useState("");
   const selected = worktrees.find((worktree) => worktree.path === selectedPath);
   const revisions = selected === undefined ? null : pullRequestComparisonRevisions(pr.headRefOid, selected.head);
+  const prRevisions = pullRequestComparisonRevisions(pr.baseRefOid, pr.headRefOid);
   return <details className="pr-explorer-worktree-compare">
-    <summary>提出版とworktreeのHEADを比較</summary>
+    <summary>PRとworktreeを比較</summary>
     <div className="pr-explorer-inline-note">提出版 <code>{pr.headRefOid || "SHA未取得"}</code></div>
     {worktrees.length === 0 ? <p className="pr-explorer-inline-note">選択できるworktreeはありません。</p> : <>
       <label className="pr-explorer-select">
@@ -276,6 +336,8 @@ function OpenPullRequestWorktreeComparison({ path, pr, worktrees }: {
       {selected !== undefined && <div className="pr-explorer-inline-note">worktreeのHEAD <code>{selected.head || "SHA未取得"}</code></div>}
       {revisions !== null && <DirectPullRequestComparisonLink path={path} revisions={revisions}
         className="pr-explorer-compare-worktree-head" label="提出版 → worktreeのHEADを比較" />}
+      {selected !== undefined && <OpenPullRequestWorktreeOverlap key={JSON.stringify([selected.path, prRevisions])}
+        path={path} worktree={selected} revisions={prRevisions === null ? null : { number: pr.number, ...prRevisions }} />}
     </>}
   </details>;
 }
