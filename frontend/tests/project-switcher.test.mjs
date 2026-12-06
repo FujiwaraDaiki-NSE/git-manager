@@ -25,34 +25,51 @@ test('a linked worktree visit passes the main path returned by the project API t
   assert.equal(props.currentPath, '/main');
 });
 
-test('a failed project refresh keeps matches and retry visible when projects are already available', () => {
+function renderSwitcher({ open, query, projects, projectsError }) {
   const source = readFileSync(new URL('../app/project-switcher.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions });
-  const render = (projects) => {
-    const exports = {};
-    runInNewContext(outputText, {
-      exports,
-      require(name) {
-        if (name.endsWith('.css')) return {};
-        if (name === './repo-stream') return { useRepoStream: () => ({
-          repos: new Map(), projectSummaries: projects, projectsLoading: false, projectsError: 'offline',
-          refreshProjects() {}, subscribeProjectsLiveUpdates() {},
-        }) };
-        if (name === 'next/link') return { default: ({ prefetch, ...props }) => require('react').createElement('a', props) };
-        return require(name);
-      },
-    });
-    return renderToStaticMarkup(require('react').createElement(exports.default, { currentPath: null, homeQuery: null }));
-  };
+  const React = require('react');
+  const initialState = [open, query];
+  const exports = {};
+  runInNewContext(outputText, {
+    exports,
+    require(name) {
+      if (name.endsWith('.css')) return {};
+      if (name === 'react') return {
+        ...React,
+        useState: (initial) => React.useState(initialState.length > 0 ? initialState.shift() : initial),
+      };
+      if (name === './repo-stream') return { useRepoStream: () => ({
+        repos: new Map(), projectSummaries: projects, projectsLoading: false, projectsError,
+        refreshProjects() {}, subscribeProjectsLiveUpdates() {},
+      }) };
+      if (name === 'next/link') return { default: ({ prefetch, ...props }) => React.createElement('a', props) };
+      return require(name);
+    },
+  });
+  return renderToStaticMarkup(React.createElement(exports.default, { currentPath: null, homeQuery: null }));
+}
 
-  const retained = render([{ id: 'alpha', name: 'Alpha', main_path: '/alpha' }]);
+test('a failed project refresh keeps matches and retry visible when projects are already available', () => {
+  const retained = renderSwitcher({ open: true, query: '', projectsError: 'offline', projects: [
+    { id: 'alpha', name: 'Alpha', main_path: '/alpha' },
+  ] });
   assert.match(retained, /role="alert".*前回取得した一覧を表示しています。.*再試行/);
   assert.match(retained, /role="status">1 プロジェクト/);
-  assert.match(retained, /data-project-switch-result="true".*<strong>Alpha<\/strong>/);
+  assert.match(retained, /data-project-switch-result="project".*<strong>Alpha<\/strong>/);
 
-  const initialFailure = render([]);
+  const initialFailure = renderSwitcher({ open: true, query: '', projectsError: 'offline', projects: [] });
   assert.match(initialFailure, /role="alert".*再試行/);
   assert.doesNotMatch(initialFailure, /前回取得した一覧|data-project-switch-result|検索をクリア/);
+});
+
+test('a closed switcher skips search even when the previous query and projects are still present', () => {
+  const projects = [{
+    id: 'alpha', main_path: '/alpha',
+    get name() { assert.fail('the closed switcher must not search the project'); },
+  }];
+  const closed = renderSwitcher({ open: false, query: 'Alpha', projects, projectsError: null });
+  assert.doesNotMatch(closed, /project-switch-results|data-project-switch-result/);
 });
 
 test('recent paths distinguish absent from corrupt storage and keep exact unique visit order',()=>{
@@ -179,7 +196,7 @@ test("changed paths match the current or original path and use the checkout's Gi
 
 test("report search matches summaries and questions, preserving the reported branch after a checkout change", () => {
   const task = { kind: "status", status: "waiting_for_user", branch: "feature/reported", worktree: "/linked", summary: "Review the snapshot", decision: { question: "Which column?" } };
-  const projects = ["/alpha", "/beta"].map((id) => ({ id, name: "same", main_path: id, agent_tasks: [{ ...task, project_id: id }] }));
+  const projects = ["/alpha", "/beta"].map((id) => ({ id, name: id.slice(1), main_path: id, agent_tasks: [{ ...task, project_id: id }] }));
   const repos = new Map([["/linked", { path: "/linked", common_dir: "/alpha", branch: "current", detached: false }]]);
   const search = (query, favoritesOnly = false) => findProjectSwitcherAgentReports(projects, repos, {
     query, favoritesOnly, recentOnly: false, favoriteIds: new Set(["/beta"]), recentPaths: [],
@@ -193,5 +210,9 @@ test("report search matches summaries and questions, preserving the reported bra
     { path: "/beta", tab: "flow", range: "7d", lane: "branch:feature/reported", home: "git=dirty" },
   ]);
   assert.deepEqual(search("column", true), [matches[1]]);
+  assert.deepEqual(search("ALPHA  FEATURE/REPORTED\tsnapshot"), [matches[0]]);
+  assert.deepEqual(search("column beta"), [matches[1]]);
+  assert.deepEqual(search("alpha snapshot missing"), []);
+  assert.deepEqual(search("alpha feature/reported"), []);
   assert.deepEqual(search("feature/reported"), []);
 });

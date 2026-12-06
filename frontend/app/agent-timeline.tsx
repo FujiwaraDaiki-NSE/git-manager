@@ -9,7 +9,7 @@ import type { Acknowledgements } from "./agent-acknowledgements.mjs";
 import DesktopNotifications from "./desktop-notifications";
 import Link from "next/link";
 import { readAgentEvents, useRepoStream } from "./repo-stream";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   agentReportKey,
   agentStateLabel,
@@ -159,9 +159,9 @@ function branchLabel(branch: string | null | undefined) {
   return branch || "ブランチ未取得";
 }
 
-function TimeValue({ value, showRelative }: { value: string | null | undefined; showRelative: boolean }) {
+function TimeValue({ value, showRelative, children }: { value: string | null | undefined; showRelative: boolean; children?: ReactNode }) {
   const exact = exactTime(value);
-  return <time className="agent-timeline-time" dateTime={value ?? undefined} title={exact}>{showRelative && <>{relativeTime(value)} · </>}{exact}</time>;
+  return <time className="agent-timeline-time" dateTime={value ?? undefined} title={exact}>{children}{showRelative && <>{relativeTime(value)} · </>}{exact}</time>;
 }
 
 function ProjectBranch({ project, name, report, repos, children }: {
@@ -209,10 +209,9 @@ function CurrentRow({ project, name, task, repos, group, acknowledged, onAcknowl
       <ProjectBranch project={project} name={name} report={task} repos={repos}>
         <span className="agent-timeline-row-head"><strong>{name}</strong><span>{branchLabel(task.branch)}</span></span>
         <span className="agent-timeline-status-line"><span title={agentTaskState(task) === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined} className="agent-timeline-status">{currentStatus(task)}</span>{task.attention && <span className="agent-timeline-attention">注意: {agentStateLabel(task.attention)}</span>}</span>
-        {decision && <span className={`agent-timeline-age age-${freshness}`}>{freshness === "old" ? "古い · 24時間以上" : freshness === "recent" ? "直近 · 24時間未満" : "報告時刻未取得"}</span>}
+        {decision && group !== "oldDecision" && <span className={`agent-timeline-age age-${freshness}`}>{freshness === "old" ? "古い · 24時間以上" : freshness === "recent" ? "直近 · 24時間未満" : "報告時刻未取得"}</span>}
         <span className="agent-timeline-summary">{task.summary || "報告内容なし"}</span>
-        {group === "oldDecision" && <span className="agent-timeline-freshness">{relativeTime(task.occurred_at)}から（古い報告）</span>}
-        <TimeValue value={task.occurred_at} showRelative={true} />
+        <TimeValue value={task.occurred_at} showRelative={true}>{group === "oldDecision" && "最終報告 "}</TimeValue>
       </ProjectBranch>
       {agentTaskState(task) === "waiting_for_user" && !task.decision?.question.trim() && <p className="agent-timeline-question-note">質問の記載なし</p>}
       <AgentDecisionDetails key={JSON.stringify(identity)} decision={task.decision} replyTarget={reportProjectId && branch ? { projectId: reportProjectId, branch, worktree } : undefined} />
@@ -489,6 +488,7 @@ export default function AgentTimelineSidebar({
   const [acknowledgementsIssue, setAcknowledgementsIssue] = useState(false);
   const [readPositions, setReadPositions] = useState<TimelineReadPosition[]>([]);
   const [readPositionsIssue, setReadPositionsIssue] = useState(false);
+  const readPositionsSummary = useRef<HTMLElement>(null);
   const [onlyCurrentProject, setOnlyCurrentProject] = useState(false);
   const [scopeStorageIssue, setScopeStorageIssue] = useState(false);
   const pathname = usePathname();
@@ -522,16 +522,27 @@ export default function AgentTimelineSidebar({
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, []);
-  const markRead = (position: TimelineReadPosition) => {
+  const updateReadPositions = (update: (stored: TimelineReadPosition[]) => TimelineReadPosition[]) => {
     try {
       const stored = parseTimelineReadPositions(localStorage.getItem(READ_POSITIONS_STORAGE_KEY));
-      const previous = stored.find((item) => sameTimelineReadScope(item, position));
-      const next = previous !== undefined && previous.sequence >= position.sequence
-        ? stored : [...stored.filter((item) => !sameTimelineReadScope(item, position)), position];
+      const next = update(stored);
       localStorage.setItem(READ_POSITIONS_STORAGE_KEY, JSON.stringify(next));
       setReadPositions(next);
       setReadPositionsIssue(false);
-    } catch { setReadPositionsIssue(true); }
+      return true;
+    } catch { setReadPositionsIssue(true); return false; }
+  };
+  const markRead = (position: TimelineReadPosition) => {
+    updateReadPositions((stored) => {
+      const previous = stored.find((item) => sameTimelineReadScope(item, position));
+      return previous !== undefined && previous.sequence >= position.sequence
+        ? stored : [...stored.filter((item) => !sameTimelineReadScope(item, position)), position];
+    });
+  };
+  const clearReadPosition = (position: TimelineReadPosition) => {
+    if (updateReadPositions((stored) => stored.filter((item) => !sameTimelineReadScope(item, position)))) {
+      readPositionsSummary.current?.focus();
+    }
   };
   const saveAcknowledgements = (tasks: AgentTask[], acknowledged: boolean, focusId: string) => {
     const next = updateAcknowledgements(tasks, acknowledgements, acknowledged);
@@ -637,6 +648,8 @@ export default function AgentTimelineSidebar({
   const [endDate, setEndDate] = useState("");
   const [historySort, setHistorySort] = useState<"newest" | "oldest">(TIMELINE_SORT_NEWEST);
   const [oldestDecisionFirst, setOldestDecisionFirst] = useState(false);
+  const [oldDecisionsOpen, setOldDecisionsOpen] = useState(false);
+  const [oldDecisionsOpened, setOldDecisionsOpened] = useState(false);
   const [decisionProjectsOpen, setDecisionProjectsOpen] = useState(false);
   const [exportStatus, setExportStatus] = useState("");
 
@@ -913,7 +926,18 @@ export default function AgentTimelineSidebar({
                 <CopyButton value={decisionCopyText} label="未確認の判断待ちをコピー" />
               </div>}
               {recentDecisions.length > 0 && <><h5>直近 · {recentDecisions.length}件</h5>{renderCurrentRows(recentDecisions, null)}</>}
-              {oldDecisions.length > 0 && <details className="agent-timeline-old-reports"><summary>古い判断待ち · {oldDecisions.length}件</summary><div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(oldDecisions, true)}>このグループを一括で確認済みにする</button><span>現在の絞り込みに一致する古い判断待ちが対象です。</span></div>{renderCurrentRows(oldDecisions, "oldDecision")}</details>}
+              {oldDecisions.length > 0 && <details className="agent-timeline-old-reports" open={oldDecisionsOpen} onToggle={(event) => {
+                if (event.target !== event.currentTarget) return;
+                const open = event.currentTarget.open;
+                setOldDecisionsOpen(open);
+                if (open) setOldDecisionsOpened(true);
+              }}>
+                <summary>古い判断待ち · {oldDecisions.length}件（最終報告から24時間以上）</summary>
+                {oldDecisionsOpened && <>
+                  <div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(oldDecisions, true)}>このグループを一括で確認済みにする</button><span>現在の絞り込みに一致する古い判断待ちが対象です。</span></div>
+                  {renderCurrentRows(oldDecisions, "oldDecision")}
+                </>}
+              </details>}
               {unknown.length > 0 && <><h5>報告時刻未取得 · {unknown.length}件</h5>{renderCurrentRows(unknown, null)}</>}
             </div>
             {acknowledgedRows.length > 0 && <details className="agent-timeline-acknowledged"><summary id="agent-acknowledged-summary">確認済み · {acknowledgedRows.length}件</summary><div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(acknowledgedRows, false)}>このグループを一括で未確認に戻す</button><span>現在の絞り込みに一致する確認済みの報告が対象です。</span></div>{renderCurrentRows(acknowledgedRows, null)}</details>}
@@ -939,7 +963,7 @@ export default function AgentTimelineSidebar({
           {historyLocation !== null && <button type="button" className="agent-timeline-pause" onClick={() => openHistory(null)}>{"branch" in historyLocation ? "ブランチ条件を解除" : "worktree条件を解除"}</button>}
           {historyAfterRead !== null && <button type="button" className="agent-timeline-pause" onClick={() => openHistory(null)}>読了位置の条件を解除</button>}
           <details className="agent-timeline-read-positions">
-            <summary>読了位置から再開</summary>
+            <summary ref={readPositionsSummary}>読了位置から再開</summary>
             {visibleReadPositions.length === 0
               ? <p className="agent-timeline-caption">この表示範囲に保存された読了位置はありません。</p>
               : <ul className="agent-timeline-list">
@@ -948,10 +972,12 @@ export default function AgentTimelineSidebar({
                     onClick={() => openHistory({ projectId: position.projectId, readWorktree: position.worktree, afterSequence: position.sequence })}>
                     {projectLabels.get(position.projectId) ?? "プロジェクト名未取得"} · <code>{position.worktree}</code> · #{position.sequence} の後を読む
                   </button>
+                  <button type="button" className="agent-timeline-pause" aria-label={`読了位置を解除 ${position.projectId} · ${position.worktree}`}
+                    onClick={() => clearReadPosition(position)}>読了位置を解除</button>
                 </li>)}
               </ul>}
           </details>
-          {readPositionsIssue && <p className="agent-timeline-caption" role="status">読了位置を保存・復元できませんでした。</p>}
+          {readPositionsIssue && <p className="agent-timeline-caption" role="status">読了位置を更新・復元できませんでした。</p>}
           <form className="agent-timeline-filter-grid agent-timeline-history-form" onSubmit={(event) => {
             event.preventDefault();
             openHistoryAsOf();

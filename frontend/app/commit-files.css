@@ -262,6 +262,7 @@
 .commit-files-extra li button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .commit-files-extra input, .commit-files-extra select { max-width: 100%; }
 .commit-files-selection { border-top: 1px solid var(--rule); }
+.commit-files-selected-paths code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .commit-files-table-wrap { position: relative; }
 
 .commit-files-table th:first-child,

@@ -83,7 +83,7 @@ function loadPatchView(hooks) {
   const modules = {
     './parse-patch.mjs': { parsePatch }, './patch-tools.mjs': patchTools,
     './patch-review-tools.mjs': patchReviewTools, './side-by-side.mjs': sideBySideTools,
-    './copy-button': {}, './patch-tools.css': {},
+    './copy-button': { default: ({ label }) => React.createElement('button', null, label) }, './patch-tools.css': {},
   };
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8') + '\nexport { PatchLines, PatchText, FileSummary };', {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -94,6 +94,19 @@ function loadPatchView(hooks) {
   );
   return exports;
 }
+
+test('copy and visible patch export labels describe whether the patch is complete', () => {
+  const { default: PatchView } = loadPatchView({ ...React, useLayoutEffect() {} });
+  const patch = 'diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new';
+  const render = (patchComplete) => renderToStaticMarkup(React.createElement(PatchView, { patch, patchComplete }));
+  const complete = render(true);
+  assert.match(complete, />差分全体をコピー</);
+  assert.match(complete, />表示中のファイルをパッチ保存</);
+  const partial = render(false);
+  assert.match(partial, />取得済みの部分差分をコピー</);
+  assert.match(partial, />表示中のファイルの取得済み部分をパッチ保存</);
+  assert.doesNotMatch(partial, /差分全体をコピー/);
+});
 
 test('combined summaries identify multiple parents and keep ordinary line totals', () => {
   const { FileSummary } = loadPatchView(React);

@@ -10,6 +10,14 @@
 .project-switch-sort { display:flex; gap:8px; align-items:center; font:12px var(--sans); }
 .project-switch-local-note { color:var(--muted); font:12px/1.6 var(--sans); }
 .project-switch-storage-issue { border:1px solid var(--rule); padding:10px; margin:8px 0; font:12px/1.6 var(--sans); }
+.project-switch-count { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.project-switch-count button {
+  border:1px solid var(--control-border-strong); border-radius:6px; background:var(--control-panel);
+  color:var(--control-blue); font:inherit; min-height:24px; padding:3px 8px; cursor:pointer;
+}
+.project-switch-count button:disabled { color:var(--control-muted); cursor:default; }
+.project-switch-count button:not(:disabled):hover { background:var(--control-blue-soft); }
+.project-switch-count button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .project-switch-results a:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; background:var(--hover); }
 .project-switch-worktree { display:flex; align-items:center; }
 .project-switch-worktree-main { flex:1; min-width:0; }

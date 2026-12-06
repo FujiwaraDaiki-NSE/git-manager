@@ -210,7 +210,7 @@ test("the decision filter uses timeline decision statuses only on the reported w
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ agent: "decision" })), rows.slice(0, 4));
 });
 
-test("worktree share URLs restore only inventory filters and identify invalid parameters", () => {
+test("worktree share URLs restore filters, order and view and identify invalid filters", () => {
   const filters = {
     ...WORKTREE_DEFAULT_FILTERS,
     query: "/参照先 +",
@@ -227,7 +227,7 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
     minAhead: "0",
     minBehind: "2",
   };
-  const url = new URL(buildWorktreeShareUrl("https://gitdash.example/project?range=30d&lane=old#old", "/repo", filters));
+  const url = new URL(buildWorktreeShareUrl("https://gitdash.example/project?range=30d&lane=old#old", "/repo", filters, "upstream-behind", "directory"));
   assert.equal(url.searchParams.get("path"), "/repo");
   assert.equal(url.searchParams.get("tab"), "info");
   assert.equal(url.searchParams.has("range"), false);
@@ -235,12 +235,32 @@ test("worktree share URLs restore only inventory filters and identify invalid pa
   assert.equal(url.searchParams.get("worktreeCleanup"), "merged-dirty");
   assert.equal(url.searchParams.get("worktreeReportTime"), "head-newer");
   assert.equal(url.hash, "#worktree-explorer-title");
-  assert.deepEqual(parseWorktreeUrl(url.search), { filters, invalidParams: [] });
-  assert.deepEqual(parseWorktreeUrl("?git=behind").filters, WORKTREE_DEFAULT_FILTERS);
+  assert.deepEqual(parseWorktreeUrl(url.search), { filters, order: "upstream-behind", view: "directory", invalidParams: [] });
   assert.equal(parseWorktreeUrl("?worktreeCleanup=merged-clean").filters.cleanup, "merged-clean");
   assert.deepEqual(
     parseWorktreeUrl("?worktreeState=stale&worktreeBranch=branch%3A&worktreeHead=all&worktreeHead=duplicate&worktreeMinBehind=-1&worktreeCleanup=unknown").invalidParams,
     ["worktreeState", "worktreeBranch", "worktreeHead", "worktreeCleanup", "worktreeMinBehind"],
+  );
+});
+
+test("worktree URLs keep legacy links valid and reject invalid or repeated presentation values", () => {
+  assert.deepEqual(parseWorktreeUrl("?worktreeQuery=main"), {
+    filters: { ...WORKTREE_DEFAULT_FILTERS, query: "main" },
+    order: null,
+    view: null,
+    invalidParams: [],
+  });
+  const url = new URL(buildWorktreeShareUrl("https://gitdash.example/project", "/repo", WORKTREE_DEFAULT_FILTERS, "status", "list"));
+  assert.deepEqual(parseWorktreeUrl(url.search), {
+    filters: WORKTREE_DEFAULT_FILTERS,
+    order: "status",
+    view: "list",
+    invalidParams: [],
+  });
+  assert.deepEqual(parseWorktreeUrl("?worktreeOrder=unknown&worktreeView=").invalidParams, ["worktreeOrder", "worktreeView"]);
+  assert.deepEqual(
+    parseWorktreeUrl("?worktreeOrder=path&worktreeOrder=path&worktreeView=list&worktreeView=directory").invalidParams,
+    ["worktreeOrder", "worktreeView"],
   );
 });
 

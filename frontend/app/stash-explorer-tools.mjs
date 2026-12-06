@@ -80,13 +80,13 @@ export function localStashCalendarDate(value) {
   return `${year}-${month}-${day}`;
 }
 
-/** Search stash subjects and immutable hashes. */
+/** Search stash subjects, immutable hashes, and selectors. */
 export function searchStashes(stashes, query) {
   assertStashes(stashes);
   if (typeof query !== "string") throw new TypeError("query must be a string; use an empty string for no filter");
   const needle = query.trim().toLocaleLowerCase();
   if (needle === "") return [...stashes];
-  return stashes.filter((stash) => [stash?.subject, stash?.hash]
+  return stashes.filter((stash) => [stash?.subject, stash?.hash, stash?.selector]
     .filter((value) => typeof value === "string")
     .some((value) => value.toLocaleLowerCase().includes(needle)));
 }
@@ -110,7 +110,7 @@ export function filterStashes(stashes, query, startDate, endDate) {
   if (stashDateRangeError(startDate, endDate)) return [];
   const needle = query.trim().toLocaleLowerCase();
   return stashes.filter((stash) => {
-    if (needle && ![stash?.subject, stash?.hash]
+    if (needle && ![stash?.subject, stash?.hash, stash?.selector]
       .filter((value) => typeof value === "string")
       .some((value) => value.toLocaleLowerCase().includes(needle))) return false;
     return matchesStashDate(stash, startDate, endDate);

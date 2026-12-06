@@ -76,6 +76,14 @@ export const WORKTREE_HEAD_FILTER_LABELS = Object.freeze({
   duplicate: "同じHEADのみ",
 });
 
+export const WORKTREE_ORDER_LABELS = Object.freeze({
+  status: "状態順",
+  branch: "ブランチ順",
+  path: "パス順",
+  "last-commit": "最終コミットが古い順",
+  "upstream-behind": "追跡先からの遅れが多い順",
+});
+
 export const WORKTREE_DEFAULT_FILTERS = Object.freeze({
   query: "",
   state: "all",
@@ -119,15 +127,35 @@ export function parseWorktreeUrl(search) {
     if (values.length !== 1 || !isValid(values[0])) invalidParams.push(param);
     else filters[key] = values[0];
   }
-  return { filters, invalidParams };
+  const orders = params.getAll("worktreeOrder");
+  const order = orders.length === 1 && Object.hasOwn(WORKTREE_ORDER_LABELS, orders[0])
+    ? /** @type {keyof typeof WORKTREE_ORDER_LABELS} */ (orders[0])
+    : null;
+  if (orders.length > 0 && order === null) invalidParams.push("worktreeOrder");
+
+  const views = params.getAll("worktreeView");
+  /** @type {"list" | "directory" | null} */
+  const view = views.length === 1 && (views[0] === "list" || views[0] === "directory") ? views[0] : null;
+  if (views.length > 0 && view === null) invalidParams.push("worktreeView");
+
+  return { filters, order, view, invalidParams };
 }
 
-export function buildWorktreeShareUrl(href, projectPath, filters) {
+/**
+ * @param {string} href
+ * @param {string} projectPath
+ * @param {Record<keyof typeof WORKTREE_DEFAULT_FILTERS, string>} filters
+ * @param {keyof typeof WORKTREE_ORDER_LABELS} order
+ * @param {"list" | "directory"} view
+ */
+export function buildWorktreeShareUrl(href, projectPath, filters, order, view) {
   const url = new URL(href);
   url.search = new URLSearchParams({ path: projectPath, tab: "info" }).toString();
   for (const [param, key] of worktreeUrlFilters) {
     if (filters[key] !== WORKTREE_DEFAULT_FILTERS[key]) url.searchParams.set(param, filters[key]);
   }
+  url.searchParams.set("worktreeOrder", order);
+  url.searchParams.set("worktreeView", view);
   url.hash = "worktree-explorer-title";
   return url.href;
 }

@@ -143,6 +143,19 @@
   border: 1px solid var(--rule);
 }
 
+.repository-files-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 11px var(--sans);
+}
+
+.repository-files-navigation button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: default;
+}
+
 .repository-files-table {
   width: 100%;
   min-width: 620px;

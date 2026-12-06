@@ -93,6 +93,12 @@
 
 .reflog-explorer-run label { flex: 1 1 360px; }
 
+.reflog-explorer-ref-error {
+  color: var(--control-red, var(--c-conflict));
+  font: 11px/1.6 var(--control-sans, var(--sans));
+  overflow-wrap: anywhere;
+}
+
 .reflog-explorer-run select,
 .reflog-explorer-run input,
 .reflog-explorer-tools input,

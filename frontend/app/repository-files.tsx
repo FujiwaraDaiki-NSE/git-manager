@@ -57,6 +57,8 @@ type RepositoryFilePayload = {
 
 type LoadState = "idle" | "loading" | "ready" | "error";
 
+const FILES_PAGE_SIZE = 50;
+
 const fileKindLabels = {
   all: "すべて",
   directory: "ディレクトリ",
@@ -149,6 +151,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   const [withinDirectory, setWithinDirectory] = useState(false);
   const [kind, setKind] = useState<keyof typeof fileKindLabels>("all");
   const [order, setOrder] = useState("path");
+  const [page, setPage] = useState(0);
   const [exportStatus, setExportStatus] = useState<{ entries: RepositoryFileEntry[]; message: string } | null>(null);
   const [inventory, setInventory] = useState<RepositoryFilesInventory | null>(null);
   const [inventoryState, setInventoryState] = useState<LoadState>("idle");
@@ -183,6 +186,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     setDirectory(directoryPath);
     setDirectoryRevision("");
     setQuery("");
+    setPage(0);
     setExportStatus(null);
     setSelectedFile(null);
     setFile(null);
@@ -196,7 +200,10 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     return filterRepositoryFileEntries(inventory.entries, directory, query, kind === "directory", withinDirectory);
   }, [directory, inventory, query, kind, withinDirectory]);
   const visibleEntries = useMemo<RepositoryFileEntry[]>(() => organizeInventory(matchingEntries, kind, order), [matchingEntries, kind, order]);
-  const adjacent = adjacentInventoryFiles(visibleEntries, selectedFile);
+  const adjacent = useMemo(() => adjacentInventoryFiles(visibleEntries, selectedFile), [visibleEntries, selectedFile]);
+  const pathList = useMemo(() => inventoryPathList(visibleEntries), [visibleEntries]);
+  const pageStart = page * FILES_PAGE_SIZE;
+  const pageEnd = Math.min(pageStart + FILES_PAGE_SIZE, visibleEntries.length);
 
   const breadcrumbs = useMemo(() => breadcrumbParts(directory), [directory]);
   const searching = query.trim() !== "";
@@ -229,12 +236,17 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     });
   }, [clearInventory, path]);
 
+  const showDirectory = (directoryPath: string) => {
+    setDirectory(directoryPath);
+    setQuery("");
+    setPage(0);
+  };
+
   const openDirectory = (directoryPath: string) => {
     fileControllerRef.current?.abort();
     fileControllerRef.current = null;
     scrollToFileLinkRef.current = false;
-    setDirectory(directoryPath);
-    setQuery("");
+    showDirectory(directoryPath);
     setSelectedFile(null);
     setFile(null);
     setFileState("idle");
@@ -290,7 +302,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   useEffect(() => {
     if (scrollToFileLinkRef.current && inventoryState !== "loading" && (fileState === "ready" || fileState === "error")) {
       scrollToFileLinkRef.current = false;
-      document.getElementById(fileState === "ready" ? "repository-files-viewer-title" : "repository-files-file-error")?.scrollIntoView();
+      document.getElementById(fileState === "ready" ? "repository-files-viewer" : "repository-files-file-error")?.scrollIntoView();
     }
   }, [fileState, inventoryState]);
 
@@ -398,16 +410,15 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
               <span className="repository-files-count" role="status">{searching ? (withinDirectory ? `${directoryScopeLabel}を検索` : "取得済み全パスを検索") : `${directoryLabel(directory)}を表示`}</span>
             </div>
             <div className="repository-files-tools" role="group" aria-label="取得済みファイルの検索と移動">
-              <label><span>ファイルパス検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="取得済みのパスを検索" aria-label="取得済みrevisionのファイルパスを検索" /></label>
-              <label><span>検索範囲</span><select value={withinDirectory ? "directory" : "all"} onChange={(event) => setWithinDirectory(event.target.value === "directory")}><option value="all">取得済み全体</option><option value="directory">{directoryScopeLabel}</option></select></label>
-              <label><span>ファイル種別</span><select aria-label="版のファイル種別" value={kind} onChange={(event) => setKind(event.target.value as keyof typeof fileKindLabels)}>{Object.entries(fileKindLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-              <label><span>並び順</span><select aria-label="版のファイルの並び順" value={order} onChange={(event) => setOrder(event.target.value)}><option value="path">パス昇順</option><option value="path-desc">パス降順</option><option value="kind">種別順</option></select></label>
-              <div className="repository-files-breadcrumbs" aria-label="ディレクトリ階層"><button type="button" className={directory === "" ? "is-current" : ""} onClick={() => { setDirectory(""); setQuery(""); }}>ルート</button>{breadcrumbs.map((crumb) => <span key={crumb.path}><span aria-hidden="true">/</span><button type="button" className={directory === crumb.path ? "is-current" : ""} onClick={() => { setDirectory(crumb.path); setQuery(""); }}>{crumb.name}</button></span>)}</div>
+              <label><span>ファイルパス検索</span><input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="取得済みのパスを検索" aria-label="取得済みrevisionのファイルパスを検索" /></label>
+              <label><span>検索範囲</span><select value={withinDirectory ? "directory" : "all"} onChange={(event) => { setWithinDirectory(event.target.value === "directory"); setPage(0); }}><option value="all">取得済み全体</option><option value="directory">{directoryScopeLabel}</option></select></label>
+              <label><span>ファイル種別</span><select aria-label="版のファイル種別" value={kind} onChange={(event) => { setKind(event.target.value as keyof typeof fileKindLabels); setPage(0); }}>{Object.entries(fileKindLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <label><span>並び順</span><select aria-label="版のファイルの並び順" value={order} onChange={(event) => { setOrder(event.target.value); setPage(0); }}><option value="path">パス昇順</option><option value="path-desc">パス降順</option><option value="kind">種別順</option></select></label>
+              <div className="repository-files-breadcrumbs" aria-label="ディレクトリ階層"><button type="button" className={directory === "" ? "is-current" : ""} onClick={() => showDirectory("")}>ルート</button>{breadcrumbs.map((crumb) => <span key={crumb.path}><span aria-hidden="true">/</span><button type="button" className={directory === crumb.path ? "is-current" : ""} onClick={() => showDirectory(crumb.path)}>{crumb.name}</button></span>)}</div>
             </div>
             <div className="repository-files-export" role="group" aria-label="表示中の版のファイルを書き出す">
-              <span role="status">表示 {visibleEntries.length}件</span>
-              {visibleEntries.length > 0 && <CopyButton value={inventoryPathList(visibleEntries)} label="表示パスをコピー（JSON文字列・1行1件）" />}
-              <button type="button" className="subtle-button" disabled={!visibleEntries.length} onClick={exportInventory}>表示一覧をCSV保存</button>
+              {visibleEntries.length > 0 && <CopyButton value={pathList} label={`表示パスをコピー（${visibleEntries.length.toLocaleString()}件・JSON文字列・1行1件）`} />}
+              <button type="button" className="subtle-button" disabled={!visibleEntries.length} onClick={exportInventory}>表示一覧をCSV保存（{visibleEntries.length.toLocaleString()}件）</button>
               {exportStatus?.entries === visibleEntries && <span role="status">{exportStatus.message}</span>}
             </div>
             {inventory.truncated && <p className="repository-files-truncated" role="status">ファイル一覧は{inventory.limit.toLocaleString()}件で切り詰められています。検索対象も取得済みのパスに限られます。</p>}
@@ -419,11 +430,16 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
             {visibleEntries.length === 0 && !directoryMissing && (
               <p className="repository-files-empty" role="status">{repositoryInventoryEmptyMessage(searching, emptyKindLabel, inventory.truncated)}</p>
             )}
-            {visibleEntries.length > 0 && (
-              <div className="repository-files-table-wrap" role="region" aria-label="revisionのファイル一覧" tabIndex={0}>
+            {visibleEntries.length > 0 && (<>
+              <div className="repository-files-navigation" role="group" aria-label="ファイル一覧のページ移動">
+                <button type="button" className="subtle-button" disabled={page === 0} onClick={() => setPage(page - 1)}>前のページ</button>
+                <span role="status">{(pageStart + 1).toLocaleString()}〜{pageEnd.toLocaleString()} / {visibleEntries.length.toLocaleString()}件</span>
+                <button type="button" className="subtle-button" disabled={pageEnd === visibleEntries.length} onClick={() => setPage(page + 1)}>次のページ</button>
+              </div>
+              <div key={page} className="repository-files-table-wrap" role="region" aria-label="revisionのファイル一覧" tabIndex={0}>
                 <table className="repository-files-table">
                   <thead><tr><th>種別</th><th>パス</th><th>object</th><th><span className="sr-only">操作</span></th></tr></thead>
-                  <tbody>{visibleEntries.map((entry) => (
+                  <tbody>{visibleEntries.slice(pageStart, pageEnd).map((entry) => (
                     <tr key={`${entry.type}:${entry.path}`}>
                       <td><span className={`repository-files-kind repository-files-kind-${entry.type === "tree" ? "tree" : "file"}`}>{entryKind(entry)}</span></td>
                       <td className="repository-files-path"><code title={entry.path}>{entry.path}</code></td>
@@ -440,64 +456,68 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
                   ))}</tbody>
                 </table>
               </div>
-            )}
+            </>)}
           </section>
         )}
 
-        {selectedFile && fileState === "loading" && <p className="repository-files-status" role="status">{selectedFile} を取得中…</p>}
-        {fileState === "error" && <p id="repository-files-file-error" className="repository-files-error" role="alert">ファイルを取得できませんでした。{fileError && <span>（{fileError}）</span>}</p>}
-        {file && fileState === "ready" && (
-          <section className="repository-files-viewer" aria-labelledby="repository-files-viewer-title">
-            <div className="repository-files-viewer-heading">
-              <div><h4 id="repository-files-viewer-title">{file.path}</h4><p><span>{entryKind(file)}</span> · Git mode <code>{file.mode}</code> · {file.size === null ? "サイズ対象外" : formatBytes(file.size)} · <code>{file.kind === "gitlink" ? file.hash : shortHash(file.hash)}</code></p></div>
-              <div className="repository-files-actions">
-                <button type="button" className="subtle-button" disabled={adjacent.previous === null} onClick={() => { if (adjacent.previous) loadFile(adjacent.previous); }}>前のファイル</button>
-                <span role="status">{adjacent.index < 0 ? "選択ファイルは現在の一覧外" : `${adjacent.index + 1} / ${adjacent.count} ファイル`}</span>
-                <button type="button" className="subtle-button" disabled={adjacent.next === null} onClick={() => { if (adjacent.next) loadFile(adjacent.next); }}>次のファイル</button>
-                {fileHref !== null && <CopyButton value={fileHref} label="固定版のファイルURLをコピー" />}
-                {historyHref && <a className="subtle-button" href={historyHref}>ファイル履歴を調べる</a>}
-                <button type="button" className="subtle-button" disabled={!canDownload} onClick={download}>完全なblobを保存</button>
-              </div>
+        {selectedFile !== null && (
+          <section id="repository-files-viewer" className="repository-files-viewer" aria-label="ファイルの詳細">
+            <div className="repository-files-navigation" role="group" aria-label="前後のファイルへの移動">
+              <button type="button" className="subtle-button" aria-disabled={adjacent.previous === null} onClick={() => { if (adjacent.previous) loadFile(adjacent.previous); }}>前のファイル</button>
+              <span role="status">{adjacent.index < 0 ? "選択ファイルは現在の一覧外" : `${adjacent.index + 1} / ${adjacent.count} ファイル`}</span>
+              <button type="button" className="subtle-button" aria-disabled={adjacent.next === null} onClick={() => { if (adjacent.next) loadFile(adjacent.next); }}>次のファイル</button>
             </div>
-            {file.kind === "symlink" && <p className="repository-files-note" role="note">Gitに保存されたリンク文字列{symlinkTarget && <>{" "}<button type="button" className="subtle-button" onClick={() => loadFile(symlinkTarget)}>この版の参照先を開く</button></>}</p>}
-            {file.kind === "gitlink" ? (
-              <p className="repository-files-note" role="note">gitlinkはサブモジュールの参照です。別リポジトリの内容は読み取りません。</p>
-            ) : imageSrc && !failedImageHashes.has(file.hash) ? (
-              <>
-                <div className="repository-files-image-controls" role="group" aria-label="画像の表示サイズ">
-                  <button type="button" className="subtle-button" aria-pressed={!imageAtActualSize} onClick={() => setImageAtActualSize(false)}>幅に合わせる</button>
-                  <button type="button" className="subtle-button" aria-pressed={imageAtActualSize} onClick={() => setImageAtActualSize(true)}>原寸</button>
+            {fileState === "loading" && <p className="repository-files-status" role="status">{selectedFile} を取得中…</p>}
+            {fileState === "error" && <p id="repository-files-file-error" className="repository-files-error" role="alert">ファイルを取得できませんでした。{fileError && <span>（{fileError}）</span>}</p>}
+            {file && fileState === "ready" && (<>
+              <div className="repository-files-viewer-heading">
+                <div><h4 id="repository-files-viewer-title">{file.path}</h4><p><span>{entryKind(file)}</span> · Git mode <code>{file.mode}</code> · {file.size === null ? "サイズ対象外" : formatBytes(file.size)} · <code>{file.kind === "gitlink" ? file.hash : shortHash(file.hash)}</code></p></div>
+                <div className="repository-files-actions">
+                  {fileHref !== null && <CopyButton value={fileHref} label="固定版のファイルURLをコピー" />}
+                  {historyHref && <a className="subtle-button" href={historyHref}>ファイル履歴を調べる</a>}
+                  <button type="button" className="subtle-button" disabled={!canDownload} onClick={download}>完全なblobを保存</button>
                 </div>
-                <div
-                  className={`repository-files-image-frame${imageAtActualSize ? " is-actual-size" : ""}`}
-                  role={imageAtActualSize ? "region" : undefined}
-                  aria-label={imageAtActualSize ? "原寸画像のスクロール領域" : undefined}
-                  tabIndex={imageAtActualSize ? 0 : undefined}
-                >
-                  <img key={file.hash} className="repository-files-image" src={imageSrc} alt={`${file.path} の画像プレビュー`} onError={() => setFailedImageHashes((hashes) => new Set(hashes).add(file.hash))} />
-                </div>
-              </>
-            ) : file.binary ? (
-              <div className="repository-files-binary" role="status"><strong>バイナリblob</strong><p>UTF-8テキストとして表示できないため、保存可能な完全blobかどうかだけを明示します。</p>{binaryPreview && <pre aria-label="バイナリblobのbase64プレビュー">{binaryPreview}</pre>}</div>
-            ) : file.text !== null ? (
-              <RepositoryTextView
-                key={`${file.pinned_hash}:${file.path}`}
-                text={file.text}
-                truncated={file.truncated}
-                remote={remote}
-                revision={file.pinned_hash}
-                path={file.path}
-                blobSize={file.size}
-                onBlameRange={file.kind === "blob" && fullHash(file.pinned_hash)
-                  ? ({ start, end }) => setBlameTarget({ revision: file.pinned_hash, file: file.path, start, end })
-                  : null}
-              />
-            ) : (
-              <p className="repository-files-empty" role="status">表示できる本文はありません。</p>
-            )}
-            {file.truncated && <p className="repository-files-truncated" role="status">blobが{formatBytes(file.download_limit)}を超えるため、先頭のプレビューだけを表示しています。完全な保存はできません。</p>}
-            {!file.truncated && !canDownload && file.kind !== "gitlink" && <p className="repository-files-note" role="status">このblobはダウンロード対象外です。</p>}
-            {downloadStatus && <p className="repository-files-status" role="status" aria-live="polite">{downloadStatus}</p>}
+              </div>
+              {file.kind === "symlink" && <p className="repository-files-note" role="note">Gitに保存されたリンク文字列{symlinkTarget && <>{" "}<button type="button" className="subtle-button" onClick={() => loadFile(symlinkTarget)}>この版の参照先を開く</button></>}</p>}
+              {file.kind === "gitlink" ? (
+                <p className="repository-files-note" role="note">gitlinkはサブモジュールの参照です。別リポジトリの内容は読み取りません。</p>
+              ) : imageSrc && !failedImageHashes.has(file.hash) ? (
+                <>
+                  <div className="repository-files-image-controls" role="group" aria-label="画像の表示サイズ">
+                    <button type="button" className="subtle-button" aria-pressed={!imageAtActualSize} onClick={() => setImageAtActualSize(false)}>幅に合わせる</button>
+                    <button type="button" className="subtle-button" aria-pressed={imageAtActualSize} onClick={() => setImageAtActualSize(true)}>原寸</button>
+                  </div>
+                  <div
+                    className={`repository-files-image-frame${imageAtActualSize ? " is-actual-size" : ""}`}
+                    role={imageAtActualSize ? "region" : undefined}
+                    aria-label={imageAtActualSize ? "原寸画像のスクロール領域" : undefined}
+                    tabIndex={imageAtActualSize ? 0 : undefined}
+                  >
+                    <img key={file.hash} className="repository-files-image" src={imageSrc} alt={`${file.path} の画像プレビュー`} onError={() => setFailedImageHashes((hashes) => new Set(hashes).add(file.hash))} />
+                  </div>
+                </>
+              ) : file.binary ? (
+                <div className="repository-files-binary" role="status"><strong>バイナリblob</strong><p>UTF-8テキストとして表示できないため、保存可能な完全blobかどうかだけを明示します。</p>{binaryPreview && <pre aria-label="バイナリblobのbase64プレビュー">{binaryPreview}</pre>}</div>
+              ) : file.text !== null ? (
+                <RepositoryTextView
+                  key={`${file.pinned_hash}:${file.path}`}
+                  text={file.text}
+                  truncated={file.truncated}
+                  remote={remote}
+                  revision={file.pinned_hash}
+                  path={file.path}
+                  blobSize={file.size}
+                  onBlameRange={file.kind === "blob" && fullHash(file.pinned_hash)
+                    ? ({ start, end }) => setBlameTarget({ revision: file.pinned_hash, file: file.path, start, end })
+                    : null}
+                />
+              ) : (
+                <p className="repository-files-empty" role="status">表示できる本文はありません。</p>
+              )}
+              {file.truncated && <p className="repository-files-truncated" role="status">blobが{formatBytes(file.download_limit)}を超えるため、先頭のプレビューだけを表示しています。完全な保存はできません。</p>}
+              {!file.truncated && !canDownload && file.kind !== "gitlink" && <p className="repository-files-note" role="status">このblobはダウンロード対象外です。</p>}
+              {downloadStatus && <p className="repository-files-status" role="status" aria-live="polite">{downloadStatus}</p>}
+            </>)}
           </section>
         )}
       </div>

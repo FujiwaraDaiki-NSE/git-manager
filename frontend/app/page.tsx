@@ -328,6 +328,10 @@ function SkeletonGrid() {
   );
 }
 
+function sameProjectOrder(left: string[], right: string[]) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 export default function Page() {
   useProjectsLiveUpdates();
   const { repos, scanning, fetching, connected, projectSummaries: projects, projectsLoading: loading, projectsCachedAt, projectsError: error, refreshProjects } = useRepoStream();
@@ -350,8 +354,10 @@ export default function Page() {
     }
     return failures;
   }, [repos]);
-  const [displayOrder, setDisplayOrder] = useState<string[]>([]);
-  const [deferredOrder, setDeferredOrder] = useState<string[] | null>(null);
+  const [{ displayOrder, deferredOrder }, setProjectOrder] = useState<{
+    displayOrder: string[];
+    deferredOrder: string[] | null;
+  }>({ displayOrder: [], deferredOrder: null });
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [view, setView] = useState<HomeView>(defaultView);
   const [invalidUrlParams, setInvalidUrlParams] = useState<string[]>([]);
@@ -453,15 +459,16 @@ export default function Page() {
 
   useEffect(() => {
     const nextIds = sortProjects(projects).map((project) => project.id);
-    if (!nextIds.length) { setDisplayOrder([]); return; }
-    setDisplayOrder((current) => {
-      const initial = current.length ? current : nextIds;
-      if (!interactionId) return deferredOrder ? current : nextIds;
-      const result = deferProjectOrder(initial, nextIds, true);
-      if (result.deferred) setDeferredOrder(nextIds);
-      return result.order;
+    setProjectOrder((current) => {
+      const shouldDefer = current.displayOrder.length > 0 && (interactionId !== null || current.deferredOrder !== null);
+      const order = shouldDefer ? deferProjectOrder(current.displayOrder, nextIds, true).order : nextIds;
+      const displayOrder = sameProjectOrder(current.displayOrder, order) ? current.displayOrder : order;
+      const deferredOrder = sameProjectOrder(displayOrder, nextIds) ? null
+        : current.deferredOrder !== null && sameProjectOrder(current.deferredOrder, nextIds) ? current.deferredOrder : nextIds;
+      if (displayOrder === current.displayOrder && deferredOrder === current.deferredOrder) return current;
+      return { displayOrder, deferredOrder };
     });
-  }, [deferredOrder, interactionId, projects]);
+  }, [interactionId, projects]);
 
   useEffect(() => {
     let raw: string | null;
@@ -504,13 +511,20 @@ export default function Page() {
     return displayOrder.map((id) => byId.get(id)).filter((project): project is ProjectSummary => Boolean(project));
   }, [displayOrder, projects]);
   const ordered = useMemo(() => view.sort === "priority" ? orderedByPriority : sortHomeProjects(projects, view.sort), [orderedByPriority, projects, view.sort]);
-  const matchingProjects = useMemo(() => invalidUrlParams.length > 0 ? [] : ordered.filter((project) => projectMatchesView(project, view, favorites)), [favorites, invalidUrlParams.length, ordered, view]);
+  const matchingProjects = useMemo(() => {
+    if (invalidUrlParams.length > 0) return [];
+    const viewWithoutGitFilter = { ...view, gitFilter: "all" };
+    return ordered.filter((project) => projectMatchesView(project, viewWithoutGitFilter, favorites));
+  }, [favorites, invalidUrlParams.length, ordered, view]);
   const nonDormantProjects = useMemo(() => {
     const now = Date.now();
     return matchingProjects.filter((project) => !isDormantProject(project, acknowledgements, now));
   }, [matchingProjects, acknowledgements]);
-  const dormantCount = matchingProjects.length - nonDormantProjects.length;
-  const visible = view.hideDormant ? nonDormantProjects : matchingProjects;
+  const matchingGitProjects = useMemo(() => matchingProjects.filter((project) => matchesGitFilter(project, view.gitFilter)), [matchingProjects, view.gitFilter]);
+  const nonDormantGitProjects = useMemo(() => nonDormantProjects.filter((project) => matchesGitFilter(project, view.gitFilter)), [nonDormantProjects, view.gitFilter]);
+  const dormantCount = matchingGitProjects.length - nonDormantGitProjects.length;
+  const gitCountProjects = view.hideDormant ? nonDormantProjects : matchingProjects;
+  const visible = view.hideDormant ? nonDormantGitProjects : matchingGitProjects;
   const cloneGroups = useMemo(() => githubCloneGroupsByProject(projects), [projects]);
   const oldActiveReports = countOldActiveReports(projects, Date.now());
   const totals = useMemo(() => aggregateAgentCounts(projects), [projects]);
@@ -523,7 +537,11 @@ export default function Page() {
   const hasActiveFilters = Boolean(view.query.trim() || view.agentFilter !== "all" || view.gitFilter !== "all" || view.favoritesOnly || view.hideDormant || invalidUrlParams.length);
   const startInteraction = (id?: string) => setInteractionId(id || "grid");
   const finishInteraction = () => setInteractionId(null);
-  const applyOrder = () => { if (deferredOrder) { setDisplayOrder(deferredOrder); setDeferredOrder(null); } };
+  const applyOrder = () => {
+    setProjectOrder((current) => current.deferredOrder === null
+      ? current
+      : { displayOrder: current.deferredOrder, deferredOrder: null });
+  };
   const applyView = (changes: Partial<HomeView>, historyMode: "push" | "replace" = "push") => {
     const next = { ...view, ...changes };
     setView(next);
@@ -544,7 +562,7 @@ export default function Page() {
   );
   const divergedProjects = useMemo(() => divergedWorktreesByProject(repos.values()), [repos]);
   const stashProjects = useMemo(() => projectsWithStashes(projects, repos), [projects, repos]);
-  const gitProjectCounts = useMemo(() => Object.fromEntries(gitFilters.map(({ key }) => [key, projects.filter((project) => matchesGitFilter(project, key)).length])), [projects]);
+  const gitProjectCounts = useMemo(() => Object.fromEntries(gitFilters.map(({ key }) => [key, gitCountProjects.filter((project) => matchesGitFilter(project, key)).length])), [gitCountProjects]);
   const toggleFavorite = (projectId: string) => {
     setFavorites((current) => {
       const next = new Set(current);

@@ -143,8 +143,14 @@ export function findProjectSwitcherAgentReports(projects, repos, filters, homeQu
   /** @type {{ project: import("./types").ProjectSummary, task: import("./types").AgentTask }[]} */
   const reports = currentAgentTasks(filteredProjects);
   return reports.flatMap(({ project, task }) => {
-    const text = [task.summary, task.decision?.question];
-    if (!terms.every((term) => text.some((value) => value?.toLocaleLowerCase().includes(term)))) return [];
+    const summary = task.summary?.toLocaleLowerCase();
+    const question = task.decision?.question?.toLocaleLowerCase();
+    const projectName = project.name.toLocaleLowerCase();
+    const branchName = task.branch?.toLocaleLowerCase();
+    const matchesText = (term) => summary?.includes(term) || question?.includes(term);
+    if (!terms.some(matchesText) || !terms.every((term) =>
+      matchesText(term) || projectName.includes(term) || branchName?.includes(term),
+    )) return [];
     const lane = agentReportLaneId(project.id, task, repos);
     let href = null;
     if (project.main_path !== null && lane !== null) {

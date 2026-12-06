@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 
 import {
   agentReportLaneId,
@@ -170,6 +176,39 @@ test("freshness partitions explicit reports at 24h without changing status", asy
   assert.deepEqual(groups.finished, finished);
   assert.deepEqual(groups.old, [oldActive]);
   assert.deepEqual(rows, before);
+});
+
+test("a closed old decision group shows its count without rendering its cards", () => {
+  const source = new URL("../app/agent-timeline.tsx", import.meta.url);
+  const require = createRequire(source);
+  const exports = {};
+  const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  runInNewContext(outputText, {
+    exports,
+    Map,
+    require(name) {
+      if (name === "./agent-decision") return { AgentDecisionDetails: () => null };
+      if (name === "./repo-stream") return { useRepoStream: () => ({ repos: new Map() }) };
+      if (name === "next/navigation") return { usePathname: () => "/", useSearchParams: () => new URLSearchParams() };
+      if (name === "./copy-button" || name === "./desktop-notifications") return { default: () => null };
+      if (name.endsWith(".css")) return {};
+      return require(name);
+    },
+  });
+
+  const recent = event("recent", new Date().toISOString(), { branch: "recent", status: "waiting_for_user" });
+  const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });
+  const html = renderToStaticMarkup(createElement(exports.default, {
+    agentEvents: [],
+    projectSummaries: [{ id: recent.project_id, name: "project", main_path: null, agent_tasks: [recent, old] }],
+    connected: true,
+  }));
+
+  assert.match(html, /<summary>古い判断待ち · 1件（最終報告から24時間以上）<\/summary><\/details>/);
+  assert.equal((html.match(/<li class="agent-timeline-current-row/g) || []).length, 1);
+  assert.match(html, /<span>recent<\/span>/);
 });
 
 test("missing and invalid report timestamps remain unknown rather than recent or old", async () => {

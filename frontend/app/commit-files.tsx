@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { validCommitColumns } from "./ui-preference-tools.mjs";
 import { usePreference } from "./ui-preferences";
@@ -138,6 +138,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selectionDetails = useRef<HTMLElement>(null);
   const [sourceFile, setSourceFile] = useState<string | null>(null);
   const invalidMinimum = minimum !== "" && (!/^\d+$/.test(minimum) || !Number.isSafeInteger(Number(minimum)));
   const searchedFiles = useMemo(
@@ -162,6 +163,11 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
   );
   const selectedFiles = useMemo(() => files.filter((file) => selected.has(commitFileIdentity(file))), [files, selected]);
   const selectedSummary = useMemo(() => summarizeCommitFiles(selectedFiles), [selectedFiles]);
+  const selectedOutsideFilters = useMemo(() => {
+    if (selectedFiles.length === 0) return new Set<Numstat>();
+    const matchingFiles = new Set(visibleFiles);
+    return new Set(selectedFiles.filter((file) => !matchingFiles.has(file)));
+  }, [selectedFiles, visibleFiles]);
   const selectedDiffCommand = selectedFileDiffContext
     ? buildCommitFilesDiffCommand(selectedFileDiffContext.repoPath, selectedFileDiffContext.hash, selectedFiles)
     : null;
@@ -349,6 +355,24 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => setSelected(new Set())}>選択を解除</button>
         {hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}
       </div>
+      <details className="commit-files-extra">
+        <summary ref={selectionDetails}>選択したファイルの内訳</summary>
+        {selectedFiles.length === 0 ? <p>選択したファイルはありません。</p> : <>
+          <p>絞り込み条件外 {selectedOutsideFilters.size} 件</p>
+          <ul className="commit-files-selected-paths">
+            {selectedFiles.map((file) => (
+              <li key={commitFileIdentity(file)}>
+                <code>{isRenamedFile(file) && <>{file.old_path} → </>}{file.path}</code>
+                {selectedOutsideFilters.has(file) && <span>条件外</span>}
+                <button className="subtle-button" type="button" aria-label={`${file.path} の選択を外す`} onClick={() => {
+                  selectionDetails.current?.focus();
+                  toggleFile(file);
+                }}>外す</button>
+              </li>
+            ))}
+          </ul>
+        </>}
+      </details>
       {visibleFiles.length === 0 ? (
         <div className="commit-files-empty" role="status">
           {files.length === 0 ? "変更ファイルはありません。" : "条件に一致する変更ファイルはありません。"}

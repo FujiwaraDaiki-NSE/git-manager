@@ -170,12 +170,14 @@ export function commitFileChangeVolume(file) {
   return file.additions + file.deletions;
 }
 
+const pathCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+
 function comparePath(a, b) {
-  const pathOrder = a.path.localeCompare(b.path, undefined, { sensitivity: "base" });
+  const pathOrder = pathCollator.compare(a.path, b.path);
   if (pathOrder !== 0) return pathOrder;
   const oldA = a.old_path ?? "";
   const oldB = b.old_path ?? "";
-  return oldA.localeCompare(oldB, undefined, { sensitivity: "base" });
+  return pathCollator.compare(oldA, oldB);
 }
 
 function commitFileSortValue(file, sort) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import CommitFiles from "./commit-files";
 import CopyButton from "./copy-button";
 import PatchView from "./patch-view";
@@ -180,6 +180,10 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
   const controllerRef = useRef<AbortController | null>(null);
   const requestKeyRef = useRef<string | null>(null);
   const requestSequenceRef = useRef(0);
+  const refErrorId = useId();
+  const validRef = isValidReflogRef(ref);
+  const invalidRef = ref !== "" && !validRef;
+  const canRun = pathAvailable && validRef && state !== "loading";
 
   const clearInvestigation = useCallback(() => {
     controllerRef.current?.abort();
@@ -272,23 +276,13 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
   }, []);
 
   const run = useCallback(async () => {
-    // A new explicit run supersedes any prior request, including an invalid
-    // submission.  Clear the key before validation so an old response cannot
-    // be accepted while the user is correcting the ref input.
+    if (!canRun) return;
     controllerRef.current?.abort();
     controllerRef.current = null;
     requestKeyRef.current = null;
     requestSequenceRef.current += 1;
     setBaseRecordId(null);
     setTargetRecordId(null);
-    if (!isValidReflogRef(ref)) {
-      setInventory(null);
-      setSelectedRecordId(null);
-      setExportStatus("");
-      setError("HEAD または完全な refs/heads/*・refs/remotes/*・refs/stash を明示的に指定してください。");
-      setState("error");
-      return;
-    }
     const requestKey = JSON.stringify([path, ref, requestSequenceRef.current]);
     requestKeyRef.current = requestKey;
     const controller = new AbortController();
@@ -325,7 +319,7 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
         controllerRef.current = null;
       }
     }
-  }, [path, ref]);
+  }, [canRun, path, ref]);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
@@ -367,7 +361,6 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
   }, [inventory, path, visible]);
 
   const command = inventory ? reflogCommand(path, inventory.ref) : null;
-  const canRun = pathAvailable && isValidReflogRef(ref) && state !== "loading";
   const baseRecord = inventory?.records.find((record) => record.recordId === baseRecordId);
   const targetRecord = inventory?.records.find((record) => record.recordId === targetRecordId);
   const operationRange = inventory ? reflogRecordRange(inventory.records, baseRecordId, targetRecordId) : [];
@@ -428,11 +421,18 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
               list="reflog-ref-suggestions"
               value={ref}
               onChange={(event) => handleRefChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || !canRun) return;
+                event.preventDefault();
+                void run();
+              }}
               placeholder="HEAD または refs/heads/main"
               aria-label="reflogを調べるref"
               disabled={!pathAvailable}
-              aria-invalid={ref !== "" && !isValidReflogRef(ref)}
+              aria-invalid={invalidRef}
+              aria-describedby={invalidRef ? refErrorId : undefined}
             />
+            {invalidRef && <span className="reflog-explorer-ref-error" id={refErrorId}>ローカルブランチは refs/heads/main の形式で入力してください。HEAD、refs/remotes/*、refs/stash も指定できます。</span>}
             <datalist id="reflog-ref-suggestions"><option value="HEAD" /><option value="refs/stash" /></datalist>
           </label>
           <button type="button" className="reflog-explorer-run-button" onClick={() => void run()} disabled={!canRun}>
@@ -442,7 +442,7 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
 
         <p className="reflog-explorer-path"><code>{path}</code></p>
         {!pathAvailable && <p className="reflog-explorer-note" role="status">選択した作業ツリーを利用できません。調べる作業ツリーを選び直してください。</p>}
-        {pathAvailable && state === "idle" && !inventory && <p className="reflog-explorer-empty" role="status">refを明示して「このrefを調査」を押すまで、Gitには問い合わせません。</p>}
+        {pathAvailable && state === "idle" && !inventory && <p className="reflog-explorer-empty" role="status">refを入力し、Enterキーまたは「このrefを調査」で取得します。</p>}
         {pathAvailable && state === "loading" && <p className="reflog-explorer-state" role="status">reflogを読み込んでいます…</p>}
         {pathAvailable && error && <p className="reflog-explorer-error" role="alert">{error}<button className="subtle-button" type="button" onClick={() => void run()} disabled={!canRun}>再試行</button></p>}
 
@@ -606,7 +606,7 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
                 <dl className="reflog-explorer-operation-meta"><div><dt>操作種別</dt><dd>{reflogOperationKind(selectedRecord) ?? "操作種別未取得"}</dd></div><div><dt>日時</dt><dd>{exactDate(selectedRecord.date)}</dd></div><div><dt>actor</dt><dd>{selectedRecord.actor || "actor未取得"}</dd></div><div><dt>message</dt><dd>{messageValue(selectedRecord)}</dd></div></dl>
               </section>
             )}
-            {selectedRecord && isReflogCommitHash(selectedRecord.hash) && <CommitDetailPane key={`${path}:${selectedRecord.recordId}:${selectedRecord.hash}`} path={path} hash={selectedRecord.hash} />}
+            {selectedRecord && isReflogCommitHash(selectedRecord.hash) && <CommitDetailPane key={`${path}:${selectedRecord.hash}`} path={path} hash={selectedRecord.hash} />}
           </>
         )}
       </div>

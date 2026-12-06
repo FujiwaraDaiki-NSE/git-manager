@@ -427,8 +427,7 @@
   margin: 6px 4px;
 }
 .agent-timeline-current-group h5,
-.agent-timeline-decision-counts,
-.agent-timeline-freshness {
+.agent-timeline-decision-counts {
   color: var(--control-muted);
   font: 10px/1.5 var(--control-sans);
 }
@@ -540,7 +539,12 @@
   overflow-wrap: anywhere;
 }
 .agent-timeline-read-positions > summary { cursor: pointer; }
-.agent-timeline-read-positions li { margin-top: 4px; }
+.agent-timeline-read-positions li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
 .agent-timeline-resume-reading { max-width: 100%; text-align: left; white-space: normal; }
 .agent-timeline-mark-read[aria-disabled="true"] { cursor: default; }
 

@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const source = new URL("../app/project-control.tsx", import.meta.url);
+const require = createRequire(source);
+const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+const fixture = {
+  id: "alpha", name: "Alpha", main_path: "/alpha", events: [], lanes: [], worktrees: [],
+  agent_priority_counts: { waiting_for_user: 0, blocked: null, active: null, review_required: null, merge_ready: 1 },
+};
+
+function navigation() {
+  const exports = {};
+  const state = [];
+  const effects = [];
+  const timers = new Map();
+  const requests = [];
+  const history = [];
+  const document = { getElementById: (id) => ({ focus: () => { document.focused = id; } }) };
+  let cursor, effectIndex, timerId = 0;
+  const window = {
+    location: new URL("http://localhost/project?path=/alpha&tab=flow&range=7d"),
+    history: { pushState(_state, _title, href) {
+      window.location = new URL(href, window.location);
+      history.push(window.location.href);
+    } },
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const hooks = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial;
+      return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
+    },
+    useRef: (current) => hooks.useState({ current })[0],
+    useMemo: (compute) => compute(),
+    useCallback: (callback) => callback,
+    useEffect(effect, deps) {
+      const index = effectIndex++;
+      const previous = effects[index];
+      if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
+      effects[index] = { deps, run() { previous?.cleanup?.(); this.cleanup = effect(); delete this.run; } };
+    },
+  };
+  const stream = { repos: new Map(), projectUpdates: new Map(), subscribeAgentEvents: () => () => {} };
+  const fetch = (url) => new Promise((resolve) => requests.push({
+    params: new URL(url, window.location).searchParams,
+    respond: (value, status = 200) => resolve({ ok: status === 200, status, json: async () => value }),
+  }));
+  new Function("require", "exports", "window", "document", "fetch", outputText)((id) => {
+    if (id === "react") return hooks;
+    if (id === "next/navigation") return { useSearchParams: () => window.location.searchParams };
+    if (id === "./repo-stream") return { useRepoStream: () => stream };
+    if (id === "./ui-preferences") return { usePaneWidth: () => [380, () => {}], paneStyle: () => ({}), PaneSeparator: () => null };
+    if (id === "./repository-investigations") return { WorktreeOverlaps: () => null };
+    if (id.startsWith("react/") || id.endsWith(".mjs")) return require(id);
+    return { default: () => null };
+  }, exports, window, document, fetch);
+  function render() {
+    cursor = effectIndex = 0;
+    return exports.default();
+  }
+  function startRequest() {
+    render();
+    effects.forEach((entry) => entry.run?.());
+    for (const [id, callback] of timers) {
+      timers.delete(id);
+      callback();
+    }
+    return requests.at(-1);
+  }
+  return { render, startRequest, document, window, history };
+}
+
+function find(node, predicate) {
+  if (!React.isValidElement(node)) return undefined;
+  if (predicate(node)) return node;
+  for (const child of React.Children.toArray(node.props.children)) {
+    const found = find(child, predicate);
+    if (found) return found;
+  }
+}
+
+const byRole = (node, role) => find(node, (element) => element.props.role === role);
+const byId = (node, id) => find(node, (element) => element.props.id === id);
+
+test("空の path は path 未指定と同じエラーを表示する", () => {
+  const alerts = [null, ""].map((path) => {
+    const ui = navigation();
+    if (path === null) ui.window.location.searchParams.delete("path");
+    else ui.window.location.searchParams.set("path", path);
+
+    assert.equal(ui.startRequest(), undefined);
+    const alert = byRole(ui.render(), "alert");
+    assert.match(alert.props.children[1].props.children, /プロジェクトが指定されていません/);
+    return renderToStaticMarkup(alert);
+  });
+  assert.equal(alerts[0], alerts[1]);
+});
+
+test("空の lane で詳細ペインを開かない", async () => {
+  const ui = navigation();
+  ui.window.location.searchParams.set("lane", "");
+  ui.startRequest().respond(fixture);
+  await setImmediate();
+
+  const selection = () => find(ui.render(), (element) => element.type.name === "SelectionPane");
+  assert.ok(byId(ui.render(), "project-panel-flow"));
+  assert.equal(selection(), undefined);
+  ui.window.location.searchParams.set("lane", "branch:main");
+  ui.startRequest();
+  assert.equal(selection().props.selectedLane, "branch:main");
+});
+
+test("タブを維持して対象パネルに取得中・エラー・再試行を表示する", async () => {
+  const ui = navigation();
+  const initial = ui.startRequest();
+  assert.equal(initial.params.get("range"), "current");
+  initial.respond(fixture);
+  await setImmediate();
+
+  byId(ui.render(), "project-tab-flow").props.onKeyDown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(ui.document.focused, "project-tab-lanes");
+  const loading = ui.render();
+  assert.equal(byId(loading, "project-tab-lanes").props["aria-selected"], true);
+  const panel = byId(loading, "project-panel-lanes");
+  assert.equal(panel.props.tabIndex, 0);
+  assert.match(byRole(panel, "status").props.children, /読み込み中/);
+
+  const request = ui.startRequest();
+  assert.equal(request.params.get("range"), "7d");
+  request.respond(null, 503);
+  await setImmediate();
+  const alert = byRole(byId(ui.render(), "project-panel-lanes"), "alert");
+  find(alert, (element) => element.type === "button").props.onClick();
+  const retry = ui.startRequest();
+  assert.notEqual(retry, request);
+  retry.respond(fixture);
+  await setImmediate();
+  assert.ok(find(byId(ui.render(), "project-panel-lanes"), (element) => element.type.name === "WorkLanes"));
+
+  ui.window.location.searchParams.set("path", "/beta");
+  ui.startRequest();
+  const newProject = ui.render();
+  assert.equal(byRole(newProject, "tablist"), undefined);
+  assert.equal(byId(newProject, "project-title"), undefined);
+  assert.match(byRole(newProject, "status").props.children, /読み込み中/);
+});
+
+test("選択中のタブへのクリックとキー操作は履歴を追加しない", async () => {
+  const ui = navigation();
+  ui.startRequest().respond(fixture);
+  await setImmediate();
+  byId(ui.render(), "project-tab-info").props.onClick();
+  const selected = byId(ui.render(), "project-tab-info");
+  selected.props.onClick();
+  selected.props.onClick();
+  selected.props.onKeyDown({ key: "End", preventDefault() {} });
+  assert.deepEqual(ui.history.map((href) => new URL(href).searchParams.get("tab")), ["info"]);
+});
+
+test("プロジェクト集計で未取得・ゼロ・取得済みの件数を表示する", async () => {
+  const ui = navigation();
+  ui.startRequest().respond(fixture);
+  await setImmediate();
+  const metrics = find(ui.render(), (element) => element.props["aria-label"] === "プロジェクト集計");
+  assert.deepEqual(metrics.props.children.slice(0, 5).map((metric) => metric.props.children[0].props.children),
+    [0, "未取得", "未取得", "未取得", 1]);
+});

@@ -111,6 +111,15 @@ test("kind counts and filters keep binary and renamed files discoverable", () =>
   assert.deepEqual(filterCommitFiles(files, "text").map((file) => file.path), ["src/new.ts", "README.md"]);
 });
 
+test("path sorting compares the current path before the source path with base sensitivity", () => {
+  const a = textFile("café.ts", 1, 0, "z.ts");
+  const b = textFile("CAFE.ts", 1, 0, "a.ts");
+  const c = textFile("d.ts", 1, 0, "A.ts");
+  const rows = [c, a, b];
+  assert.deepEqual(sortCommitFiles(rows, "path", "asc"), [b, a, c]);
+  assert.deepEqual(sortCommitFiles(rows, "path", "desc"), [c, a, b]);
+});
+
 test("volume sorting keeps unknown binary changes separate from measured zero", () => {
   const files = [
     { path: "binary.dat", additions: "-", deletions: "-", binary: true },

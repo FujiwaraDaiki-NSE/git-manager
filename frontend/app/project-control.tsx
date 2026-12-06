@@ -228,7 +228,7 @@ function valueOrUnknown(value: string | number | null | undefined) {
 
 function agentCount(project: ProjectResponse, key: keyof ProjectResponse["agent_priority_counts"]) {
   const value = project.agent_priority_counts?.[key];
-  return value === null || value === undefined ? "?" : value;
+  return value === null || value === undefined ? "未取得" : value;
 }
 
 function projectFromUrl() {
@@ -1025,19 +1025,23 @@ export default function ProjectControl() {
   const homeQuery = useSearchParams().get("home");
   const homeHref = homeReturnHref(homeQuery);
   const [project, setProject] = useState<ProjectResponse | null>(null);
-  useEffect(() => {
-    document.title = project ? `${project.name} · gitdash` : "gitdash";
-    return () => { document.title = "gitdash"; };
-  }, [project?.name]);
-  const [projectState, setProjectState] = useState<LoadState>("idle");
-  const [projectError, setProjectError] = useState<string | null>(null);
   const [loadedRequest, setLoadedRequest] = useState<{ path: string; range: string } | null>(null);
+  const isCurrentProject = loadedRequest?.path === urlState.path;
+  const projectName = isCurrentProject ? project?.name : undefined;
+  useEffect(() => {
+    document.title = projectName === undefined ? "gitdash" : `${projectName} · gitdash`;
+    return () => { document.title = "gitdash"; };
+  }, [projectName]);
+  const [projectLoading, setProjectLoading] = useState(false);
+  const [projectError, setProjectError] = useState<{ path: string | null; range: string; message: string } | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   // Branch rows filter and page their row-level histories locally. Keep their
   // initial project snapshot at the compact current range; Activity still
   // requests the selected range because it consumes the global event history.
   // Files need the selected range only when restoring a commit from the URL.
   const projectFetchRange = projectRequestRange(urlState);
+  const panelReady = canDisplayProject(urlState, loadedRequest);
+  const requestError = projectError?.path === urlState.path && projectError.range === projectFetchRange ? projectError.message : null;
   const invalidUrlKey = urlState.invalidParams.join(",");
   const retryProject = () => setReloadToken((value) => value + 1);
   const { laneQuery, laneFilter, laneOrder, laneAuthorFilter, laneUpstreamFilter, laneAgentFilter, activityQuery, activityFilter, activityOrder } = urlState;
@@ -1046,7 +1050,7 @@ export default function ProjectControl() {
   const setLaneOrder = (value: LaneOrder) => updateUrl({ laneOrder: value === "name" ? null : value });
   const setActivityQuery = (value: string) => updateUrl({ activityQuery: value }, "replace");
   const setActivityOrder = (value: ActivityOrder) => updateUrl({ activityOrder: value === "newest" ? null : value });
-  const gitDetail = project && canDisplayProject(urlState, loadedRequest) ? resolveGitDetail(urlState, project.worktrees) : null;
+  const gitDetail = project && panelReady ? resolveGitDetail(urlState, project.worktrees) : null;
   const gitPath = gitDetail === null ? null : gitDetail.path;
   const [copied, setCopied] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -1097,12 +1101,13 @@ export default function ProjectControl() {
     if (invalidUrlKey) return;
     if (!urlState.path) {
       setProject(null);
-      setProjectState("error");
-      setProjectError("プロジェクトが指定されていません。一覧からプロジェクトを選択してください。");
+      setLoadedRequest(null);
+      setProjectLoading(false);
+      setProjectError({ path: urlState.path, range: projectFetchRange, message: "プロジェクトが指定されていません。一覧からプロジェクトを選択してください。" });
       return;
     }
     const controller = new AbortController();
-    setProjectState("loading");
+    setProjectLoading(true);
     setProjectError(null);
     const projectPath = urlState.path;
     const timer = window.setTimeout(() => {
@@ -1116,10 +1121,14 @@ export default function ProjectControl() {
           if (controller.signal.aborted) return;
           setProject(reports.reduce(mergeProjectAgentEvent, value));
           setLoadedRequest({ path: projectPath, range: projectFetchRange });
-          setProjectState("ready");
         })
-        .catch((reason: unknown) => { if (controller.signal.aborted) return; setProjectState("error"); setProjectError(reason instanceof TypeError ? "サーバーとの通信を確認してから再試行してください。" : reason instanceof Error ? reason.message : "情報の取得に失敗しました。"); })
+        .catch((reason: unknown) => {
+          if (controller.signal.aborted) return;
+          const message = reason instanceof TypeError ? "サーバーとの通信を確認してから再試行してください。" : reason instanceof Error ? reason.message : "情報の取得に失敗しました。";
+          setProjectError({ path: projectPath, range: projectFetchRange, message });
+        })
         .finally(() => {
+          if (!controller.signal.aborted) setProjectLoading(false);
           controller.signal.removeEventListener("abort", unsubscribe);
           unsubscribe();
         });
@@ -1231,23 +1240,33 @@ export default function ProjectControl() {
     </main>;
   }
 
-  if (!project || !canDisplayProject(urlState, loadedRequest)) {
+  const projectRequestStatus = requestError !== null
+    ? <div className="control-state control-error" role="alert"><strong>プロジェクト情報を取得できませんでした。</strong><span>{requestError}</span>{urlState.path && <button className="subtle-button" type="button" onClick={retryProject}>再試行</button>}</div>
+    : <div className="control-state" role="status">プロジェクトを読み込み中…</div>;
+
+  if (!project || !isCurrentProject) {
     return (
       <main className="control-shell" id="main-content" tabIndex={-1}>
         <header className="control-topbar"><Link className="back-link" href={homeHref}>← プロジェクト一覧</Link><span className="connection-state"><span className={`connection-dot${connected ? " is-on" : ""}`} aria-hidden="true" />{connected ? "ライブ更新" : "再接続中"}</span></header>
-        {projectState === "error" ? <div className="control-state control-error" role="alert"><strong>プロジェクト情報を取得できませんでした。</strong><span>{projectError}</span>{urlState.path && <button className="subtle-button" type="button" onClick={retryProject}>再試行</button>}</div> : <div className="control-state" role="status">プロジェクトを読み込み中…</div>}
+        {projectRequestStatus}
       </main>
     );
   }
+
+  const selectTab = (tab: ControlTab) => {
+    if (tab === urlState.tab) return;
+    updateUrl({ tab });
+  };
+  const hasSelection = panelReady && (selectedEvent !== null || Boolean(selectedLane));
 
   return (
     <main className="control-shell" id="main-content" tabIndex={-1}>
       <header className="control-topbar">
         <Link className="back-link" href={homeHref}>← プロジェクト一覧</Link>
-        <div className="control-status"><span className={`connection-dot${connected ? " is-on" : ""}`} aria-hidden="true" />{connected ? "ライブ更新" : "再接続中"}{(projectState === "loading" || project?.snapshot?.status === "refreshing") && " · 情報を更新中"}<ProjectSnapshotFreshness snapshot={project?.snapshot} /></div>
+        <div className="control-status"><span className={`connection-dot${connected ? " is-on" : ""}`} aria-hidden="true" />{connected ? "ライブ更新" : "再接続中"}{((panelReady && projectLoading) || project.snapshot?.status === "refreshing") && " · 情報を更新中"}<ProjectSnapshotFreshness snapshot={project.snapshot} /></div>
         <div className="control-topbar-tools"><ProjectSwitcher currentPath={project.main_path} homeQuery={homeQuery} /><ThemeControl /><ShortcutHelp /><RescanControl scanning={scanning} /></div>
       </header>
-      {projectState === "error" && <div className="project-refresh-error" role="alert"><span>最新情報を取得できませんでした。前回取得した内容を表示しています。</span><button className="subtle-button" type="button" onClick={retryProject}>再試行</button></div>}
+      {panelReady && requestError !== null && <div className="project-refresh-error" role="alert"><span>最新情報を取得できませんでした。前回取得した内容を表示しています。</span><button className="subtle-button" type="button" onClick={retryProject}>再試行</button></div>}
       <section className="control-hero" aria-labelledby="project-title">
         <div className="control-hero-main"><div className="project-identity"><h1 id="project-title">{project.name}</h1><span className="project-baseline">既定 <strong>{project.default_branch ?? "未取得"}</strong></span><span className="project-lane-count">{project.lanes.length} 作業レーン</span><span className="project-url-control"><button aria-describedby={projectUrlCopyState !== "idle" ? "project-url-copy-feedback" : undefined} className="subtle-button project-url-copy" type="button" onClick={copyCurrentProjectUrl}>{projectUrlCopyState === "success" ? "URLをコピーしました" : "この画面のURLをコピー"}</button><span aria-live="polite" className="project-url-feedback" id="project-url-copy-feedback" role={projectUrlCopyState === "error" ? "alert" : projectUrlCopyState === "success" ? "status" : undefined}>{projectUrlCopyState === "success" ? "現在のプロジェクト画面URLをコピーしました。" : projectUrlCopyState === "error" ? "URLをコピーできませんでした。ブラウザのクリップボード機能を利用できません。" : "\u00a0"}</span></span></div><details className="project-context"><summary>プロジェクトの概要・集計</summary><p className="control-description">{project.description || "説明なし"}</p><div className="control-identifiers"><code title={project.remote ?? undefined}>{project.remote ?? "リモート未取得"}</code><span>既定 <strong>{project.default_branch ?? "未取得"}</strong></span><code title={project.main_path}>{project.main_path}</code></div><div className="control-latest-git" aria-label="Git最終イベント"><span className="eyebrow">最新コミット</span>{project.latest_event ? <><strong>{project.latest_event.subject || "(no subject)"}</strong><time dateTime={project.latest_event.occurred_at ?? undefined}>{relativeTime(project.latest_event.occurred_at)} · {exactDate(project.latest_event.occurred_at)}</time><span>Git · コミット · {shortHash(project.latest_event.commit_hash)}</span></> : <span>Git · 最終イベント 未取得</span>}</div>
         <div className="control-metrics" aria-label="プロジェクト集計"><div><strong>{agentCount(project, "waiting_for_user")}</strong><span>入力待ち</span></div><div><strong>{agentCount(project, "blocked")}</strong><span>問題あり</span></div><div><strong>{agentCount(project, "active")}</strong><span>実行中</span></div><div><strong>{agentCount(project, "review_required")}</strong><span>レビュー待ち</span></div><div><strong>{agentCount(project, "merge_ready")}</strong><span title="agentによる準備完了の報告です。実際のマージ可否を保証しません。">マージ準備完了</span></div><div><strong>{project.lanes.length}</strong><span>Gitレーン</span></div></div></details></div>
@@ -1258,22 +1277,24 @@ export default function ProjectControl() {
           const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : null;
           if (next === null) return;
           event.preventDefault();
-          updateUrl({ tab: tabs[next].id });
+          selectTab(tabs[next].id);
           document.getElementById(`project-tab-${tabs[next].id}`)?.focus();
-        }} onClick={() => updateUrl({ tab: tab.id })}><span>{tab.label}</span></button>)}
+        }} onClick={() => selectTab(tab.id)}><span>{tab.label}</span></button>)}
       </nav>
-      <div style={paneStyle("--detail-width", detailWidth)} className={`control-layout${selectedEvent || selectedLane ? " has-selection" : ""}`}>
+      <div style={paneStyle("--detail-width", detailWidth)} className={`control-layout${hasSelection ? " has-selection" : ""}`}>
         <section className="control-main" role="tabpanel" id={`project-panel-${urlState.tab}`} aria-labelledby={`project-tab-${urlState.tab}`} tabIndex={0}>
-          {urlState.tab === "flow" && <><BranchTimeline onOpenGit={openGit} onRangeChange={(range) => updateUrl({ range, at: 100 })} onSelect={selectEvent} onSelectLane={selectLane} onShowMergedChange={setShowMerged} onTimelineChange={(value) => updateUrl({ at: value }, "replace")} project={project} range={urlState.range} renderSections={(notes) => <BranchFlowSections key={project.main_path} project={project} section={urlState.flowSection} onSectionChange={(flowSection) => updateUrl({ flowSection })} relationRef={urlState.relationRef} selectedLane={selectedLane} selectedRowId={urlState.branchRow} onSelect={selectEvent}>{notes}</BranchFlowSections>} selectedKey={selectedHash} selectedLane={selectedLane} selectedRowId={urlState.branchRow} showMerged={urlState.merged} timeline={urlState.at} /></>}
-          {urlState.tab === "lanes" && <><WorktreeOverlaps path={project.main_path} agentTasks={project.agent_tasks} onOpenWorktree={openWorktreeGit} /><WorkLanes authorFilter={laneAuthorFilter} onAuthorFilter={(value) => updateUrl({ laneAuthorFilter: value })} upstreamFilter={laneUpstreamFilter} onUpstreamFilter={(value) => updateUrl({ laneUpstreamFilter: value === "all" ? null : value })} agentFilter={laneAgentFilter} onAgentFilter={(value) => updateUrl({ laneAgentFilter: value === "all" ? null : value })} onResetFilters={() => updateUrl({ laneQuery: null, laneFilter: null, laneAuthorFilter: null, laneUpstreamFilter: null, laneAgentFilter: null })} searchQuery={laneQuery} onSearch={setLaneQuery} filter={laneFilter} onFilter={setLaneFilter} order={laneOrder} onOrder={setLaneOrder} onOpenGit={openGit} onSelectLane={selectLane} onShowMergedChange={setShowMerged} project={project} selectedLane={selectedLane} showMerged={urlState.merged} /></>}
-          {urlState.tab === "activity" && <><div className="activity-toolbar-spacer" /> <ActivityView searchQuery={activityQuery} onSearch={setActivityQuery} order={activityOrder} onOrder={setActivityOrder} filter={activityFilter} onFilter={(filter) => updateUrl({ activityFilter: filter === "all" ? null : filter, event: null })} onSelect={selectEvent} project={project} /></>}
-          {urlState.tab === "files" && <section className="info-section" aria-labelledby="project-files-title"><div className="section-heading-row"><div><h3 id="project-files-title">ファイルを調べる</h3><p className="section-copy">指定した版の内容や変更元を確認し、無視ルール・改行・Git属性の扱いを調べられます。</p></div></div><ConflictInspector key={`conflicts:${project.main_path}`} path={project.main_path} /><TreeSizes key={`sizes:${project.main_path}`} path={project.main_path} /><ContentSearch key={`content:${project.main_path}`} path={project.main_path} /><RepositoryFiles key={`files:${project.main_path}`} path={project.main_path} remote={project.remote} /><IgnoreInspector key={`ignore:${project.main_path}`} path={project.main_path} /><FileAttributes key={`attributes:${project.main_path}`} path={project.main_path} /></section>}
-          {urlState.tab === "info" && <ProjectInfo project={project} onOpenGit={openGit} onSelectLane={selectLane} />}
+          {panelReady ? <>
+            {urlState.tab === "flow" && <><BranchTimeline onOpenGit={openGit} onRangeChange={(range) => updateUrl({ range, at: 100 })} onSelect={selectEvent} onSelectLane={selectLane} onShowMergedChange={setShowMerged} onTimelineChange={(value) => updateUrl({ at: value }, "replace")} project={project} range={urlState.range} renderSections={(notes) => <BranchFlowSections key={project.main_path} project={project} section={urlState.flowSection} onSectionChange={(flowSection) => updateUrl({ flowSection })} relationRef={urlState.relationRef} selectedLane={selectedLane} selectedRowId={urlState.branchRow} onSelect={selectEvent}>{notes}</BranchFlowSections>} selectedKey={selectedHash} selectedLane={selectedLane} selectedRowId={urlState.branchRow} showMerged={urlState.merged} timeline={urlState.at} /></>}
+            {urlState.tab === "lanes" && <><WorktreeOverlaps path={project.main_path} agentTasks={project.agent_tasks} onOpenWorktree={openWorktreeGit} /><WorkLanes authorFilter={laneAuthorFilter} onAuthorFilter={(value) => updateUrl({ laneAuthorFilter: value })} upstreamFilter={laneUpstreamFilter} onUpstreamFilter={(value) => updateUrl({ laneUpstreamFilter: value === "all" ? null : value })} agentFilter={laneAgentFilter} onAgentFilter={(value) => updateUrl({ laneAgentFilter: value === "all" ? null : value })} onResetFilters={() => updateUrl({ laneQuery: null, laneFilter: null, laneAuthorFilter: null, laneUpstreamFilter: null, laneAgentFilter: null })} searchQuery={laneQuery} onSearch={setLaneQuery} filter={laneFilter} onFilter={setLaneFilter} order={laneOrder} onOrder={setLaneOrder} onOpenGit={openGit} onSelectLane={selectLane} onShowMergedChange={setShowMerged} project={project} selectedLane={selectedLane} showMerged={urlState.merged} /></>}
+            {urlState.tab === "activity" && <><div className="activity-toolbar-spacer" /> <ActivityView searchQuery={activityQuery} onSearch={setActivityQuery} order={activityOrder} onOrder={setActivityOrder} filter={activityFilter} onFilter={(filter) => updateUrl({ activityFilter: filter === "all" ? null : filter, event: null })} onSelect={selectEvent} project={project} /></>}
+            {urlState.tab === "files" && <section className="info-section" aria-labelledby="project-files-title"><div className="section-heading-row"><div><h3 id="project-files-title">ファイルを調べる</h3><p className="section-copy">指定した版の内容や変更元を確認し、無視ルール・改行・Git属性の扱いを調べられます。</p></div></div><ConflictInspector key={`conflicts:${project.main_path}`} path={project.main_path} /><TreeSizes key={`sizes:${project.main_path}`} path={project.main_path} /><ContentSearch key={`content:${project.main_path}`} path={project.main_path} /><RepositoryFiles key={`files:${project.main_path}`} path={project.main_path} remote={project.remote} /><IgnoreInspector key={`ignore:${project.main_path}`} path={project.main_path} /><FileAttributes key={`attributes:${project.main_path}`} path={project.main_path} /></section>}
+            {urlState.tab === "info" && <ProjectInfo project={project} onOpenGit={openGit} onSelectLane={selectLane} />}
+          </> : projectRequestStatus}
         </section>
-        {(selectedEvent || selectedLane) && <PaneSeparator width={detailWidth} onChange={setDetailWidth} minimum={320} label="選択詳細の幅" />}
-        {(selectedEvent || selectedLane) && <SelectionPane onClose={closeSelection} onOpenGit={openGit} project={project} selectedEvent={selectedEvent} selectedHash={selectedHash} selectedLane={selectedLane} />}
+        {hasSelection && <PaneSeparator width={detailWidth} onChange={setDetailWidth} minimum={320} label="選択詳細の幅" />}
+        {hasSelection && <SelectionPane onClose={closeSelection} onOpenGit={openGit} project={project} selectedEvent={selectedEvent} selectedHash={selectedHash} selectedLane={selectedLane} />}
       </div>
-      <GitGuide key={project.main_path} path={project.main_path} />
+      {panelReady && <GitGuide key={project.main_path} path={project.main_path} />}
       {gitDetail && (legacyRepo
         ? <LegacyGitModal repos={repos} onOpenWorktree={openWorktreeGit} copied={copied} copyError={copyError} onClose={closeGit} onCopy={copy} onCopyUrl={copyCurrentProjectUrl} onTabChange={(gitTab) => updateUrl({ gitTab }, "replace")} repo={legacyRepo} tab={gitDetail.tab} urlCopyState={projectUrlCopyState} />
         : <LegacyUnavailableModal onClose={closeGit} />)}

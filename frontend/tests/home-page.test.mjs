@@ -5,6 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { FAVORITES_STORAGE_KEY } from "../app/home-overview.mjs";
 import { parseProjectUrl } from "../app/project-flow.mjs";
 
 const source = new URL("../app/page.tsx", import.meta.url);
@@ -13,13 +14,16 @@ const code = ts.transpileModule(readFileSync(source, "utf8"), {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function home(search = "", onAgentCountButton) {
+function home(search = "", onAgentCountButton, { favorites = [], onElement } = {}) {
   let stream;
   let cursor;
   let effects;
+  let effectCursor;
+  let stateChanged;
   const states = [];
+  const effectDeps = [];
   const exports = {};
-  const localStorage = { getItem: () => null, setItem() {} };
+  const localStorage = { getItem: (key) => key === FAVORITES_STORAGE_KEY ? JSON.stringify(favorites) : null, setItem() {} };
   runInNewContext(code, {
     exports, URLSearchParams, localStorage, document: {},
     window: { localStorage, location: { search }, addEventListener() {}, removeEventListener() {} },
@@ -27,20 +31,36 @@ function home(search = "", onAgentCountButton) {
       if (name === "./repo-stream") return { useRepoStream: () => stream, useProjectsLiveUpdates() {} };
       if (name === "react") return {
         useMemo: (calculate) => calculate(),
-        useEffect: (effect) => effects.push(effect),
+        useEffect(effect, deps) {
+          const index = effectCursor++;
+          const previous = effectDeps[index];
+          if (previous && deps.every((value, i) => Object.is(value, previous[i]))) return;
+          effectDeps[index] = deps;
+          effects.push(effect);
+        },
         useId: () => "agent-list",
         useRef: (current) => ({ current }),
         useState(initial) {
           const index = cursor++;
           if (!(index in states)) states[index] = initial;
-          return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
+          return [states[index], (next) => {
+            const value = typeof next === "function" ? next(states[index]) : next;
+            if (Object.is(states[index], value)) return;
+            stateChanged = true;
+            states[index] = value;
+          }];
         },
       };
       if (name === "react/jsx-runtime") {
         const runtime = require(name);
         return {
           ...runtime,
+          jsx(type, props, key) {
+            onElement?.(type, props);
+            return runtime.jsx(type, props, key);
+          },
           jsxs(type, props, key) {
+            onElement?.(type, props);
             if (type === "button" && props["aria-controls"] === "agent-list") onAgentCountButton?.(key, props.onClick);
             return runtime.jsxs(type, props, key);
           },
@@ -55,12 +75,16 @@ function home(search = "", onAgentCountButton) {
   });
   return (snapshot) => {
     stream = { repos: new Map(), projectsCachedAt: null, fetching: null, ...snapshot };
-    cursor = 0;
-    effects = [];
-    exports.default();
-    effects.forEach((effect) => effect());
-    cursor = 0;
-    return renderToStaticMarkup(exports.default());
+    for (let attempt = 0; attempt < 10; attempt++) {
+      cursor = 0;
+      effectCursor = 0;
+      effects = [];
+      stateChanged = false;
+      const page = exports.default();
+      effects.forEach((effect) => effect());
+      if (!stateChanged) return renderToStaticMarkup(page);
+    }
+    assert.fail("Home continued to update state after rendering");
   };
 }
 
@@ -70,6 +94,59 @@ const project = (id, failures) => ({
   worktree_count: 0,
   git_status_available: true, git_status_failed: failures,
   next_lane: null, next_lane_id: null,
+});
+
+test("Home keeps card order during interaction and applies the latest pending order once", () => {
+  let focusAlpha;
+  let blurAlpha;
+  let applyOrder;
+  const render = home("", undefined, {
+    onElement(type, props) {
+      if (type === "article" && props["aria-label"] === "alpha") {
+        focusAlpha = props.onFocusCapture;
+        blurAlpha = props.onBlurCapture;
+      }
+      if (type === "button" && props.children === "並び順を更新") applyOrder = props.onClick;
+    },
+  });
+  const alpha = project("/alpha", 0);
+  const beta = project("/beta", 0);
+  const gamma = project("/gamma", 0);
+  const snapshot = (projects) => render({ projectSummaries: projects, projectsLoading: false, projectsError: null });
+  const order = (html) => [...html.matchAll(/<article[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
+
+  assert.deepEqual(order(snapshot([alpha, beta, gamma])), ["alpha", "beta", "gamma"]);
+  focusAlpha();
+  const updatedBeta = { ...beta, latest_observed_at: 1 };
+  const pending = snapshot([alpha, updatedBeta, gamma]);
+  assert.match(pending, /優先度の並び順に更新があります/);
+  assert.deepEqual(order(pending), ["alpha", "beta", "gamma"]);
+
+  blurAlpha({ currentTarget: { contains: () => false }, relatedTarget: null });
+  const latestProjects = [alpha, updatedBeta, { ...gamma, latest_observed_at: 2 }];
+  assert.deepEqual(order(snapshot(latestProjects)), ["alpha", "beta", "gamma"]);
+  applyOrder();
+  const applied = snapshot(latestProjects);
+  assert.deepEqual(order(applied), ["gamma", "beta", "alpha"]);
+  assert.doesNotMatch(applied, /優先度の並び順に更新があります/);
+});
+
+test("Home counts Git filters within the current search, favorites and agent state", () => {
+  const dirty = (id, counts) => ({ ...project(id, 0), agent_priority_counts: { active: counts } });
+  const ahead = { ...dirty("/alpha-ahead", 1), git: { ...project("/alpha-ahead", 0).git, dirty: 0, ahead: 1 } };
+  const alpha = dirty("/alpha-dirty", 1);
+  const wrongAgent = dirty("/alpha-inactive", 0);
+  const wrongSearch = dirty("/beta", 1);
+  const snapshot = {
+    projectSummaries: [alpha, ahead, wrongAgent, wrongSearch, dirty("/alpha-unstarred", 1)],
+    projectsLoading: false, projectsError: null,
+  };
+  const options = { favorites: [alpha.id, ahead.id, wrongAgent.id, wrongSearch.id] };
+  const html = home("?q=alpha&favorites=1&agent=active&git=ahead", undefined, options)(snapshot);
+  assert.match(html, /aria-pressed="false">変更あり<span class="filter-count">1<\/span>/);
+  assert.match(html, /aria-pressed="true">未push<span class="filter-count">1<\/span>/);
+  assert.match(html, /1 \/ 5 プロジェクトを表示中/);
+  assert.match(html, /<article[^>]*aria-label="alpha-ahead"/);
 });
 
 test("Git next-check links use lane IDs and omit selection when the ID is null", () => {
@@ -218,8 +295,10 @@ test("Home counts dormant projects within the current search and Git filter", ()
   const shown = home("?q=alpha&git=behind")(snapshot);
   const hidden = home("?q=alpha&git=behind&hideDormant=1")(snapshot);
   assert.match(shown, /休眠プロジェクトを隠す<span class="filter-count">1件<\/span>/);
+  assert.match(shown, /未pull<span class="filter-count">2<\/span>/);
   assert.match(shown, /2 \/ 4 プロジェクトを表示中/);
   assert.match(hidden, /休眠プロジェクトを隠す<span class="filter-count">1件を非表示<\/span>/);
+  assert.match(hidden, /未pull<span class="filter-count">1<\/span>/);
   assert.match(hidden, /1 \/ 4 プロジェクトを表示中/);
   assert.match(hidden, /<article[^>]*aria-label="alpha-active"/);
 });

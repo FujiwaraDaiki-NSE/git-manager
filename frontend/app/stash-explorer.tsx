@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type SyntheticEvent } from "react";
+import { flushSync } from "react-dom";
 import CopyButton from "./copy-button";
 import CommitFiles from "./commit-files";
 import CommitCompare from "./commit-compare";
@@ -453,16 +454,19 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   const [headParent, setHeadParent] = useState<string | null>(null);
   const [inventory, setInventory] = useState<StashInventory | null>(null);
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
+  const [inspectionHash, setInspectionHash] = useState<string | null>(null);
   const [worktreePath, setWorktreePath] = useState<string | null>(null);
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
-  const [detail, setDetail] = useState<StashDetail | null>(null);
+  const [loadedDetail, setDetail] = useState<StashDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState("");
   const inventoryAttemptRef = useRef<string | null>(null);
   const inventoryControllerRef = useRef<AbortController | null>(null);
   const detailControllerRef = useRef<AbortController | null>(null);
+  const detailHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const rowActionId = useId();
 
   const loadInventory = useCallback(async (force = false) => {
     if (!force && inventoryAttemptRef.current === path) return;
@@ -499,6 +503,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
     setInventory(null);
     setHeadParent(null);
     setSelectedHash(null);
+    setInspectionHash(null);
     setWorktreePath(null);
     setInventoryError(null);
     setDetail(null);
@@ -560,6 +565,9 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   );
   const visibleStashes = useMemo(() => sortStashes(filteredStashes, order), [filteredStashes, order]);
   const navigation = useMemo(() => adjacentStashes(visibleStashes, selectedHash), [selectedHash, visibleStashes]);
+  const inventoryEmpty = inventory?.stashes.length === 0;
+  const selectedStash = inventory?.stashes.find(({ hash }) => hash === selectedHash);
+  const detail = loadedDetail?.hash === selectedHash ? loadedDetail : null;
   const detailCommand = detail ? stashCommand(path, detail.command) : null;
   const worktrees = useMemo(() => {
     const commonDir = repos.get(path)?.common_dir;
@@ -606,15 +614,32 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
     setOpen(event.currentTarget.open);
   };
 
+  const inspectStash = (hash: string) => {
+    flushSync(() => {
+      setSelectedHash(hash);
+      setInspectionHash(hash);
+    });
+    detailHeadingRef.current?.focus();
+  };
+
+  const returnToStashRow = () => {
+    document.getElementById(`${rowActionId}-${inspectionHash}`)?.focus();
+    setInspectionHash(null);
+  };
+
   return (
     <details className="stash-explorer" onToggle={onToggle}>
       <summary>stashを調べる <span>一覧・検索・差分</span></summary>
       <div className="stash-explorer-body">
         <div className="stash-explorer-heading">
-          <div>
-            <h3>退避した変更を読み取り専用で確認</h3>
-            <p>stashの適用・削除は行わず、保存された変更と未追跡ファイルを分けて表示します。</p>
-          </div>
+          {inventoryEmpty && inventoryError === null ? (
+            <h3 role="status">一時退避した変更はありません</h3>
+          ) : (
+            <div>
+              <h3>退避した変更を読み取り専用で確認</h3>
+              <p>stashの適用・削除は行わず、保存された変更と未追跡ファイルを分けて表示します。</p>
+            </div>
+          )}
           <button className="stash-explorer-refresh" type="button" onClick={() => void loadInventory(true)} disabled={inventoryLoading}>
             {inventoryLoading ? "読み込み中…" : "一覧を更新"}
           </button>
@@ -628,12 +653,12 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
           </div>
         )}
 
-        {inventory && (
+        {inventory && !inventoryEmpty && (
           <>
             <div className="stash-explorer-tools" role="group" aria-label="stash一覧の絞り込みと操作">
               <label>
-                <span>subject・hashを検索</span>
-                <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="stash subject または hash" aria-label="stashのsubjectまたはhashを検索" />
+                <span>件名・SHA・stash番号</span>
+                <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="例: stash@{1}" />
               </label>
               <label>
                 <span>開始日（ローカル）</span>
@@ -674,9 +699,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
 
             {dateRangeError && <p className="stash-explorer-date-error" id="stash-explorer-date-error" role="alert">{dateRangeError}</p>}
 
-            {inventory.stashes.length === 0 ? (
-              <p className="stash-explorer-empty">stashはありません。</p>
-            ) : visibleStashes.length === 0 ? (
+            {visibleStashes.length === 0 ? (
               <p className="stash-explorer-empty">{dateRangeError ? "日付範囲が無効なため、stashを表示できません。" : "条件に一致するstashはありません。"}</p>
             ) : (
               <div className="stash-explorer-table-wrap">
@@ -694,7 +717,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                         </td>
                         <td><time dateTime={stash.date}>{exactDate(stash.date)}</time></td>
                         <td><code title={stash.hash}>{shortHash(stash.hash)}</code><CopyButton value={stash.hash} label="stash hashをコピー" /></td>
-                        <td><button className="stash-explorer-row-action" type="button" onClick={() => setSelectedHash(stash.hash)} aria-label={`${stash.subject || "subject未取得"}のstashを調べる`}>調べる</button></td>
+                        <td><button id={`${rowActionId}-${stash.hash}`} className="stash-explorer-row-action" type="button" onClick={() => inspectStash(stash.hash)} aria-label={`${stash.subject || "subject未取得"}のstashを調べる`}>調べる</button></td>
                       </tr>
                     ))}
                   </tbody>
@@ -706,125 +729,132 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
               <button type="button" className="subtle-button" onClick={() => navigation.previous && setSelectedHash(navigation.previous.hash)} disabled={navigation.previous === null} aria-label="前の表示中stashを選択">← 前のstash</button>
               <button type="button" className="subtle-button" onClick={() => navigation.next && setSelectedHash(navigation.next.hash)} disabled={navigation.next === null} aria-label="次の表示中stashを選択">次のstash →</button>
             </div>
-            {inventory.stashes.length > 0 && <StashSavedPathSearch key={`path-search:${path}`} path={path} stashes={inventory.stashes} onSelect={setSelectedHash} />}
+            <StashSavedPathSearch key={`path-search:${path}`} path={path} stashes={inventory.stashes} onSelect={setSelectedHash} />
             {inventory.stashes.length > 1 && <StashPairComparison key={path} path={path} stashes={inventory.stashes} />}
           </>
         )}
 
-        {detailLoading && <p className="stash-explorer-state" role="status">選択したstashを読み込んでいます…</p>}
-        {detailError && <p className="stash-explorer-error" role="alert">{detailError}</p>}
-        {detail && (
+        {selectedStash && (
           <section className="stash-explorer-detail" aria-labelledby="stash-explorer-detail-title">
             <div className="stash-explorer-detail-heading">
               <div>
-                <h3 id="stash-explorer-detail-title">{detail.subject || "subject未取得"}</h3>
-                <p><span>{detail.selector}</span><time dateTime={detail.date}>{exactDate(detail.date)}</time></p>
+                <h3 id="stash-explorer-detail-title" ref={detailHeadingRef} tabIndex={-1}>{selectedStash.subject || "subject未取得"}</h3>
+                <p><span>{detail === null ? selectedStash.selector : detail.selector}</span><time dateTime={selectedStash.date}>{exactDate(selectedStash.date)}</time></p>
               </div>
               <div className="stash-explorer-detail-actions">
-                <div className="stash-explorer-detail-hash"><code>{detail.hash}</code><CopyButton value={detail.hash} label="stash hashをコピー" /></div>
-                <CopyButton value={stashInvestigationMarkdown(detail, path)} label="選択したstashの調査レポートをコピー" />
+                <div className="stash-explorer-detail-hash"><code>{selectedStash.hash}</code><CopyButton value={selectedStash.hash} label="stash hashをコピー" /></div>
+                {inspectionHash !== null && visibleStashes.some(({ hash }) => hash === inspectionHash) && (
+                  <button className="stash-explorer-row-action" type="button" onClick={returnToStashRow}>一覧の元の行に戻る</button>
+                )}
+                {detail && <CopyButton value={stashInvestigationMarkdown(detail, path)} label="選択したstashの調査レポートをコピー" />}
               </div>
             </div>
-            <StashHeadWorktrees key={`${detail.hash}:head-worktrees`} headParent={detail.head_parent} worktrees={projectWorktrees} />
-            <section className="stash-explorer-part" aria-labelledby="stash-containment-title">
-              <div className="stash-explorer-part-heading">
-                <h4 id="stash-containment-title">退避元を含むブランチ</h4>
-              </div>
-              <CommitContainment key={detail.hash} path={path} initialRevision={detail.head_parent} />
-            </section>
-            <section className="stash-explorer-part" aria-labelledby="stash-worktree-overlap-title">
-              <div className="stash-explorer-part-heading">
-                <h4 id="stash-worktree-overlap-title">同じパスの未コミット変更</h4>
-              </div>
-              <div className="stash-explorer-tools">
-                <label>
-                  <span>適用先worktree</span>
-                  <select value={worktreePath === null ? "" : worktreePath} onChange={(event) => setWorktreePath(event.target.value === "" ? null : event.target.value)} disabled={worktrees.length === 0 && worktreePath === null}>
-                    <option value="">適用先を選択</option>
-                    {worktreePath !== null && !worktree && <option value={worktreePath}>{worktreePath}（未取得）</option>}
-                    {worktrees.map((repo) => (
-                      <option key={repo.path} value={repo.path}>
-                        {repo.branch && `${repo.branch} · `}{repo.path} · HEAD {repo.head ? shortHash(repo.head) : "未取得"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="stash-explorer-paths" role="status">
-                {worktreePath === null ? (
-                  worktrees.length === 0 && <p className="stash-explorer-state">同じリポジトリのworktree一覧は未取得です。</p>
-                ) : overlap === null ? (
-                  <p className="stash-explorer-state">適用先worktreeの未コミット変更は未取得です。</p>
-                ) : (
-                  <>
-                    {(!overlap.hasUnexpandedPaths || overlap.matches.length > 0) && (
-                      <p className="stash-explorer-state">{overlap.hasUnexpandedPaths ? "確認できた一致" : "一致"}{overlap.matches.length}件</p>
+            {detailLoading && <p className="stash-explorer-state" role="status">選択したstashを読み込んでいます…</p>}
+            {detailError && <p className="stash-explorer-error" role="alert">{detailError}</p>}
+            {detail && (
+              <>
+                <StashHeadWorktrees key={`${detail.hash}:head-worktrees`} headParent={detail.head_parent} worktrees={projectWorktrees} />
+                <section className="stash-explorer-part" aria-labelledby="stash-containment-title">
+                  <div className="stash-explorer-part-heading">
+                    <h4 id="stash-containment-title">退避元を含むブランチ</h4>
+                  </div>
+                  <CommitContainment key={detail.hash} path={path} initialRevision={detail.head_parent} />
+                </section>
+                <section className="stash-explorer-part" aria-labelledby="stash-worktree-overlap-title">
+                  <div className="stash-explorer-part-heading">
+                    <h4 id="stash-worktree-overlap-title">同じパスの未コミット変更</h4>
+                  </div>
+                  <div className="stash-explorer-tools">
+                    <label>
+                      <span>適用先worktree</span>
+                      <select value={worktreePath === null ? "" : worktreePath} onChange={(event) => setWorktreePath(event.target.value === "" ? null : event.target.value)} disabled={worktrees.length === 0 && worktreePath === null}>
+                        <option value="">適用先を選択</option>
+                        {worktreePath !== null && !worktree && <option value={worktreePath}>{worktreePath}（未取得）</option>}
+                        {worktrees.map((repo) => (
+                          <option key={repo.path} value={repo.path}>
+                            {repo.branch && `${repo.branch} · `}{repo.path} · HEAD {repo.head ? shortHash(repo.head) : "未取得"}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="stash-explorer-paths" role="status">
+                    {worktreePath === null ? (
+                      worktrees.length === 0 && <p className="stash-explorer-state">同じリポジトリのworktree一覧は未取得です。</p>
+                    ) : overlap === null ? (
+                      <p className="stash-explorer-state">適用先worktreeの未コミット変更は未取得です。</p>
+                    ) : (
+                      <>
+                        {(!overlap.hasUnexpandedPaths || overlap.matches.length > 0) && (
+                          <p className="stash-explorer-state">{overlap.hasUnexpandedPaths ? "確認できた一致" : "一致"}{overlap.matches.length}件</p>
+                        )}
+                        {overlap.hasUnexpandedPaths && <p className="stash-explorer-state">未追跡ディレクトリ配下の該当ファイルは個別の状態が未取得です。</p>}
+                        {overlap.matches.length > 0 && (
+                          <ul>{overlap.matches.map(({ path: file, statuses }) => (
+                            <li key={file}><code>{file}</code> · {statuses.map(fileStatusDescription).join(" / ")}</li>
+                          ))}</ul>
+                        )}
+                      </>
                     )}
-                    {overlap.hasUnexpandedPaths && <p className="stash-explorer-state">未追跡ディレクトリ配下の該当ファイルは個別の状態が未取得です。</p>}
-                    {overlap.matches.length > 0 && (
-                      <ul>{overlap.matches.map(({ path: file, statuses }) => (
-                        <li key={file}><code>{file}</code> · {statuses.map(fileStatusDescription).join(" / ")}</li>
-                      ))}</ul>
-                    )}
-                  </>
+                  </div>
+                </section>
+                {checkoutMissing && <p className="stash-explorer-state" role="status">適用先のチェックアウトが存在しません。</p>}
+                {!checkoutMissing && worktreePath !== null && detail.hash === selectedHash && (
+                  <section className="stash-explorer-part stash-explorer-committed-paths" aria-labelledby="stash-committed-paths-title">
+                    <div className="stash-explorer-part-heading">
+                      <h4 id="stash-committed-paths-title">退避後に適用先でもコミットされたパス</h4>
+                    </div>
+                    {worktreeHead && detail.head_parent ? (
+                      <>
+                        <p className="stash-explorer-state">退避元 <code title={detail.head_parent}>{shortHash(detail.head_parent)}</code> → 適用先HEAD <code title={worktreeHead}>{shortHash(worktreeHead)}</code>。競合するかどうかは適用時に決まります。</p>
+                        <StashCommittedPathResult
+                          key={JSON.stringify([worktreePath, detail.head_parent, worktreeHead])}
+                          path={worktreePath}
+                          base={detail.head_parent}
+                          head={worktreeHead}
+                          tracked={detail.tracked.files}
+                        />
+                        <CommitCompare
+                          key={JSON.stringify([detail.hash, worktreePath, worktreeHead])}
+                          path={worktreePath}
+                          laneComparison={{
+                            base: detail.head_parent,
+                            target: worktreeHead,
+                            baseLabel: detail.head_parent,
+                            directLabel: "退避時点から適用先HEADまでの差分",
+                            supportsMergeBase: false,
+                          }}
+                        />
+                      </>
+                    ) : <p className="stash-explorer-state" role="status">{detail.head_parent ? "適用先のHEAD" : worktreeHead ? "退避元のコミット" : "退避元のコミットと適用先のHEAD"}は未取得です。</p>}
+                  </section>
                 )}
-              </div>
-            </section>
-            {checkoutMissing && <p className="stash-explorer-state" role="status">適用先のチェックアウトが存在しません。</p>}
-            {!checkoutMissing && worktreePath !== null && detail.hash === selectedHash && (
-              <section className="stash-explorer-part stash-explorer-committed-paths" aria-labelledby="stash-committed-paths-title">
-                <div className="stash-explorer-part-heading">
-                  <h4 id="stash-committed-paths-title">退避後に適用先でもコミットされたパス</h4>
-                </div>
-                {worktreeHead && detail.head_parent ? (
-                  <>
-                    <p className="stash-explorer-state">退避元 <code title={detail.head_parent}>{shortHash(detail.head_parent)}</code> → 適用先HEAD <code title={worktreeHead}>{shortHash(worktreeHead)}</code>。競合するかどうかは適用時に決まります。</p>
-                    <StashCommittedPathResult
-                      key={JSON.stringify([worktreePath, detail.head_parent, worktreeHead])}
-                      path={worktreePath}
-                      base={detail.head_parent}
-                      head={worktreeHead}
-                      tracked={detail.tracked.files}
-                    />
-                    <CommitCompare
-                      key={JSON.stringify([detail.hash, worktreePath, worktreeHead])}
-                      path={worktreePath}
-                      laneComparison={{
-                        base: detail.head_parent,
-                        target: worktreeHead,
-                        baseLabel: detail.head_parent,
-                        directLabel: "退避時点から適用先HEADまでの差分",
-                        supportsMergeBase: false,
-                      }}
-                    />
-                  </>
-                ) : <p className="stash-explorer-state" role="status">{detail.head_parent ? "適用先のHEAD" : worktreeHead ? "退避元のコミット" : "退避元のコミットと適用先のHEAD"}は未取得です。</p>}
-              </section>
+                {detailCommand && (
+                  <div className="stash-explorer-command">
+                    <span>trackedを再現</span>
+                    <code>{detailCommand}</code>
+                    <CopyButton value={detailCommand} label="stash確認コマンドをコピー" />
+                  </div>
+                )}
+                <StashPartView hash={detail.hash} path={path} part={detail.tracked} kind="tracked" sourceRevision={null} />
+                <StashStagePathComparison key={`${detail.hash}:stage-paths`} path={path} detail={detail} />
+                {detail.head_parent && detail.index_parent && <CommitCompare key={`${detail.hash}:staged`} path={path} laneComparison={{
+                  base: detail.head_parent,
+                  target: detail.index_parent,
+                  baseLabel: detail.head_parent,
+                  directLabel: "HEAD → index（ステージ済み）",
+                  supportsMergeBase: false,
+                }} />}
+                {detail.index_parent && detail.hash && <CommitCompare key={`${detail.hash}:unstaged`} path={path} laneComparison={{
+                  base: detail.index_parent,
+                  target: detail.hash,
+                  baseLabel: detail.index_parent,
+                  directLabel: "index → 作業ツリー（未ステージ）",
+                  supportsMergeBase: false,
+                }} />}
+                <StashPartView key={`${detail.hash}:untracked`} hash={detail.hash} path={path} part={detail.untracked} kind="untracked" sourceRevision={detail.untracked_parent} />
+              </>
             )}
-            {detailCommand && (
-              <div className="stash-explorer-command">
-                <span>trackedを再現</span>
-                <code>{detailCommand}</code>
-                <CopyButton value={detailCommand} label="stash確認コマンドをコピー" />
-              </div>
-            )}
-            <StashPartView hash={detail.hash} path={path} part={detail.tracked} kind="tracked" sourceRevision={null} />
-            <StashStagePathComparison key={`${detail.hash}:stage-paths`} path={path} detail={detail} />
-            {detail.head_parent && detail.index_parent && <CommitCompare key={`${detail.hash}:staged`} path={path} laneComparison={{
-              base: detail.head_parent,
-              target: detail.index_parent,
-              baseLabel: detail.head_parent,
-              directLabel: "HEAD → index（ステージ済み）",
-              supportsMergeBase: false,
-            }} />}
-            {detail.index_parent && detail.hash && <CommitCompare key={`${detail.hash}:unstaged`} path={path} laneComparison={{
-              base: detail.index_parent,
-              target: detail.hash,
-              baseLabel: detail.index_parent,
-              directLabel: "index → 作業ツリー（未ステージ）",
-              supportsMergeBase: false,
-            }} />}
-            <StashPartView key={`${detail.hash}:untracked`} hash={detail.hash} path={path} part={detail.untracked} kind="untracked" sourceRevision={detail.untracked_parent} />
           </section>
         )}
       </div>

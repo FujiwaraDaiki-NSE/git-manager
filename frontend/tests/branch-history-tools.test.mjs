@@ -1,5 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+import * as branchCommits from "../app/branch-commits.mjs";
+import * as historyTools from "../app/branch-history-tools.mjs";
+import * as projectFlow from "../app/project-flow.mjs";
 import {
   commitHeader,
   encodeHistoryAuthor,
@@ -116,4 +124,97 @@ test("paginated commit detail uses fetched author and date only for the selected
   assert.deepEqual(commitHeader(event, detail), { subject: "Old change", author: "Aki", date: "2026-08-01T10:00:00Z" });
   assert.deepEqual(commitHeader(event, { ...detail, hash: "different" }), { subject: null, author: null, date: null });
   assert.deepEqual(commitHeader(event, null), { subject: null, author: null, date: null });
+});
+
+function renderHistoryExplorer(rows) {
+  const source = readFileSync(new URL("../app/branch-history-explorer.tsx", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const require = createRequire(import.meta.url);
+  const states = [];
+  let cursor = 0;
+  const modules = {
+    react: {
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in states)) states[index] = initial;
+        return [states[index], (value) => { states[index] = value; }];
+      },
+      useEffect() {},
+      useRef: (current) => ({ current }),
+      useMemo: (compute) => compute(),
+      useCallback: (callback) => callback,
+    },
+    "./branch-commits.mjs": branchCommits,
+    "./branch-history-tools.mjs": historyTools,
+    "./project-flow.mjs": projectFlow,
+    "./copy-button": { default: () => null },
+    "./investigation-presets-tools.mjs": {},
+  };
+  const exports = {};
+  runInNewContext(outputText, { exports, require: (id) => Object.hasOwn(modules, id) ? modules[id] : require(id) });
+  const project = { id: "project", main_path: "/repo", branch_rows: rows, branch_commits: [], events: [] };
+  function render() {
+    cursor = 0;
+    return exports.default({ project, onSelect() {} });
+  }
+  function select(tree, label) {
+    if (Array.isArray(tree)) return tree.map((child) => select(child, label)).find(Boolean);
+    if (tree?.type === "select" && tree.props["aria-label"] === label) return tree;
+    if (tree?.props) return select(tree.props.children, label);
+  }
+  return {
+    markup: () => renderToStaticMarkup(render()),
+    choose: (label, value) => select(render(), label).props.onChange({ target: { value } }),
+  };
+}
+
+function historyRow(id, name, tip, details) {
+  return {
+    id, name, remote_ref: null, locals: [], pull_requests: [], commit_indices: [],
+    tip_commits: [{ ...tip, parents: tip.isMerge ? ["first", "second"] : [] }],
+    history_heads: [tip.hash], history_available: true, commit_metadata_available: true,
+    ...details,
+  };
+}
+
+test("history options identify duplicate worktree and PR rows and retain the selected row's tip", () => {
+  const worktreeA = "/repo.worktree/verify/before-a";
+  const worktreeB = "/repo.worktree/verify/before-b";
+  const history = renderHistoryExplorer([
+    historyRow("wt-a", "detached HEAD", commits[0], { locals: [{ is_worktree: true, path: worktreeA }] }),
+    historyRow("wt-b", "detached HEAD", commits[1], { locals: [{ is_worktree: true, path: worktreeB }] }),
+    historyRow("pr-116", "feature", commits[0], { pull_requests: [{ number: 116 }] }),
+    historyRow("pr-117", "feature", commits[1], { pull_requests: [{ number: 117 }] }),
+    historyRow("remote", "feature", commits[0], { remote_ref: "origin/feature", pull_requests: [{ number: 118 }] }),
+  ]);
+  const html = history.markup();
+  assert.ok(html.includes(`<option value="wt-a">detached HEAD · ${worktreeA}</option>`));
+  assert.ok(html.includes(`<option value="wt-b">detached HEAD · ${worktreeB}</option>`));
+  assert.match(html, /<option value="pr-116">feature · PR #116<\/option>.*<option value="pr-117">feature · PR #117<\/option>/);
+  assert.match(html, /<option value="remote">feature · origin\/feature<\/option>/);
+  history.choose("履歴を調べるブランチ", "wt-b");
+  assert.match(history.markup(), /aria-label="選択中ブランチの先端"><span>先端<\/span><code[^>]*>def456/);
+});
+
+test("switching branches keeps the unavailable author selected until only that filter is cleared", () => {
+  const history = renderHistoryExplorer([
+    historyRow("before", "claude/agent-panel", { ...commits[0], author: "藤原 Daiki" }, {}),
+    historyRow("after", "main", commits[1], {}),
+  ]);
+  const branch = "履歴を調べるブランチ";
+  const author = "作成者で絞り込み";
+  history.choose(branch, "before");
+  history.choose(author, encodeHistoryAuthor("藤原 Daiki"));
+  history.choose("コミットの種類", "merge");
+  history.choose(branch, "after");
+  const unavailable = history.markup();
+  assert.match(unavailable, /selected="">藤原 Daiki（選択中・この取得範囲に該当なし）<\/option>/);
+  assert.match(unavailable, /表示 0 \/ 一致 0 \/ 取得済み 1件/);
+  history.choose(author, "");
+  const cleared = history.markup();
+  assert.match(cleared, /value="merge" selected="">マージ/);
+  assert.doesNotMatch(cleared, /この取得範囲に該当なし/);
+  assert.match(cleared, /表示 1 \/ 一致 1 \/ 取得済み 1件/);
 });

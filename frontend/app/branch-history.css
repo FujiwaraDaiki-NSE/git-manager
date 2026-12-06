@@ -17,13 +17,14 @@
 .branch-history-explorer-error { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--control-red) 32%, var(--control-border)); border-radius: 7px; background: var(--control-red-soft); color: var(--control-red); }
 .branch-history-explorer-note { padding: 9px 12px; border-left: 2px solid var(--control-amber); background: var(--control-amber-soft); color: var(--control-amber); }
 .branch-history-explorer-selector { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 12px; align-items: flex-end; margin-top: 14px; }
-.branch-history-explorer-selector label { display: grid; gap: 5px; color: var(--control-muted); font: 10px var(--control-mono); }
+.branch-history-explorer-selector label { display: grid; min-width: 0; gap: 5px; color: var(--control-muted); font: 10px var(--control-mono); }
 .branch-history-explorer-selector select { min-height: 36px; width: 100%; padding: 7px 9px; border: 1px solid var(--control-border); border-radius: 7px; background: var(--control-panel); color: var(--control-ink); font: 12px var(--control-sans); }
 .branch-history-explorer-tip { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-height: 36px; color: var(--control-muted); font: 10px var(--control-mono); }
 .branch-history-explorer-tip > span:first-child { color: var(--control-muted); }
 .branch-history-explorer-tip code { padding: 4px 6px; border: 1px solid var(--control-border); border-radius: 5px; background: var(--control-panel-soft); color: var(--control-ink); overflow-wrap: anywhere; }
 .branch-history-explorer-tools { margin-top: 14px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--control-panel-soft); }
 .branch-history-explorer-tools label { color: var(--control-muted); }
+.branch-history-author-note { display: none; }
 .branch-history-explorer-tools input, .branch-history-explorer-tools select { border-color: var(--control-border); background: var(--control-panel); color: var(--control-ink); }
 .branch-history-explorer-tools .copy-control { align-self: end; }
 .branch-history-explorer-tools .copy-button { min-height: 36px; }
@@ -52,6 +53,7 @@
   .branch-history-explorer-selector { grid-template-columns: 1fr; }
   .branch-history-explorer-tools { align-items: stretch; }
   .branch-history-explorer-tools label { flex: 1 1 160px; }
+  .branch-history-author-note { display: block; }
   .branch-history-explorer-tools .subtle-button { flex: 1 1 170px; }
   .branch-history-explorer-tools .copy-control { flex: 1 1 190px; }
   .branch-history-explorer-tools .copy-button { width: 100%; justify-content: center; }

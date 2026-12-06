@@ -108,7 +108,7 @@ export function selectPatchRows(lines, changedOnly) {
  *
  * @param {PatchSection[]} sections
  * @param {string} query
- * @param {{ changedOnly?: boolean, lineKind?: "all" | "addition" | "deletion", sectionIndexes?: number[], caseSensitive?: boolean, wholeWord?: boolean }} options
+ * @param {{ changedOnly?: boolean, lineKind?: "all" | "addition" | "deletion", sectionIndexes?: number[], caseSensitive?: boolean, wholeWord?: boolean }} options sectionIndexes lists the sections in display order.
  * @returns {PatchMatch[]}
  */
 export function findPatchMatches(sections, query, options) {
@@ -123,10 +123,9 @@ export function findPatchMatches(sections, query, options) {
   const wordStart = /^[\p{L}\p{M}\p{N}\p{Pc}$]/u;
   const changedOnly = options.changedOnly === true;
   const { lineKind } = options;
-  const allowed = options.sectionIndexes === undefined ? null : new Set(options.sectionIndexes);
   const matches = [];
-  sections.forEach((section, sectionIndex) => {
-    if (allowed !== null && !allowed.has(sectionIndex)) return;
+  /** @param {PatchSection} section @param {number} sectionIndex */
+  const searchSection = (section, sectionIndex) => {
     for (let lineIndex = 0; lineIndex < section.lines.length; lineIndex += 1) {
       const line = section.lines[lineIndex];
       if (changedOnly && isContextLine(line)) continue;
@@ -155,6 +154,14 @@ export function findPatchMatches(sections, query, options) {
         });
       }
     }
-  });
+  };
+  if (options.sectionIndexes === undefined) {
+    sections.forEach(searchSection);
+  } else {
+    for (const sectionIndex of new Set(options.sectionIndexes)) {
+      const section = sections[sectionIndex];
+      if (section !== undefined) searchSection(section, sectionIndex);
+    }
+  }
   return matches;
 }

@@ -74,7 +74,7 @@ test("worktree row actions share the HEAD comparison selection across filters", 
   const project = { name: "repo", main_path: main.path, lanes: [], worktrees: [main, feature, unborn] };
   const render = () => explorer({ project });
   const action = (row, label) => {
-    const card = findNode(render(), (node) => node.type === "article" && node.key.startsWith(`${row.path}:`));
+    const card = findNode(render(), (node) => node.type === "article" && node.key === row.path);
     return findNode(card, (node) => node.type === "button" && node.props.children === label);
   };
   const compare = () => {

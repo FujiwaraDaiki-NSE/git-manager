@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import CopyButton from "./copy-button";
 import { agentStateLabel } from "./agent-overview.mjs";
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
@@ -43,6 +43,7 @@ import {
   worktreeSyncLabel,
   worktreeUnpushedCommits,
   WORKTREE_DEFAULT_FILTERS,
+  WORKTREE_ORDER_LABELS,
   WORKTREE_STATE_FILTERS,
   WORKTREE_STATE_LABELS,
   WORKTREE_SYNC_FILTERS,
@@ -52,7 +53,8 @@ import {
 type WorktreeHealthFilter = "all" | "dirty" | "conflict" | "clean" | "unknown";
 type WorktreeBranchFilter = "all" | "detached" | "unknown" | `branch:${string}`;
 type WorktreeUpstreamFilter = "all" | "no-upstream" | "unknown" | `upstream:${string}`;
-type WorktreeOrder = "status" | "branch" | "path" | "last-commit" | "upstream-behind";
+type WorktreeOrder = keyof typeof WORKTREE_ORDER_LABELS;
+type WorktreeView = "list" | "directory";
 type WorktreeDensity = "comfortable" | "compact";
 type WorktreeInventoryRow = {
   worktree: ProjectResponse["worktrees"][number];
@@ -120,14 +122,6 @@ const healthFilters: Array<{ key: WorktreeHealthFilter; label: string }> = [
   { key: "conflict", label: "競合" },
   { key: "clean", label: "変更なし" },
   { key: "unknown", label: "未取得" },
-];
-
-const orderOptions: Array<{ key: WorktreeOrder; label: string }> = [
-  { key: "status", label: "状態順" },
-  { key: "branch", label: "ブランチ順" },
-  { key: "path", label: "パス順" },
-  { key: "last-commit", label: "最終コミットが古い順" },
-  { key: "upstream-behind", label: "追跡先からの遅れが多い順" },
 ];
 
 function healthLabel(health: string) {
@@ -263,10 +257,19 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const [filters, setFilters] = useState<Record<keyof typeof WORKTREE_DEFAULT_FILTERS, string>>({ ...WORKTREE_DEFAULT_FILTERS });
   const [invalidUrlParams, setInvalidUrlParams] = useState<string[]>([]);
   const [pageUrl, setPageUrl] = useState<string | null>(null);
+  const [order, setOrder] = useState<WorktreeOrder>("status");
+  const [view, setView] = useState<WorktreeView>("list");
+  const thresholdsForm = useRef<HTMLFormElement>(null);
+  const [badThresholdInput, setBadThresholdInput] = useState({ minAhead: false, minBehind: false });
+  const thresholdErrorId = useId();
   useEffect(() => {
     const url = new URL(window.location.href);
     const parsed = parseWorktreeUrl(url.search);
+    thresholdsForm.current?.reset();
+    setBadThresholdInput({ minAhead: false, minBehind: false });
     setFilters(parsed.filters);
+    if (parsed.order !== null) setOrder(parsed.order);
+    if (parsed.view !== null) setView(parsed.view);
     setInvalidUrlParams(parsed.invalidParams);
     setPageUrl(url.href);
     if (url.hash === "#worktree-explorer-title") {
@@ -287,8 +290,19 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       .map(([param]) => param));
     setInvalidUrlParams((current) => current.filter((param) => !updatedParams.has(param)));
   };
-  const [order, setOrder] = useState<WorktreeOrder>("status");
-  const [groupByDirectory, setGroupByDirectory] = useState(false);
+  const updateThreshold = (key: "minAhead" | "minBehind", input: HTMLInputElement) => {
+    // A number input reports an empty value while the user is typing a standalone minus sign.
+    setBadThresholdInput((current) => ({ ...current, [key]: input.validity.badInput }));
+    updateFilters({ [key]: input.value });
+  };
+  const updateOrder = (order: WorktreeOrder) => {
+    setOrder(order);
+    setInvalidUrlParams((current) => current.filter((param) => param !== "worktreeOrder"));
+  };
+  const updateView = (view: WorktreeView) => {
+    setView(view);
+    setInvalidUrlParams((current) => current.filter((param) => param !== "worktreeView"));
+  };
   const [density, setDensity] = useState<WorktreeDensity>("comfortable");
   const [comparison, setComparison] = useState({ projectPath: project.main_path, basePath: "", targetPath: "" });
   if (comparison.projectPath !== project.main_path) {
@@ -340,15 +354,16 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const behindThreshold = parseWorktreeSyncThreshold(minBehindInput);
   const minAhead = aheadThreshold.value;
   const minBehind = behindThreshold.value;
-  const thresholdsValid = aheadThreshold.valid && behindThreshold.valid;
-  const minAheadError = !aheadThreshold.valid;
-  const minBehindError = !behindThreshold.valid;
+  const minAheadError = !aheadThreshold.valid || badThresholdInput.minAhead;
+  const minBehindError = !behindThreshold.valid || badThresholdInput.minBehind;
+  const thresholdsValid = !minAheadError && !minBehindError;
   const invalidUrl = invalidUrlParams.length > 0;
+  const resultsValid = thresholdsValid && !invalidUrl;
   const inventoryFilters = useMemo(() => ({ ...filters, minAhead, minBehind }), [filters, minAhead, minBehind]);
   const matchingRows = useMemo(() => {
-    if (!thresholdsValid || invalidUrl) return [];
+    if (!resultsValid) return [];
     return filterWorktreeInventory(inventory, { ...inventoryFilters, head: "all" });
-  }, [inventory, inventoryFilters, invalidUrl, thresholdsValid]);
+  }, [inventory, inventoryFilters, resultsValid]);
   const duplicateHeads = useMemo(() => duplicateWorktreeHeadKeys(inventory), [inventory]);
   const matchingDuplicateRows = useMemo(
     () => matchingRows.filter((row: WorktreeInventoryRow) => worktreeHeadMatches(row, "duplicate", duplicateHeads)),
@@ -359,21 +374,23 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     [headFilter, matchingDuplicateRows, matchingRows, order],
   );
   const directories = useMemo(
-    () => groupByDirectory ? groupWorktreesByDirectory(visible) : null,
-    [groupByDirectory, visible],
+    () => view === "directory" ? groupWorktreesByDirectory(visible) : null,
+    [view, visible],
   );
-  const shareUrl = pageUrl !== null && thresholdsValid && !invalidUrl
-    ? buildWorktreeShareUrl(pageUrl, project.main_path, filters)
+  const shareUrl = pageUrl !== null && resultsValid
+    ? buildWorktreeShareUrl(pageUrl, project.main_path, filters, order, view)
     : null;
   const visibleCdCommands = useMemo(() => worktreeCdCommands(visible), [visible]);
-  const headSummary = useMemo(() => summarizeWorktreeHeads(visible), [visible]);
+  const headSummary = useMemo(() => resultsValid ? summarizeWorktreeHeads(visible) : null, [resultsValid, visible]);
   const prunePreview = worktreePrunePreviewCommand(project.main_path);
-  const summaryFilterContextClear = !invalidUrl && query.trim().length === 0
+  const summaryFilterContextClear = resultsValid && query.trim().length === 0
     && syncFilter === "all" && branchFilter === "all" && upstreamFilter === "all"
     && headFilter === "all" && agentFilter === "all" && reportTimeFilter === "all" && operationFilter === "all" && cleanupFilter === "all"
     && minAheadInput.trim().length === 0 && minBehindInput.trim().length === 0;
   const hasActiveFilters = !summaryFilterContextClear || stateFilter !== "all" || healthFilter !== "all";
   const resetFilters = (updates: Partial<typeof filters> = {}) => {
+    thresholdsForm.current?.reset();
+    setBadThresholdInput({ minAhead: false, minBehind: false });
     setFilters({ ...WORKTREE_DEFAULT_FILTERS, ...updates });
     setInvalidUrlParams([]);
   };
@@ -393,7 +410,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     downloadText(project.name, "worktrees.json", worktreeInventoryJson(visible, exportContext), "application/json;charset=utf-8");
   };
 
-  const renderRows = (rows: WorktreeInventoryRow[]) => rows.map((row, index) => {
+  const renderRows = (rows: WorktreeInventoryRow[]) => rows.map((row) => {
     const state = worktreeState(row.worktree);
     const health = worktreeHealth(row);
     const sync = worktreeSync(row);
@@ -410,7 +427,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     const isBase = canSelectHead && basePath === path;
     const isTarget = canSelectHead && targetPath === path;
     return (
-      <article className={`worktree-explorer-card state-${state} health-${health} sync-${sync}`} key={`${row.worktree.path}:${index}`}>
+      <article className={`worktree-explorer-card state-${state} health-${health} sync-${sync}`} key={path}>
         <div className="worktree-explorer-card-marker" aria-hidden="true" />
         <div className="worktree-explorer-card-main">
           <div className="worktree-explorer-card-topline">
@@ -477,7 +494,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <code className="worktree-explorer-project-path" title={project.main_path}>{project.main_path}</code>
         </div>
         <div className="worktree-explorer-heading-actions">
-          <span className="worktree-explorer-result-count" role="status">{visible.length} / {summary.total} 件</span>
+          {resultsValid && <span className="worktree-explorer-result-count" role="status">{visible.length} / {summary.total} 件</span>}
           {visibleCdCommands && <CopyButton value={visibleCdCommands} label="表示中の cd をコピー" />}
           {visible.length > 0 && <CopyButton value={worktreeInventoryMarkdown(visible, exportContext)} label="表示中の一覧をMarkdownでコピー" />}
           {visible.length > 0 && <CopyButton value={worktreePathHeadJson(visible)} label="パスとHEADのJSONをコピー" />}
@@ -521,31 +538,31 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           </label>
           <label className="worktree-explorer-order">
             <span>並び順</span>
-            <select value={order} onChange={(event) => setOrder(event.target.value as WorktreeOrder)}>
-              {orderOptions.map((option) => <option value={option.key} key={option.key}>{option.label}</option>)}
+            <select value={order} onChange={(event) => updateOrder(event.target.value as WorktreeOrder)}>
+              {Object.entries(WORKTREE_ORDER_LABELS).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
             </select>
           </label>
           <div className="worktree-explorer-density" role="group" aria-label="worktreeの表示方法">
             <span>表示方法</span>
-            <button type="button" aria-pressed={!groupByDirectory} onClick={() => setGroupByDirectory(false)}>一覧</button>
-            <button type="button" aria-pressed={groupByDirectory} onClick={() => setGroupByDirectory(true)}>配置ディレクトリ別</button>
+            <button type="button" aria-pressed={view === "list"} onClick={() => updateView("list")}>一覧</button>
+            <button type="button" aria-pressed={view === "directory"} onClick={() => updateView("directory")}>配置ディレクトリ別</button>
           </div>
           <div className="worktree-explorer-density" role="group" aria-label="一覧の表示密度">
             <span>表示密度</span>
             <button type="button" aria-pressed={density === "comfortable"} onClick={() => setDensity("comfortable")}>ゆったり</button>
             <button type="button" aria-pressed={density === "compact"} onClick={() => setDensity("compact")}>コンパクト</button>
           </div>
-          <div className="worktree-explorer-thresholds" role="group" aria-label="upstream の差分数で絞り込み">
+          <form ref={thresholdsForm} className="worktree-explorer-thresholds" role="group" aria-label="upstream の差分数で絞り込み" onSubmit={(event) => event.preventDefault()}>
             <span>最低差分</span>
-            <label>ahead <input aria-label="最低 ahead 数" inputMode="numeric" type="number" min="0" step="1" value={minAheadInput} aria-invalid={minAheadError} onChange={(event) => updateFilters({ minAhead: event.target.value })} /></label>
-            <label>behind <input aria-label="最低 behind 数" inputMode="numeric" type="number" min="0" step="1" value={minBehindInput} aria-invalid={minBehindError} onChange={(event) => updateFilters({ minBehind: event.target.value })} /></label>
-          </div>
+            <label>ahead <input aria-label="最低 ahead 数" inputMode="numeric" type="number" min="0" step="1" value={minAheadInput} aria-invalid={minAheadError} aria-describedby={minAheadError ? thresholdErrorId : undefined} onInput={(event) => updateThreshold("minAhead", event.currentTarget)} /></label>
+            <label>behind <input aria-label="最低 behind 数" inputMode="numeric" type="number" min="0" step="1" value={minBehindInput} aria-invalid={minBehindError} aria-describedby={minBehindError ? thresholdErrorId : undefined} onInput={(event) => updateThreshold("minBehind", event.currentTarget)} /></label>
+          </form>
           {shareUrl && <CopyButton value={shareUrl} label="台帳の共有URLをコピー" />}
           {hasActiveFilters && <button className="worktree-explorer-clear" type="button" onClick={() => resetFilters()}>絞り込みを解除</button>}
         </div>
       </div>
-      {invalidUrl && <p className="worktree-explorer-filter-error" role="alert">URLの絞り込み条件が無効です（{invalidUrlParams.join("、")}）。</p>}
-      {(minAheadError || minBehindError) && <p className="worktree-explorer-filter-error" role="alert">ahead / behind は0以上の整数で指定してください。</p>}
+      {invalidUrl && <p className="worktree-explorer-filter-error" role="alert">URLの台帳設定が無効です（{invalidUrlParams.join("、")}）。</p>}
+      {!thresholdsValid && <p className="worktree-explorer-filter-error" id={thresholdErrorId} role="alert">ahead / behind は0以上の整数で指定してください。</p>}
 
       <div className="worktree-explorer-filters">
         <div className="worktree-explorer-filter-group" role="group" aria-label="worktree の状態で絞り込み">
@@ -576,7 +593,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
         <div className="worktree-explorer-filter-group" role="group" aria-label="同じHEADのworktreeで絞り込み">
           <span className="worktree-explorer-filter-title">HEAD比較</span>
           <button type="button" aria-pressed={headFilter === "all"} onClick={() => updateFilters({ head: "all" })}>すべて</button>
-          <button type="button" aria-pressed={headFilter === "duplicate"} onClick={() => updateFilters({ head: "duplicate" })}>同じHEADのみ（{matchingDuplicateRows.length}件）</button>
+          <button type="button" aria-pressed={headFilter === "duplicate"} onClick={() => updateFilters({ head: "duplicate" })}>同じHEADのみ{resultsValid && `（${matchingDuplicateRows.length}件）`}</button>
         </div>
         <div className="worktree-explorer-filter-group" role="group" aria-label="同じ追跡先を持つworktreeで絞り込み">
           <span className="worktree-explorer-filter-title">共通の追跡先</span>
@@ -598,14 +615,14 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       <section className="worktree-explorer-head-summary" aria-label="同じHEADの比較">
         <div className="worktree-explorer-head-summary-heading">
           <strong>HEAD比較</strong>
-          <span>{headSummary.uniqueCount} unique · 表示中の重複 {headSummary.duplicateCount} 組 · {headSummary.unknownCount} 未取得{headSummary.unbornCount > 0 && ` · ${headSummary.unbornCount} 初回コミット前`}</span>
+          {headSummary !== null && <span>{headSummary.uniqueCount} unique · 表示中の重複 {headSummary.duplicateCount} 組 · {headSummary.unknownCount} 未取得{headSummary.unbornCount > 0 && ` · ${headSummary.unbornCount} 初回コミット前`}</span>}
         </div>
-        {headSummary.groups.some((group: { count: number }) => group.count > 1) ? <div className="worktree-explorer-head-groups">
+        {headSummary !== null && (headSummary.groups.some((group: { count: number }) => group.count > 1) ? <div className="worktree-explorer-head-groups">
           {headSummary.groups.filter((group: { count: number }) => group.count > 1).map((group: { head: string; paths: string[]; count: number }) => <div className="worktree-explorer-head-group" key={group.head}>
             <code>{group.head}</code>
             <span>{group.paths.join(" · ")}</span>
           </div>)}
-        </div> : <p>表示中のworktreeに同じHEADはありません。</p>}
+        </div> : <p>表示中のworktreeに同じHEADはありません。</p>)}
         <WorktreeHeadComparison
           inventory={inventory}
           basePath={basePath}
@@ -624,7 +641,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
             renderRows={() => renderRows(rows)}
           />
         ))}
-        {!invalidUrl && visible.length === 0 && <div className="worktree-explorer-empty" role="status">
+        {resultsValid && visible.length === 0 && <div className="worktree-explorer-empty" role="status">
           {summary.total === 0 ? "worktree はありません。" : "条件に一致する worktree はありません。"}
         </div>}
       </div>

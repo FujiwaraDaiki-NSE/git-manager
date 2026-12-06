@@ -64,6 +64,14 @@ test("stash search matches subject and immutable hash while preserving inventory
   assert.deepEqual(searchStashes(stashes, "missing"), []);
 });
 
+test("stash searches use the Git selector from the inventory and retain the full hash", () => {
+  const records = [{ ...stashes[1], selector: "stash@{11}" }, stashes[1], stashes[0]];
+  const query = " STASH@{1} ";
+  assert.deepEqual(searchStashes(records, query), [stashes[1]]);
+  assert.deepEqual(filterStashes(records, query, null, null).map(({ hash }) => hash), [stashes[1].hash]);
+  assert.deepEqual(filterStashes(records, query, "2026-10-16", null), []);
+});
+
 test("stash commands use a shell-quoted host path and keep the hash command read-only", () => {
   const command = stashCommand("/tmp/repo with 'quote'", "git -c core.quotepath=false diff HASH^1 HASH --");
   assert.equal(command, "git -C '/tmp/repo with '\\''quote'\\''' -c core.quotepath=false diff HASH^1 HASH --");

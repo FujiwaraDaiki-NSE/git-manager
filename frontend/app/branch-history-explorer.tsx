@@ -23,6 +23,7 @@ import type { ProjectBranchCommit, ProjectBranchRow, ProjectEvent, ProjectLane, 
 
 type HistoryKind = "all" | "merge" | "regular";
 type HistoryOrder = "git" | "newest" | "oldest";
+const missingAuthorLabel = "選択中・この取得範囲に該当なし";
 
 type HistoryRecord = {
   hash: string;
@@ -151,7 +152,7 @@ export default function BranchHistoryExplorer({
   const [compareTarget, setCompareTarget] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<HistoryKind>("all");
-  const [authorFilter, setAuthorFilter] = useState("");
+  const [selectedAuthor, setSelectedAuthor] = useState<{ value: string; label: string } | null>(null);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [endDate, setEndDate] = useState<string | null>(null);
   const [order, setOrder] = useState<HistoryOrder>("git");
@@ -172,6 +173,17 @@ export default function BranchHistoryExplorer({
     setCompareTarget(null);
   }, [project.id, project.main_path]);
 
+  const rowOptions = useMemo(() => {
+    const options = rows.map((row) => ({ row, label: rowLabel(row) }));
+    const counts = new Map<string, number>();
+    for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+    return options.map(({ row, label }) => {
+      if (counts.get(label) === 1) return { id: row.id, label };
+      const paths = row.locals.flatMap((lane) => lane.path === null ? [] : [lane.path]);
+      const details = paths.length ? paths : row.pull_requests.map((pull) => `PR #${pull.number}`);
+      return { id: row.id, label: details.length ? `${label} · ${details.join(", ")}` : label };
+    });
+  }, [rows]);
   const selectedRow = rows.find((row) => row.id === selectedRowId) ?? null;
   const selectedCommits = useMemo(
     () => selectedRow ? resolveBranchCommits(project, selectedRow) : [],
@@ -215,6 +227,7 @@ export default function BranchHistoryExplorer({
   }, [extraCommits, project, selectedCommits, selectedRow]);
 
   const dateRangeError = useMemo(() => historyDateRangeError(startDate, endDate), [endDate, startDate]);
+  const authorFilter = selectedAuthor === null ? "" : selectedAuthor.value;
   const filtered = useMemo(
     () => sortHistory(filterHistory(records, query, kind, authorFilter, startDate, endDate), order) as HistoryRecord[],
     [authorFilter, endDate, kind, order, query, records, startDate],
@@ -223,8 +236,12 @@ export default function BranchHistoryExplorer({
   const hasBuffered = shown.length < filtered.length;
   const canLoadPage = !dateRangeError && !hasBuffered && historyOffset !== null && Boolean(selectedRow?.history_heads.length);
 
-  const authors = useMemo(() => historyAuthors(records), [records]);
-  const includesUnknownAuthor = useMemo(() => hasUnknownAuthor(records), [records]);
+  const authorOptions = useMemo(() => {
+    const options = historyAuthors(records).map((author) => ({ value: encodeHistoryAuthor(author), label: author }));
+    if (hasUnknownAuthor(records)) options.push({ value: UNKNOWN_AUTHOR_FILTER, label: "作成者未取得" });
+    return options;
+  }, [records]);
+  const missingSelectedAuthor = selectedAuthor !== null && !authorOptions.some((option) => option.value === authorFilter);
   const historyCommand = useMemo(
     () => selectedRow ? historyLogCommand(project.main_path, selectedRow.history_heads) : null,
     [project.main_path, selectedRow],
@@ -314,7 +331,7 @@ export default function BranchHistoryExplorer({
                 setCompareTarget(null);
               }}>
                 <option value="">ブランチを選択</option>
-                {rows.map((row) => <option key={row.id} value={row.id}>{rowLabel(row)}</option>)}
+                {rowOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select>
             </label>
             {selectedRow && <div className="branch-history-explorer-tip" aria-label="選択中ブランチの先端">
@@ -330,11 +347,24 @@ export default function BranchHistoryExplorer({
             <div className="history-tools branch-history-explorer-tools" role="group" aria-label={`${selectedRow.name} の履歴操作`}>
               <label><span>検索</span><input aria-label={`${selectedRow.name} のコミットを検索`} type="search" placeholder="件名・作成者・ハッシュ（空白でAND）" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
               <label><span>種類</span><select aria-label="コミットの種類" value={kind} onChange={(event) => setKind(event.target.value as HistoryKind)}><option value="all">すべて</option><option value="merge">マージ</option><option value="regular">通常コミット</option></select></label>
-              <label><span>作成者（完全一致）</span><select aria-label="作成者で絞り込み" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)}><option value="">すべて</option>{authors.map((author) => <option key={author} value={encodeHistoryAuthor(author)}>{author}</option>)}{includesUnknownAuthor && <option value={UNKNOWN_AUTHOR_FILTER}>作成者未取得</option>}</select></label>
+              <label>
+                <span>作成者（完全一致）</span>
+                <select aria-label="作成者で絞り込み" value={authorFilter} onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "") setSelectedAuthor(null);
+                  const option = authorOptions.find((author) => author.value === value);
+                  if (option) setSelectedAuthor(option);
+                }}>
+                  <option value="">すべて</option>
+                  {missingSelectedAuthor && <option value={authorFilter}>{selectedAuthor.label}（{missingAuthorLabel}）</option>}
+                  {authorOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                {missingSelectedAuthor && <span className="branch-history-author-note" aria-hidden="true">{missingAuthorLabel}</span>}
+              </label>
               <label><span>開始日（ローカル）</span><input aria-describedby={dateRangeError ? "branch-history-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="履歴の開始日" type="date" value={startDate ?? ""} onChange={(event) => setStartDate(event.target.value === "" ? null : event.target.value)} /></label>
               <label><span>終了日（ローカル）</span><input aria-describedby={dateRangeError ? "branch-history-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="履歴の終了日" type="date" value={endDate ?? ""} onChange={(event) => setEndDate(event.target.value === "" ? null : event.target.value)} /></label>
               <label><span>並び順</span><select aria-label="コミットの並び順" value={order} onChange={(event) => setOrder(event.target.value as HistoryOrder)}><option value="git">Gitの履歴順</option><option value="newest">日時が新しい順</option><option value="oldest">日時が古い順</option></select></label>
-              <button className="subtle-button" type="button" disabled={!query && kind === "all" && !authorFilter && startDate === null && endDate === null && order === "git"} onClick={() => { setQuery(""); setKind("all"); setAuthorFilter(""); setStartDate(null); setEndDate(null); setOrder("git"); }}>条件をリセット</button>
+              <button className="subtle-button" type="button" disabled={!query && kind === "all" && !authorFilter && startDate === null && endDate === null && order === "git"} onClick={() => { setQuery(""); setKind("all"); setSelectedAuthor(null); setStartDate(null); setEndDate(null); setOrder("git"); }}>条件をリセット</button>
               <button className="subtle-button" type="button" disabled={!filtered.length} onClick={exportCsv}>一致する履歴をCSV保存</button>
               {filtered.length > 0 && <CopyButton value={historyHashList(filtered)} label="一致するコミットのハッシュをコピー" />}
               {historyCommand && <CopyButton value={historyCommand} label="選択ブランチの git log コマンドをコピー" />}
