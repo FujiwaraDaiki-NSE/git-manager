@@ -7,7 +7,6 @@ import CopyButton from "./copy-button";
 import PatchView from "./patch-view";
 import { updateProjectUrl } from "./project-flow.mjs";
 import { useRepoStream } from "./repo-stream";
-import { shellQuote } from "./status-file-tools.mjs";
 import type { CommitDetail } from "./types";
 import {
   buildContainmentCompareUrl,
@@ -178,7 +177,7 @@ function ContainmentComparison({ first, second, checkouts }: {
             {" · "}<time dateTime={dateTimeValue(snapshot.observed_at)}>観測 {exactDate(snapshot.observed_at)}</time>
             {snapshot.truncated && <span className="commit-containment-truncated"> · 取得上限に到達</span>}
             {snapshot.command && <CopyButton
-              value={snapshot.command.replace(/(?<= )--format=%\S+/, shellQuote)}
+              value={snapshot.command}
               label={`${label}の含有参照の確認コマンドをコピー`}
             />}
           </span>

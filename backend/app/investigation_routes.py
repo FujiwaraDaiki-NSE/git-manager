@@ -23,6 +23,12 @@ class CommitSearchPage(BaseModel):
 
 
 
+class UntrackedPathsRequest(BaseModel):
+    path: str
+    # A renamed PR file can contribute both its old and new path.
+    paths: list[str] = Field(min_length=1, max_length=6000)
+
+
 def create_router(known_repo, repo_lock, pool):
     router = APIRouter(prefix="/api/repo")
 
@@ -45,6 +51,10 @@ def create_router(known_repo, repo_lock, pool):
     @router.get("/worktree-overlaps")
     async def overlaps(path: str):
         return await execute(path, investigation.overlaps)
+
+    @router.post("/untracked-paths")
+    async def untracked_paths(body: UntrackedPathsRequest):
+        return await execute(body.path, investigation.untracked_paths, body.paths)
 
     @router.get("/commit-search")
     async def search(

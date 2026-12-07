@@ -1,4 +1,6 @@
 """HTTP acceptance: known repositories, explicit parameters and no mutations."""
+import os
+from pathlib import Path
 import subprocess
 import pytest
 from fastapi.testclient import TestClient
@@ -25,6 +27,44 @@ def investigation(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'STATE', {str(tmp_path): {}})
     monkeypatch.setattr(main.paths, 'to_container', lambda value: value)
     return TestClient(main.app), str(tmp_path), base, target, stash, git
+
+
+def test_untracked_paths_are_literal_exact_and_batched(investigation, monkeypatch):
+    from app import ignore_inspector
+
+    client, path, _, _, _, git = investigation
+    selected = Path(path) / "linked"
+    git("worktree", "add", "-b", "selected", str(selected))
+    monkeypatch.setitem(main.STATE, str(selected), {})
+    directory = selected / "newdir"
+    directory.mkdir()
+    nested = directory / "nested"
+    nested.mkdir()
+    (nested / "child").touch()
+    (nested / os.fsdecode(b"invalid-\xff")).touch()
+    (Path(path) / "root-only.txt").touch()
+    for name in ["file\n日本語 [x].txt", "x.txt", "ignored.log"]:
+        (directory / name).touch()
+    (selected / ".gitignore").write_text("*.log\n")
+    found = "newdir/file\n日本語 [x].txt"
+    found_later = "newdir/x.txt"
+    long_prefix = "newdir/" + ("長" * 80 + "/") * 3
+    candidates = [
+        found, "newdir/[x].txt", "newdir/ignored.log", "newdir/nested", "file.txt", "root-only.txt",
+        "newdir/nested/invalid-\ufffd", *(f"{long_prefix}{i}" for i in range(2992)), found_later,
+    ]
+    endpoint = "/api/repo/untracked-paths"
+    body = {"path": str(selected), "paths": candidates}
+    response = client.post(endpoint, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"paths": [found, found_later]}
+    assert client.post(endpoint, json={**body, "path": "/unregistered"}).status_code == 404
+    for bad_paths in ([], ["../outside"], ["newdir/\x00file"]):
+        assert client.post(endpoint, json={**body, "paths": bad_paths}).status_code == 422
+
+    monkeypatch.setattr(ignore_inspector, "_read_bounded", lambda *args, **kwargs: None)
+    assert client.post(endpoint, json={**body, "paths": [found]}).status_code == 502
+
 
 def test_known_repository_endpoints_are_read_only(investigation):
     client, path, base, target, stash, git = investigation

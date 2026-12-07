@@ -44,6 +44,16 @@ test('branch jump distinguishes duplicate names with the row status and preserve
   assert.equal(branchJumpLabel(local, 'topic', false), 'topic');
 });
 
+test('branch jump distinguishes duplicate detached HEAD rows by their worktree paths', () => {
+  const name = 'detached HEAD';
+  const row = { status: 'detached', locals: [{ path: '/worktrees/crx', head: 'd74b119d4' }] };
+  const other = { ...row, locals: [{ ...row.locals[0], path: '/worktrees/dzh' }] };
+  assert.equal(branchJumpLabel(row, name, true), 'detached HEAD · /worktrees/crx');
+  assert.equal(branchJumpLabel(other, name, true), 'detached HEAD · /worktrees/dzh');
+  assert.equal(branchJumpLabel({ ...row, locals: [{ path: null }] }, name, true), 'detached HEAD · 作業パス未取得');
+  assert.equal(branchJumpLabel(row, name, false), name);
+});
+
 import { isUnpushedCommit } from '../app/branch-timeline-presentation.mjs';
 test('unpush marking includes older commits and requires known reachability for the exact upstream', () => {
   const lane = {head:'abc',upstream:'origin/main',unpushed_commits:['abc','parent']};

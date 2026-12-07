@@ -17,10 +17,10 @@ def git(repo: Path, *args: str) -> str:
     return result.stdout.decode("utf-8", errors="replace")
 
 
-def make_repo(tmp_path: Path) -> Path:
+def make_repo(tmp_path: Path, object_format: str = "sha1") -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    git(repo, "init", "-q", "-b", "main")
+    git(repo, "init", "-q", "-b", "main", f"--object-format={object_format}")
     git(repo, "config", "user.name", "Stash Test")
     git(repo, "config", "user.email", "stash@example.invalid")
     (repo / "tracked.txt").write_text("base\n", encoding="utf-8")
@@ -51,6 +51,7 @@ def test_multiple_stashes_preserve_git_order_and_allow_each_detail(tmp_path: Pat
     assert [row["selector"] for row in inventory["stashes"]] == ["stash@{0}", "stash@{1}"]
     assert [row["subject"] for row in inventory["stashes"]] == ["On main: newer", "On main: older"]
     assert [row["head_parent"] for row in inventory["stashes"]] == [git(repo, "rev-parse", "HEAD").strip()] * 2
+    assert [row["untracked_parent"] for row in inventory["stashes"]] == [None, None]
     for row in inventory["stashes"]:
         detail = stashes.get_stash(str(repo), row["hash"])
         assert detail is not None
@@ -89,13 +90,14 @@ def test_stash_inventory_and_detail_keep_tracked_and_untracked_parts_separate(tm
     assert entry["selector"] == "stash@{0}"
     assert entry["subject"] == "On main: stash subject"
     assert entry["date"]
+    assert entry["untracked_parent"] == git(repo, "rev-parse", "stash@{0}^3").strip()
 
     result = stashes.get_stash(str(repo), entry["hash"])
     assert result is not None
     assert result["hash"] == entry["hash"]
     head, index = (result["head_parent"], result["index_parent"])
     assert (head, index) == tuple(git(repo, "rev-parse", "stash@{0}^1", "stash@{0}^2").splitlines())
-    assert result["untracked_parent"] == git(repo, "rev-parse", "stash@{0}^3").strip()
+    assert result["untracked_parent"] == entry["untracked_parent"]
     for name in untracked_names:
         assert git(repo, "show", f"{result['untracked_parent']}:{name}") == "untracked\n"
     staged = git(repo, "diff", head, index)
@@ -118,11 +120,15 @@ def test_stash_inventory_and_detail_keep_tracked_and_untracked_parts_separate(tm
     assert "pop" not in result["untracked"]["command"]
 
 
-def test_stash_without_untracked_files_has_explicit_empty_untracked_part(tmp_path: Path):
-    repo = make_repo(tmp_path)
+@pytest.mark.parametrize("object_format", ["sha1", "sha256"])
+def test_stash_without_untracked_files_has_explicit_empty_untracked_part(tmp_path: Path, object_format: str):
+    repo = make_repo(tmp_path, object_format)
     (repo / "tracked.txt").write_text("changed\n", encoding="utf-8")
-    git(repo, "stash", "push", "-m", "tracked only")
+    git(repo, "stash", "push", "-u", "-m", "tracked only")
+    assert git(repo, "rev-parse", "stash@{0}^3").strip()
+    assert git(repo, "ls-tree", "stash@{0}^3") == ""
     entry = stashes.get_stashes(str(repo))["stashes"][0]
+    assert entry["untracked_parent"] is None
 
     result = stashes.get_stash(str(repo), entry["hash"])
 

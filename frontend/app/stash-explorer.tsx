@@ -56,7 +56,6 @@ type StashPart = {
 type StashDetail = StashSummary & {
   head_parent: string;
   index_parent: string;
-  untracked_parent: string | null;
   tracked: StashPart;
   untracked: StashPart;
   command: string;
@@ -83,10 +82,16 @@ function responseError(status: number, scope: "inventory" | "detail") {
     : "stashの内容を取得できませんでした。Gitの状態を確認して再試行してください。";
 }
 
+class StashResponseError extends Error {
+  constructor(readonly status: number) {
+    super(responseError(status, "detail"));
+  }
+}
+
 async function fetchStash(path: string, hash: string, signal: AbortSignal): Promise<StashDetail> {
   const params = new URLSearchParams({ path, hash });
   const response = await fetch(`/api/repo/stash?${params.toString()}`, { cache: "no-store", signal });
-  if (!response.ok) throw new Error(responseError(response.status, "detail"));
+  if (!response.ok) throw new StashResponseError(response.status);
   return await response.json() as StashDetail;
 }
 
@@ -452,6 +457,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   const [endDate, setEndDate] = useState<string | null>(null);
   const [order, setOrder] = useState<StashOrder>("git");
   const [headParent, setHeadParent] = useState<string | null>(null);
+  const [hasUntrackedFilter, setHasUntrackedFilter] = useState(false);
   const [inventory, setInventory] = useState<StashInventory | null>(null);
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
   const [inspectionHash, setInspectionHash] = useState<string | null>(null);
@@ -460,7 +466,8 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [loadedDetail, setDetail] = useState<StashDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
   const [exportStatus, setExportStatus] = useState("");
   const inventoryAttemptRef = useRef<string | null>(null);
   const inventoryControllerRef = useRef<AbortController | null>(null);
@@ -539,7 +546,10 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
         if (!controller.signal.aborted) setDetail(result);
       } catch (caught) {
         if (controller.signal.aborted) return;
-        setDetailError(caught instanceof Error ? caught.message : "stashの内容を取得できませんでした。");
+        setDetailError({
+          message: caught instanceof Error ? caught.message : "stashの内容を取得できませんでした。",
+          retryable: !(caught instanceof StashResponseError) || caught.status >= 500 || caught.status === 408 || caught.status === 429,
+        });
       } finally {
         if (detailControllerRef.current === controller) {
           detailControllerRef.current = null;
@@ -548,7 +558,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
       }
     })();
     return () => controller.abort();
-  }, [path, selectedHash]);
+  }, [detailAttempt, path, selectedHash]);
 
   const dateRangeError = useMemo(() => stashDateRangeError(startDate, endDate), [endDate, startDate]);
   const sharedHeadParents = useMemo(() => {
@@ -560,8 +570,9 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   }, [inventory]);
   const filteredStashes = useMemo(
     () => filterStashes(inventory?.stashes ?? [], query, startDate, endDate)
-      .filter((stash) => headParent === null || stash.head_parent === headParent),
-    [endDate, headParent, inventory?.stashes, query, startDate],
+      .filter((stash) => (headParent === null || stash.head_parent === headParent)
+        && (!hasUntrackedFilter || typeof stash.untracked_parent === "string")),
+    [endDate, hasUntrackedFilter, headParent, inventory?.stashes, query, startDate],
   );
   const visibleStashes = useMemo(() => sortStashes(filteredStashes, order), [filteredStashes, order]);
   const navigation = useMemo(() => adjacentStashes(visibleStashes, selectedHash), [selectedHash, visibleStashes]);
@@ -583,7 +594,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
 
   useEffect(() => {
     setExportStatus("");
-  }, [endDate, headParent, order, query, startDate]);
+  }, [endDate, hasUntrackedFilter, headParent, order, query, startDate]);
 
   const clearFilters = () => {
     setQuery("");
@@ -591,9 +602,10 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
     setEndDate(null);
     setOrder("git");
     setHeadParent(null);
+    setHasUntrackedFilter(false);
   };
 
-  const hasFilters = query.trim() !== "" || startDate !== null || endDate !== null || order !== "git" || headParent !== null;
+  const hasFilters = query.trim() !== "" || startDate !== null || endDate !== null || order !== "git" || headParent !== null || hasUntrackedFilter;
 
   const exportCsv = () => {
     if (!visibleStashes.length) return;
@@ -684,6 +696,10 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                   {sharedHeadParents.map(([hash, count]) => <option key={hash} value={hash}>{hash} · {count}件</option>)}
                 </select>
               </label>
+              <label className="stash-explorer-checkbox">
+                <input type="checkbox" checked={hasUntrackedFilter} onChange={(event) => setHasUntrackedFilter(event.target.checked)} />
+                <span>未追跡ファイルあり</span>
+              </label>
               <div className="stash-explorer-filter-actions">
                 <button className="subtle-button" type="button" onClick={clearFilters} disabled={!hasFilters} aria-label="stashの絞り込みと並び順をリセット">条件をリセット</button>
                 <button className="subtle-button" type="button" onClick={exportCsv} disabled={!visibleStashes.length || Boolean(dateRangeError)} aria-label="表示中のstash一覧をCSVで保存">表示中をCSV保存</button>
@@ -750,7 +766,17 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
               </div>
             </div>
             {detailLoading && <p className="stash-explorer-state" role="status">選択したstashを読み込んでいます…</p>}
-            {detailError && <p className="stash-explorer-error" role="alert">{detailError}</p>}
+            {detailError && (
+              <div className="stash-explorer-error" role="alert">
+                <span>{detailError.message}</span>
+                {detailError.retryable && (
+                  <button type="button" onClick={() => {
+                    setDetailError(null);
+                    setDetailAttempt((attempt) => attempt + 1);
+                  }}>このstashを再取得</button>
+                )}
+              </div>
+            )}
             {detail && (
               <>
                 <StashHeadWorktrees key={`${detail.hash}:head-worktrees`} headParent={detail.head_parent} worktrees={projectWorktrees} />

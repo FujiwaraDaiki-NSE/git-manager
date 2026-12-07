@@ -31,6 +31,14 @@ runInNewContext(compiled.outputText, {
       return {
         ...react,
         useState: (initial) => openState === null ? useState(initial) : openState.shift(),
+        useMemo: (create, deps) => {
+          if (openState === null || worktreeFixture === null) return react.useMemo(create, deps);
+          const memo = worktreeFixture.memo;
+          if (memo !== undefined && deps.every((dep, index) => Object.is(dep, memo.deps[index]))) return memo.value;
+          const value = create();
+          worktreeFixture.memo = { deps, value };
+          return value;
+        },
         useRef: (initial) => worktreeFixture === null ? react.useRef(initial) : worktreeFixture.request,
         useEffect: (effect, deps) => worktreeFixture === null ? react.useEffect(effect, deps) : undefined,
       };
@@ -55,23 +63,31 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
   const worktree = { path: "/selected", branch: "topic", head: "c".repeat(40), git_dir_missing: false };
   const pr = { number: 1514, title: "変更", baseRefName: "main", baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40) };
   const open = { status: "available", checked_at: null, pulls: [pr] };
+  let hasOpened = false;
   let selectedPath = "";
   let result = null;
+  let lookupOk = true;
+  let lookupResponse = null;
   const entries = [
     { path: "local-new", original_path: "before" },
     { path: "after", original_path: null },
     { path: "worktree-only", original_path: null },
+    { xy: "D.", path: "newdir/deleted", original_path: null },
     { xy: "??", path: "newdir/", original_path: null },
   ];
   const calls = [];
   worktreeFixture = {
-    repos: new Map([[worktree.path, { entries, error: null }], [path, { entries: [{ path: "pr-only" }] }]]),
+    repos: new Map([[worktree.path, { entries, error: null, checked_at: 1 }], [path, { entries: [{ path: "pr-only" }] }]]),
     request: { current: null },
-    fetch(url) {
-      calls.push(new URL(url, "http://localhost"));
+    fetch(url, options) {
+      calls.push({ url: new URL(url, "http://localhost"), options });
+      if (url === "/api/repo/untracked-paths") {
+        if (lookupResponse !== null) return lookupResponse;
+        return { ok: lookupOk, json: async () => ({ paths: ["newdir/nested/file"] }) };
+      }
       return { ok: true, json: async () => ({
         files: [{ path: "after", old_path: "before" }, { path: "pr-only" },
-          { path: "newdir/nested/file", old_path: "newdir/old-file" }, { path: "newdir-other/file" }],
+          { path: "newdir/nested/file", old_path: "newdir/old-file" }, { path: "newdir/deleted" }, { path: "newdir-other/file" }],
         patch: "", patch_truncated: false, command: "git diff",
       }) };
     },
@@ -89,7 +105,11 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
     const [attention] = exports.default({ project: { main_path: path, github: { open }, branch_rows: [], worktrees: [worktree] } }).props.children;
     const list = render(attention, ...["", "", false, false, "", "", "", "", "newest", false].map((value) => [value]));
     const comparison = find(list, (node) => node?.type?.name === "OpenPullRequestWorktreeComparison");
-    const renderComparison = () => render(comparison, [selectedPath, (value) => { selectedPath = value; }]);
+    const renderDetails = () => render(comparison, [hasOpened, (value) => { hasOpened = value; }]);
+    assert.equal(find(renderDetails(), (node) => node?.type?.name === "OpenPullRequestWorktreeComparisonBody"), undefined);
+    renderDetails().props.onToggle({ currentTarget: { open: true } });
+    const findBody = () => find(renderDetails(), (node) => node?.type?.name === "OpenPullRequestWorktreeComparisonBody");
+    const renderComparison = () => render(findBody(), [selectedPath, (value) => { selectedPath = value; }]);
     find(renderComparison(), (node) => node?.type === "select").props.onChange({ target: { value: worktree.path } });
     const overlap = find(renderComparison(), (node) => node?.type?.name === "OpenPullRequestWorktreeOverlap");
     const renderOverlap = () => render(overlap, [result, (value) => { result = value; }]);
@@ -97,11 +117,42 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
     assert.equal(button.props.disabled, false);
     assert.equal(calls.length, 0);
     await button.props.onClick();
-    assert.deepEqual(calls.map(({ pathname, searchParams }) => [pathname, Object.fromEntries(searchParams)]), [
+    assert.deepEqual(calls.map(({ url: { pathname, searchParams } }) => [pathname, Object.fromEntries(searchParams)]), [
       ["/api/repo/compare", { path, base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base" }],
+      ["/api/repo/untracked-paths", {}],
     ]);
+    assert.equal(calls[1].options.method, "POST");
+    assert.deepEqual(JSON.parse(calls[1].options.body), { path: worktree.path, paths: ["newdir/nested/file", "newdir/old-file"] });
+    const matched = renderToStaticMarkup(renderOverlap());
+    assert.match(matched, /共通パス 4件.*<code>after<\/code>.*<code>before<\/code>.*<code>newdir\/deleted<\/code>.*<code>newdir\/nested\/file<\/code>/);
+    assert.doesNotMatch(matched, /個別ファイルを照合できない|newdir\/old-file|newdir-other/);
+    renderDetails().props.onToggle({ currentTarget: { open: false } });
+    assert.ok(findBody());
+    renderDetails().props.onToggle({ currentTarget: { open: true } });
+    assert.equal(find(renderComparison(), (node) => node?.type === "select").props.value, worktree.path);
+    assert.equal(renderToStaticMarkup(renderOverlap()), matched);
+
+    worktreeFixture.repos.set(worktree.path, { entries, error: null, checked_at: 2 });
+    const stale = renderToStaticMarkup(renderOverlap());
+    assert.match(stale, /共通パス 3件.*<code>newdir\/deleted<\/code>.*個別ファイルを照合できないPRのパス 2件/);
+    assert.equal(calls.length, 2);
+
+    let resolveLookup;
+    lookupResponse = new Promise((resolve) => { resolveLookup = resolve; });
+    const comparisonInFlight = find(renderOverlap(), (node) => node?.type === "button").props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.at(-1).url.pathname, "/api/repo/untracked-paths");
+    worktreeFixture.repos.set(worktree.path, { entries: [...entries, { xy: "??", path: "another" }], error: null, checked_at: 2 });
+    renderOverlap();
+    resolveLookup({ ok: true, json: async () => ({ paths: ["newdir/nested/file"] }) });
+    await comparisonInFlight;
+    assert.equal(renderToStaticMarkup(renderOverlap()), stale);
+
+    lookupResponse = null;
+    lookupOk = false;
+    await find(renderOverlap(), (node) => node?.type === "button").props.onClick();
     const html = renderToStaticMarkup(renderOverlap());
-    assert.match(html, /共通パス 2件<\/p><ul><li><code>after<\/code><\/li><li><code>before<\/code><\/li><\/ul>/);
+    assert.match(html, /共通パス 3件<\/p><ul><li><code>after<\/code><\/li><li><code>before<\/code><\/li><li><code>newdir\/deleted<\/code><\/li><\/ul>/);
     assert.match(html, /未追跡ディレクトリ配下のため個別ファイルを照合できないPRのパス 2件.*<code>newdir\/nested\/file<\/code>.*<code>newdir\/old-file<\/code>/);
     assert.doesNotMatch(html, /local-new|worktree-only|pr-only|newdir-other/);
 
@@ -112,6 +163,9 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
     const empty = renderToStaticMarkup(renderOverlap());
     assert.match(empty, /共通パス 0件/);
     assert.doesNotMatch(empty, /未追跡ディレクトリ配下/);
+    const count = calls.length;
+    await find(renderOverlap(), (node) => node?.type === "button").props.onClick();
+    assert.deepEqual(calls.slice(count).map(({ url }) => url.pathname), ["/api/repo/compare"]);
   } finally {
     worktreeFixture = null;
   }

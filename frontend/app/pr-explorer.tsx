@@ -255,6 +255,33 @@ function OpenPullRequestCommonFiles({ path, pulls }: { path: string; pulls: Open
   </details>;
 }
 
+function untrackedDirectoryCandidates(files: Numstat[], directories: string[], commonPaths: string[]) {
+  if (directories.length === 0) return [];
+  const matched = new Set(commonPaths);
+  const paths = files.flatMap(({ path, old_path }) => typeof old_path === "string" ? [path, old_path] : [path]);
+  return [...new Set(paths.filter((file) => !matched.has(file) && directories.some((directory) => file.startsWith(directory))))].sort();
+}
+
+async function fetchUntrackedPathMatches(path: string, paths: string[], signal: AbortSignal) {
+  try {
+    const response = await fetch("/api/repo/untracked-paths", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, paths }),
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) return null;
+    const data = await response.json() as { paths: string[] };
+    const candidates = new Set(paths);
+    if (!Array.isArray(data?.paths) || data.paths.some((file) => !candidates.has(file))) return null;
+    const matches = new Set(data.paths);
+    return new Map(paths.map((file) => [file, matches.has(file)]));
+  } catch {
+    return null;
+  }
+}
+
 function OpenPullRequestWorktreeOverlap({ path, worktree, revisions }: {
   path: string;
   worktree: ProjectResponse["worktrees"][number];
@@ -264,8 +291,12 @@ function OpenPullRequestWorktreeOverlap({ path, worktree, revisions }: {
   const repo = repos.get(worktree.path);
   const entries = !reposLoading && !worktree.git_dir_missing && repo !== undefined && !repo.pending && repo.error == null && Array.isArray(repo.entries)
     ? repo.entries : null;
+  const observation = useMemo(() => Symbol(), [entries, repo?.checked_at]);
+  const statusPaths = entries === null ? [] : entries.map(({ path, original_path }) => ({ path, old_path: original_path }));
+  const untrackedDirectories = entries === null ? [] : entries
+    .filter(({ xy, path }) => xy === "??" && path.endsWith("/")).map(({ path }) => path);
   const [result, setResult] = useState<{ state: "loading" } | { state: "error"; message: string }
-    | { state: "ready"; files: Numstat[] } | null>(null);
+    | { state: "ready"; files: Numstat[]; observation: symbol; untracked: Map<string, boolean> | null } | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
@@ -276,7 +307,11 @@ function OpenPullRequestWorktreeOverlap({ path, worktree, revisions }: {
     setResult({ state: "loading" });
     try {
       const { files } = await fetchOpenPullRequestFiles(path, revisions, controller.signal);
-      if (!controller.signal.aborted) setResult({ state: "ready", files });
+      if (controller.signal.aborted) return;
+      const commonPaths = commonPullRequestFilePaths(files, statusPaths);
+      const candidates = untrackedDirectoryCandidates(files, untrackedDirectories, commonPaths);
+      const untracked = candidates.length === 0 ? null : await fetchUntrackedPathMatches(worktree.path, candidates, controller.signal);
+      if (!controller.signal.aborted) setResult({ state: "ready", files, observation, untracked });
     } catch (error) {
       if (!controller.signal.aborted) setResult({ state: "error", message: (error as Error).message });
     } finally {
@@ -284,15 +319,16 @@ function OpenPullRequestWorktreeOverlap({ path, worktree, revisions }: {
     }
   };
   let commonPaths: string[] | null = null;
-  const unverifiedPaths = new Set<string>();
+  let unverifiedPaths: string[] = [];
   if (entries !== null && result?.state === "ready") {
-    const untrackedDirectories = entries.filter(({ xy, path }) => xy === "??" && path.endsWith("/")).map(({ path }) => path);
-    const prPaths = result.files.flatMap(({ path, old_path }) => typeof old_path === "string" ? [path, old_path] : [path]);
-    for (const file of prPaths.sort()) {
-      if (untrackedDirectories.some((directory) => file.startsWith(directory))) unverifiedPaths.add(file);
+    commonPaths = commonPullRequestFilePaths(result.files, statusPaths);
+    const candidates = untrackedDirectoryCandidates(result.files, untrackedDirectories, commonPaths);
+    const untracked = result.observation === observation ? result.untracked : null;
+    unverifiedPaths = candidates.filter((file) => untracked?.has(file) !== true);
+    for (const file of candidates) {
+      if (untracked?.get(file) === true) commonPaths.push(file);
     }
-    commonPaths = commonPullRequestFilePaths(result.files, entries.map(({ path, original_path }) => ({ path, old_path: original_path })))
-      .filter((file) => !unverifiedPaths.has(file));
+    commonPaths.sort();
   }
 
   return <div className="pr-explorer-worktree-overlap">
@@ -300,28 +336,27 @@ function OpenPullRequestWorktreeOverlap({ path, worktree, revisions }: {
       disabled={entries === null || revisions === null || result?.state === "loading"} onClick={compare}>未コミット変更と照合</button>
     {entries === null ? <p className="pr-explorer-inline-note" role="status">worktreeのGit状態を取得できないため、照合できません。</p>
       : revisions === null ? <p className="pr-explorer-inline-note" role="status">PRの比較に必要なSHAが未取得のため、照合できません。</p>
-      : result?.state === "loading" ? <p className="pr-explorer-inline-note" role="status">PRの変更ファイルを取得中…</p>
+      : result?.state === "loading" ? <p className="pr-explorer-inline-note" role="status">PRの変更ファイルを取得して照合中…</p>
       : result?.state === "error" ? <p className="pr-explorer-inline-note pr-explorer-inline-error" role="alert">{result.message}</p>
       : commonPaths !== null && <>
         <p className="pr-explorer-inline-note" role="status">共通パス {commonPaths.length}件</p>
         {commonPaths.length > 0 && <ul>{commonPaths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>}
-        {unverifiedPaths.size > 0 && <>
-          <p className="pr-explorer-inline-note" role="status">未追跡ディレクトリ配下のため個別ファイルを照合できないPRのパス {unverifiedPaths.size}件</p>
-          <ul>{Array.from(unverifiedPaths, (file) => <li key={file}><code>{file}</code></li>)}</ul>
+        {unverifiedPaths.length > 0 && <>
+          <p className="pr-explorer-inline-note" role="status">未追跡ディレクトリ配下のため個別ファイルを照合できないPRのパス {unverifiedPaths.length}件</p>
+          <ul>{unverifiedPaths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>
         </>}
       </>}
   </div>;
 }
 
-function OpenPullRequestWorktreeComparison({ path, pr, worktrees }: {
+function OpenPullRequestWorktreeComparisonBody({ path, pr, worktrees }: {
   path: string; pr: OpenPullRequest; worktrees: ProjectResponse["worktrees"];
 }) {
   const [selectedPath, setSelectedPath] = useState("");
   const selected = worktrees.find((worktree) => worktree.path === selectedPath);
   const revisions = selected === undefined ? null : pullRequestComparisonRevisions(pr.headRefOid, selected.head);
   const prRevisions = pullRequestComparisonRevisions(pr.baseRefOid, pr.headRefOid);
-  return <details className="pr-explorer-worktree-compare">
-    <summary>PRとworktreeを比較</summary>
+  return <>
     <div className="pr-explorer-inline-note">提出版 <code>{pr.headRefOid || "SHA未取得"}</code></div>
     {worktrees.length === 0 ? <p className="pr-explorer-inline-note">選択できるworktreeはありません。</p> : <>
       <label className="pr-explorer-select">
@@ -339,6 +374,16 @@ function OpenPullRequestWorktreeComparison({ path, pr, worktrees }: {
       {selected !== undefined && <OpenPullRequestWorktreeOverlap key={JSON.stringify([selected.path, prRevisions])}
         path={path} worktree={selected} revisions={prRevisions === null ? null : { number: pr.number, ...prRevisions }} />}
     </>}
+  </>;
+}
+
+function OpenPullRequestWorktreeComparison(props: Parameters<typeof OpenPullRequestWorktreeComparisonBody>[0]) {
+  const [hasOpened, setHasOpened] = useState(false);
+  return <details className="pr-explorer-worktree-compare" onToggle={(event) => {
+    if (event.currentTarget.open) setHasOpened(true);
+  }}>
+    <summary>PRとworktreeを比較</summary>
+    {hasOpened && <OpenPullRequestWorktreeComparisonBody {...props} />}
   </details>;
 }
 

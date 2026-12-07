@@ -35,11 +35,13 @@ export default function DesktopNotifications() {
 
   useEffect(() => {
     setAvailable("Notification" in window && window.isSecureContext);
-    try {
-      const active = localStorage.getItem(STORAGE_KEY) === "true" && "Notification" in window && Notification.permission === "granted";
+    const applyStoredEnabled = (stored: string | null) => {
+      const active = stored === "true" && "Notification" in window && Notification.permission === "granted";
       enabledRef.current = active;
       setEnabled(active);
-    } catch { setMessage("通知設定を読み込めませんでした。"); }
+    };
+    try { applyStoredEnabled(localStorage.getItem(STORAGE_KEY)); }
+    catch { setMessage("通知設定を読み込めませんでした。"); }
     const applyStoredScope = (stored: string | null) => {
       // Existing users have all-project notifications until they select a scope.
       const loaded = stored === null ? "all" : stored === "all" || stored === "favorites" ? stored : null;
@@ -50,13 +52,17 @@ export default function DesktopNotifications() {
     try { applyStoredScope(localStorage.getItem(SCOPE_STORAGE_KEY)); }
     catch { setScopeIssue("通知対象の設定を読み込めませんでした。"); }
 
-    const syncScope = (event: StorageEvent) => {
-      if (event.storageArea === localStorage && (event.key === SCOPE_STORAGE_KEY || event.key === null)) {
+    const syncSettings = (event: StorageEvent) => {
+      if (event.storageArea !== localStorage) return;
+      if (event.key === STORAGE_KEY || event.key === null) {
+        applyStoredEnabled(event.newValue);
+      }
+      if (event.key === SCOPE_STORAGE_KEY || event.key === null) {
         applyStoredScope(event.newValue);
       }
     };
-    window.addEventListener("storage", syncScope);
-    return () => window.removeEventListener("storage", syncScope);
+    window.addEventListener("storage", syncSettings);
+    return () => window.removeEventListener("storage", syncSettings);
   }, []);
 
   useEffect(() => {

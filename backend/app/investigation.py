@@ -7,7 +7,7 @@ import re
 import os
 import subprocess
 
-from app import compare, gitinfo, paths
+from app import compare, file_history, gitinfo, ignore_inspector, paths
 
 PAGE_SIZE = 50
 FORMAT = "%H%x00%s%x00%aI%x00%an%x00"
@@ -19,6 +19,40 @@ def run(repo, args):
     if value is None:
         raise RuntimeError("Gitの調査結果を取得できませんでした")
     return value
+
+
+def untracked_paths(repo, candidates: list[str]) -> dict[str, list[str]]:
+    # Keep each batch comfortably below Linux's argv budget, including pointers and NULs.
+    batch_limit = 64 * 1024
+    batches: list[list[str]] = [[]]
+    batch_size = 0
+    for candidate in dict.fromkeys(candidates):
+        file_history.validate_file_path(candidate)
+        arg_size = len(candidate.encode("utf-8")) + 9
+        if arg_size > batch_limit or any(part in {"", "."} for part in candidate.split("/")):
+            raise ValueError("ファイルの相対パスを指定してください")
+        if batch_size + arg_size > batch_limit:
+            batches.append([])
+            batch_size = 0
+        batches[-1].append(candidate)
+        batch_size += arg_size
+
+    matches: set[str] = set()
+    for batch in batches:
+        if not batch:
+            continue
+        response = ignore_inspector._read_bounded(
+            [gitinfo.GIT, "-C", repo, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", *batch],
+            max_bytes=1024 * 1024,
+        )
+        if response is None:
+            raise RuntimeError("未追跡ファイルを取得できませんでした")
+        raw, _ = response
+        if raw and not raw.endswith(b"\0"):
+            raise RuntimeError("Gitの応答形式が不正です")
+        returned = set(raw.split(b"\0"))
+        matches.update(candidate for candidate in batch if candidate.encode("utf-8") in returned)
+    return {"paths": sorted(matches)}
 
 
 def _validate_diff_regex(repo, pattern):

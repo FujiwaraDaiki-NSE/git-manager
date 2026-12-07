@@ -176,13 +176,15 @@ function StatusPane({ repo }: { repo: Repo }) {
     () => entries === undefined ? [] : listStatusFileExtensions(entries),
     [entries],
   );
-  const visible = useMemo(() => {
+  const matchingEntries = useMemo(() => {
     const searched = searchStatusFiles(availableEntries, query);
     const byDirectory = filterStatusFilesByDirectory(searched, directory);
-    const byExtension = filterStatusFilesByExtension(byDirectory, extension);
-    const byStatus = byExtension.filter((entry) => fileStatusGroups(entry.xy)[filter]);
-    return sortStatusFiles(byStatus, order);
-  }, [availableEntries, directory, extension, filter, order, query]);
+    return filterStatusFilesByExtension(byDirectory, extension);
+  }, [availableEntries, directory, extension, query]);
+  const visible = useMemo(
+    () => sortStatusFiles(matchingEntries.filter((entry) => fileStatusGroups(entry.xy)[filter]), order),
+    [matchingEntries, filter, order],
+  );
   const diffCommands = useMemo(
     () => entries === undefined ? null : buildStatusDiffCommands(repo.path, visible),
     [entries, repo.path, visible],
@@ -229,28 +231,28 @@ function StatusPane({ repo }: { repo: Repo }) {
   };
   return (
     <section className="status-pane" aria-labelledby="status-pane-title">
-      <div className="section-head"><h3 id="status-pane-title">変更ファイル</h3><code className="cmdhint">git status --short</code></div>
+      <div className="section-head"><h3 id="status-pane-title">変更項目</h3><code className="cmdhint">git status --short</code></div>
       {entries === undefined || repo.error || repo.pending ? <div className="inline-error" role="status">
-        <span>変更ファイルの状態は未取得です。</span>
+        <span>変更項目の状態は未取得です。</span>
         {repo.error && <span className="git-status-error-reason">{repo.error}</span>}
         <span>再走査で最新の状態を取得できます。</span>
       </div> : <>
         <div className="status-file-tools-panel">
-          <div className="status-file-tools-controls" aria-label="変更ファイルの表示条件">
-            <label className="status-file-search"><span>変更ファイルを検索</span><input type="search" aria-label="変更ファイルを検索" placeholder="ファイル名・パスで検索" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-            <label><span>ディレクトリ</span><select aria-label="変更ファイルをディレクトリで絞り込み" value={directory} onChange={(event) => setDirectory(event.target.value)}><option value={STATUS_FILE_DIRECTORY_ALL}>すべて</option>{directoryOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_DIRECTORY_ROOT ? "ルート" : item}</option>)}</select></label>
-            <label><span>拡張子</span><select aria-label="変更ファイルを拡張子で絞り込み" value={extension} onChange={(event) => setExtension(event.target.value)}><option value={STATUS_FILE_EXTENSION_ALL}>すべて</option>{extensionOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_EXTENSION_NONE ? "拡張子なし" : item}</option>)}</select></label>
+          <div className="status-file-tools-controls" aria-label="変更項目の表示条件">
+            <label className="status-file-search"><span>変更項目を検索</span><input type="search" aria-label="変更項目を検索" placeholder="名前・パスで検索" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+            <label><span>ディレクトリ</span><select aria-label="変更項目をディレクトリで絞り込み" value={directory} onChange={(event) => setDirectory(event.target.value)}><option value={STATUS_FILE_DIRECTORY_ALL}>すべて</option>{directoryOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_DIRECTORY_ROOT ? "ルート" : item}</option>)}</select></label>
+            <label><span>拡張子</span><select aria-label="変更項目を拡張子で絞り込み" value={extension} onChange={(event) => setExtension(event.target.value)}><option value={STATUS_FILE_EXTENSION_ALL}>すべて</option>{extensionOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_EXTENSION_NONE ? "拡張子なし" : item}</option>)}</select></label>
             <button className="status-file-order" type="button" onClick={() => setOrder((value) => value === "asc" ? "desc" : "asc")} aria-label={`パス順を${order === "asc" ? "降順" : "昇順"}に変更`} title={`現在はパス${order === "asc" ? "昇順" : "降順"}`}>{order === "asc" ? "パス順 ↑" : "パス順 ↓"}</button>
           </div>
           <div className="status-file-tools-summary">
-            <span role="status">{visible.length} / {entries.length} ファイル</span>
+            <span role="status">{visible.length} / {entries.length} 変更項目</span>
             {visible.length > 0 && <CopyButton value={changedPathList(visible)} label="表示中のパスをコピー" />}
             <button className="status-file-export" type="button" onClick={exportCsv} disabled={visible.length === 0} aria-label={`表示中の${visible.length}件をCSVで保存`}>表示中をCSV保存</button>
             <button className="status-file-reset" type="button" onClick={clearFilters} disabled={!hasFilters}>絞り込みを解除</button>
             <span className={`status-file-download-status${downloadStatus === "error" ? " is-error" : ""}`} role={downloadStatus === "error" ? "alert" : "status"} aria-live="polite">{downloadStatus === "success" ? "CSVの保存を開始しました。" : downloadStatus === "error" ? "CSVを保存できませんでした。" : ""}</span>
           </div>
         </div>
-        <div className="status-file-filters" role="group" aria-label="変更ファイルの状態で絞り込み">{filters.map(({ key, label }) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}<span>{entries.filter((entry) => fileStatusGroups(entry.xy)[key]).length}</span></button>)}</div>
+        <div className="status-file-filters" role="group" aria-label="変更項目の状態で絞り込み">{filters.map(({ key, label }) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}<span>{matchingEntries.filter((entry) => fileStatusGroups(entry.xy)[key]).length}</span></button>)}</div>
         <div className="status-file-list">
           {visible.map((entry) => {
             const rowStages = statusDiffStages(entry.xy, filter);
@@ -282,7 +284,7 @@ function StatusPane({ repo }: { repo: Repo }) {
                 />}
                 <code>{entry.original_path !== null && <>{entry.original_path} → </>}{entry.path}</code>
               </label>
-              <span className="status-file-description">{description}</span>
+              <span className="status-file-description">{description}{entry.path.endsWith("/") && "（ディレクトリ）"}</span>
               <span className="status-file-copy"><CopyButton value={entry.path} label={`${entry.path} のパスをコピー`} /></span>
               {rowStages.length > 0
                 ? rowStages.map((stage) => <button key={stage} className="status-file-diff-button" type="button" onClick={() => { setDiffStage(stage); setSelectedDiffFile(entry.path); }}>{rowStages.length === 1 ? "差分を表示" : stage === "staged" ? "ステージ済み差分" : "未ステージ差分"}</button>)
@@ -300,7 +302,7 @@ function StatusPane({ repo }: { repo: Repo }) {
               </div>}
             </div>;
           })}
-          {visible.length === 0 && <div className="status-file-empty">{hasNoUncommittedChanges(repo) ? "未コミットの変更なし" : "条件に一致する変更ファイルはありません。"}{hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}</div>}
+          {visible.length === 0 && <div className="status-file-empty">{hasNoUncommittedChanges(repo) ? "未コミットの変更なし" : "条件に一致する変更項目はありません。"}{hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}</div>}
         </div>
         {entries.some((entry) => statusStagePaths(entry).length > 0 || (entry.xy === "??" && entry.path.endsWith("/"))) && (
           <div className="status-file-command-copy" aria-label="ステージするコマンド">

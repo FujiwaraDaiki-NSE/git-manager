@@ -51,6 +51,7 @@ def test_inventory_contains_local_remote_and_all_commit_tags(repository: tuple[P
     assert result is not None
     assert result["pinned_hash"] == main
     assert result["revision"] == main
+    subprocess.run(["bash", "-n"], input=result["command"], text=True, check=True)
     assert result["truncated"] is False
     assert isinstance(result["observed_at"], float)
     assert all(set(item) == {"ref", "object_hash", "peeled_commit", "type"} for item in result["refs"])

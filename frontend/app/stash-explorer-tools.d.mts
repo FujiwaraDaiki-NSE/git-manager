@@ -6,6 +6,8 @@ export type StashSummary = {
   subject: string;
   date: string;
   head_parent: string | null;
+  /** SHA of the third parent when its tree contains untracked files. */
+  untracked_parent: string | null;
 };
 
 export type StashFile = {

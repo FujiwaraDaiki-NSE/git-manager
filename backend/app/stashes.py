@@ -8,6 +8,7 @@ being shown and avoids presenting untracked files as ordinary tracked edits.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -22,6 +23,10 @@ FULL_HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$", re.IGNORECASE)
 LIST_FORMAT = "%H%x00%gd%x00%gs%x00%cI%x00%P%x00"
 LIST_COMMAND = f"git stash list --format='{LIST_FORMAT}'"
 PATCH_MAX_BYTES = detail.PATCH_MAX_BYTES
+EMPTY_TREE_HASHES = {
+    hashlib.sha1(b"tree 0\0", usedforsecurity=False).hexdigest(),
+    hashlib.sha256(b"tree 0\0").hexdigest(),
+}
 
 
 class StashNotFound(LookupError):
@@ -59,8 +64,12 @@ def _parse_inventory(raw: str) -> list[dict[str, str | None]] | None:
             commit_hash = commit_hash.removeprefix("\n")
         if not valid_hash(commit_hash) or not selector:
             return None
-        head_parent = parents.partition(" ")[0]
+        parent_hashes = parents.split(" ")
+        head_parent = parent_hashes[0]
         if head_parent and not valid_hash(head_parent):
+            return None
+        untracked_parent = parent_hashes[2] if len(parent_hashes) >= 3 else None
+        if untracked_parent is not None and not valid_hash(untracked_parent):
             return None
         entries.append(
             {
@@ -69,6 +78,7 @@ def _parse_inventory(raw: str) -> list[dict[str, str | None]] | None:
                 "subject": subject,
                 "date": date,
                 "head_parent": head_parent.lower() if head_parent else None,
+                "untracked_parent": untracked_parent.lower() if untracked_parent is not None else None,
             }
         )
     return entries
@@ -79,6 +89,8 @@ def get_stashes(repo: str) -> dict[str, Any] | None:
 
     An empty, valid repository is represented by ``{"stashes": []}``; it is
     intentionally distinct from a failed ``git stash list`` invocation.
+    Each ``untracked_parent`` is the third parent SHA if its tree is nonempty,
+    or ``None`` otherwise.
     """
 
     raw, status = gitinfo._run_with_status(repo, ["stash", "list", f"--format={LIST_FORMAT}"])
@@ -87,6 +99,26 @@ def get_stashes(repo: str) -> dict[str, Any] | None:
     entries = _parse_inventory(raw)
     if entries is None:
         return None
+    parents = {entry["untracked_parent"] for entry in entries if entry["untracked_parent"] is not None}
+    if parents:
+        raw = gitinfo._run(repo, [
+            "log", "--no-walk", "--no-show-signature", "--no-notes", "--no-color",
+            "--format=%H %T", *sorted(parents), "--",
+        ])
+        if raw is None:
+            return None
+        trees = {}
+        for line in raw.splitlines():
+            parent, _, tree = line.partition(" ")
+            if not valid_hash(tree):
+                return None
+            trees[parent] = tree
+        if trees.keys() != parents:
+            return None
+        for entry in entries:
+            parent = entry["untracked_parent"]
+            if parent is not None and trees[parent] in EMPTY_TREE_HASHES:
+                entry["untracked_parent"] = None
     return {"stashes": entries, "command": LIST_COMMAND}
 
 
@@ -254,7 +286,7 @@ def get_stash(repo: str, fullhash: str) -> dict[str, Any] | None:
     if tracked is None:
         return None
 
-    untracked_parent = parents[2] if len(parents) == 3 else None
+    untracked_parent = entry["untracked_parent"]
     untracked_command: str | None = None
     untracked: dict[str, Any] | None
     if untracked_parent is not None:

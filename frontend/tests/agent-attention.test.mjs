@@ -92,7 +92,8 @@ function mountNotifications(storage) {
   };
 }
 
-const enabledNotificationSettings = () => new Map([['gitdash.desktop-notifications', 'true']]);
+const enabledKey = 'gitdash.desktop-notifications';
+const enabledNotificationSettings = () => new Map([[enabledKey, 'true']]);
 const scopeKey = 'gitdash.desktop-notification-scope';
 
 test('notification body leads with the changed question and keeps existing dispatch rules', () => {
@@ -142,6 +143,27 @@ test('cross-tab scope changes update the selection and the notification filter',
   second.listener({ ...event(5, 'blocked'), project_id: 'q' });
   second.listener(event(6, 'blocked'));
   assert.deepEqual(second.notifications, ['main']);
+});
+
+test('cross-tab enabled changes update the button state and desktop delivery', () => {
+  const settings = enabledNotificationSettings();
+  const storage = { getItem: key => settings.get(key) ?? null };
+  const { listener, notifications, onStorage, stateUpdates } = mountNotifications(storage);
+
+  settings.set(enabledKey, 'false');
+  onStorage({ storageArea: storage, key: enabledKey, newValue: 'false' });
+  assert.equal(stateUpdates.at(-1), false);
+  listener(event(5, 'blocked', 'disabled'));
+
+  settings.set(enabledKey, 'true');
+  onStorage({ storageArea: storage, key: enabledKey, newValue: 'true' });
+  assert.equal(stateUpdates.at(-1), true);
+  listener(event(6, 'blocked', 'enabled'));
+
+  settings.clear();
+  onStorage({ storageArea: storage, key: null, newValue: null });
+  listener(event(7, 'blocked', 'cleared'));
+  assert.deepEqual(notifications, ['enabled']);
 });
 
 test('invalid scope and unreadable favorites suppress desktop delivery and expose a status', () => {

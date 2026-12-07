@@ -62,6 +62,10 @@ export function rowStatus(row) {
 
 export function branchJumpLabel(row, name, duplicateName) {
   if (!duplicateName) return name;
+  if (row.status === "detached") {
+    const path = row.locals[0]?.path;
+    return `${name} · ${path ?? "作業パス未取得"}`;
+  }
   const pullRequest = historicalPullRequestLabel(row);
   const label = pullRequest ?? (row.status === "remote_only" ? row.remote_ref : rowStatus(row)[0]);
   return `${name} · ${label}`;

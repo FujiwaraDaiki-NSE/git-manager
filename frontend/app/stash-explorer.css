@@ -151,6 +151,19 @@
 
 .stash-explorer-tools select { cursor: pointer; }
 
+.stash-explorer-tools .stash-explorer-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.stash-explorer-checkbox input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+
 .stash-explorer-filter-actions {
   display: flex;
   flex: 1 1 100%;

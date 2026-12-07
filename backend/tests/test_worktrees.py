@@ -604,7 +604,10 @@ def test_failed_worktree_status_only_suggests_pruning_when_git_marks_it_prunable
     (worktree / "draft.txt").write_text("unfinished")
     dirty = gitinfo.collect(str(worktree), worktree_state="ok", merged=True)
     assert dirty["error"] is None
-    assert dirty["next_command"]["command"] == "git add -A"
+    assert dirty["next_command"] == {
+        "command": "git add -A",
+        "reason": "このworktreeの変更をすべてステージします（『状態』でチェックした項目だけではありません）",
+    }
     (worktree / "draft.txt").unlink()
     clean = gitinfo.collect(str(worktree), worktree_state="ok", merged=True)
     assert clean["error"] is None

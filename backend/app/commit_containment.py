@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import selectors
+import shlex
 import subprocess
 import time
 from typing import Any
@@ -42,7 +43,7 @@ REF_FORMAT = (
 )
 CONTAINMENT_COMMAND = (
     "git for-each-ref --contains=<pinned-commit> --sort=refname "
-    f"--format={REF_FORMAT} refs/heads refs/remotes refs/tags"
+    f"{shlex.quote(f'--format={REF_FORMAT}')} refs/heads refs/remotes refs/tags"
 )
 
 

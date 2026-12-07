@@ -202,10 +202,11 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
 
   const closeSwitcher = () => setOpen(false);
   const handleResultClick = (event: ReactMouseEvent<HTMLAnchorElement>, path: string | null) => {
-    if (!event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-      previousFocus.current = null;
-    }
+    if (event.defaultPrevented) return;
     rememberRecentPath(path);
+    // Modified clicks open another tab; keep this switcher and its search as-is.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    previousFocus.current = null;
     closeSwitcher();
   };
   const hasQuery = query.trim().length > 0;

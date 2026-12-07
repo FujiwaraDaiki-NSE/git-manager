@@ -877,6 +877,7 @@ function useDialogKeyboard(
       // URL remain intact until the nested dialog is closed.
       if (dialogStack.at(-1) !== entry || document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
+        if (event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         onClose();
@@ -1097,6 +1098,8 @@ export default function ProjectControl() {
     setProject((current) => current === null ? null : mergeProjectAgentEvent(current, event));
   }), [subscribeAgentEvents]);
 
+  // Only navigation or teardown should cancel the active request.
+  const refreshProjectRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (invalidUrlKey) return;
     if (!urlState.path) {
@@ -1106,36 +1109,70 @@ export default function ProjectControl() {
       setProjectError({ path: urlState.path, range: projectFetchRange, message: "プロジェクトが指定されていません。一覧からプロジェクトを選択してください。" });
       return;
     }
-    const controller = new AbortController();
-    setProjectLoading(true);
-    setProjectError(null);
     const projectPath = urlState.path;
-    const timer = window.setTimeout(() => {
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+    let hasStarted = false;
+    let refreshPending = false;
+
+    function startRequest() {
+      timer = null;
+      hasStarted = true;
+      const request = new AbortController();
+      controller = request;
+      setProjectLoading(true);
+      setProjectError(null);
       // Replay every report delivered while the response was in flight.
       const reports: AgentEvent[] = [];
       const unsubscribe = subscribeAgentEvents((event) => reports.push(event));
-      controller.signal.addEventListener("abort", unsubscribe, { once: true });
-      void fetch(`/api/project?path=${encodeURIComponent(projectPath)}&range=${encodeURIComponent(projectFetchRange)}`, { cache: "no-store", signal: controller.signal })
+      request.signal.addEventListener("abort", unsubscribe, { once: true });
+      void fetch(`/api/project?path=${encodeURIComponent(projectPath)}&range=${encodeURIComponent(projectFetchRange)}`, { cache: "no-store", signal: request.signal })
         .then(async (response) => { if (!response.ok) throw new Error(response.status === 404 ? "指定されたプロジェクトが見つかりません。一覧から選び直してください。" : `サーバーから情報を取得できませんでした（HTTP ${response.status}）。`); return (await response.json()) as ProjectResponse; })
         .then((value) => {
-          if (controller.signal.aborted) return;
+          if (request.signal.aborted) return;
           setProject(reports.reduce(mergeProjectAgentEvent, value));
           setLoadedRequest({ path: projectPath, range: projectFetchRange });
         })
         .catch((reason: unknown) => {
-          if (controller.signal.aborted) return;
+          if (request.signal.aborted) return;
           const message = reason instanceof TypeError ? "サーバーとの通信を確認してから再試行してください。" : reason instanceof Error ? reason.message : "情報の取得に失敗しました。";
           setProjectError({ path: projectPath, range: projectFetchRange, message });
         })
         .finally(() => {
-          if (!controller.signal.aborted) setProjectLoading(false);
-          controller.signal.removeEventListener("abort", unsubscribe);
+          request.signal.removeEventListener("abort", unsubscribe);
           unsubscribe();
+          if (request.signal.aborted) return;
+          controller = null;
+          setProjectLoading(false);
+          if (refreshPending) {
+            refreshPending = false;
+            refresh();
+          }
         });
-      // Explicit project/range navigation should start immediately. Debounce
-      // background observations only, where several SSE updates can coalesce.
-    }, loadedRequest?.path === projectPath && loadedRequest.range === projectFetchRange ? 180 : 0);
-    return () => { window.clearTimeout(timer); controller.abort(); };
+    }
+
+    function refresh() {
+      if (controller !== null) {
+        refreshPending = true;
+        return;
+      }
+      if (timer !== null) {
+        if (!hasStarted) return;
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(startRequest, hasStarted ? 180 : 0);
+    }
+
+    refreshProjectRef.current = refresh;
+    return () => {
+      refreshProjectRef.current = null;
+      if (timer !== null) window.clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [invalidUrlKey, projectFetchRange, subscribeAgentEvents, urlState.path]);
+
+  useEffect(() => {
+    refreshProjectRef.current?.();
   }, [invalidUrlKey, projectFetchRange, projectStateKey, projectUpdateToken, reloadToken, subscribeAgentEvents, urlState.path]);
 
   const selectedHash = urlState.event;
@@ -1143,7 +1180,8 @@ export default function ProjectControl() {
   useEffect(() => {
     if (!selectedHash && !selectedLane && !urlState.branchRow) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || gitPath || document.querySelector("dialog[open]")) return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || gitPath || document.querySelector("dialog[open]")) return;
       event.preventDefault();
       updateUrl({ event: null, lane: null, branchRow: null });
     };

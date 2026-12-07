@@ -416,7 +416,10 @@ def next_command(
     if unstaged:
         return {"command": "git add -p", "reason": "未ステージの変更があります"}
     if untracked and not staged:
-        return {"command": "git add -A", "reason": "未追跡ファイルがあります"}
+        return {
+            "command": "git add -A",
+            "reason": "このworktreeの変更をすべてステージします（『状態』でチェックした項目だけではありません）",
+        }
     if staged:
         return {"command": "git commit", "reason": "ステージ済みの変更があります"}
     if info["detached"]:

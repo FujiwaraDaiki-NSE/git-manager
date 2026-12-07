@@ -10,7 +10,7 @@ import ts from "typescript";
 const source = new URL("../app/project-control.tsx", import.meta.url);
 const require = createRequire(source);
 const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
-  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });
 const fixture = {
   id: "alpha", name: "Alpha", main_path: "/alpha", events: [], lanes: [], worktrees: [],
@@ -34,7 +34,7 @@ function navigation() {
     } },
     addEventListener() {},
     removeEventListener() {},
-    setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
+    setTimeout(callback, delay) { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout(id) { timers.delete(id); },
   };
   const hooks = {
@@ -54,8 +54,9 @@ function navigation() {
     },
   };
   const stream = { repos: new Map(), projectUpdates: new Map(), subscribeAgentEvents: () => () => {} };
-  const fetch = (url) => new Promise((resolve) => requests.push({
+  const fetch = (url, { signal }) => new Promise((resolve) => requests.push({
     params: new URL(url, window.location).searchParams,
+    signal,
     respond: (value, status = 200) => resolve({ ok: status === 200, status, json: async () => value }),
   }));
   new Function("require", "exports", "window", "document", "fetch", outputText)((id) => {
@@ -71,16 +72,23 @@ function navigation() {
     cursor = effectIndex = 0;
     return exports.default();
   }
-  function startRequest() {
+  function runEffects() {
     render();
     effects.forEach((entry) => entry.run?.());
-    for (const [id, callback] of timers) {
+  }
+  function startRequest() {
+    runEffects();
+    for (const [id, { callback }] of timers) {
       timers.delete(id);
       callback();
     }
     return requests.at(-1);
   }
-  return { render, startRequest, document, window, history };
+  return {
+    render, runEffects, startRequest, document, window, history, stream, requests,
+    scheduledDelays: () => [...timers.values()].map(({ delay }) => delay),
+    unmount: () => effects.forEach((entry) => entry.cleanup?.()),
+  };
 }
 
 function find(node, predicate) {
@@ -94,6 +102,60 @@ function find(node, predicate) {
 
 const byRole = (node, role) => find(node, (element) => element.props.role === role);
 const byId = (node, id) => find(node, (element) => element.props.id === id);
+
+test("取得中の worktree 更新を集約し、初回表示後に一度だけ再取得する", async () => {
+  const ui = navigation();
+  ui.runEffects();
+  assert.deepEqual(ui.scheduledDelays(), [0]);
+  const initial = ui.startRequest();
+  for (const head of ["a", "b", "c"]) {
+    ui.stream.repos = new Map([["/alpha", { path: "/alpha", head }]]);
+    ui.startRequest();
+  }
+  assert.deepEqual(ui.requests, [initial]);
+  assert.equal(initial.signal.aborted, false);
+  assert.deepEqual(ui.scheduledDelays(), []);
+
+  initial.respond(fixture);
+  await setImmediate();
+  assert.ok(byId(ui.render(), "project-panel-flow"));
+  assert.deepEqual(ui.scheduledDelays(), [180]);
+  const refresh = ui.startRequest();
+  assert.deepEqual(ui.requests, [initial, refresh]);
+  assert.notEqual(refresh, initial);
+  refresh.respond(fixture);
+  await setImmediate();
+  assert.deepEqual(ui.scheduledDelays(), []);
+});
+
+test("期間やパスの変更とアンマウントで取得を中断し、予約した再取得を取り消す", async () => {
+  const ui = navigation();
+  const initial = ui.startRequest();
+  ui.stream.repos = new Map([["/alpha", { path: "/alpha", head: "new" }]]);
+  ui.runEffects();
+
+  ui.window.location.searchParams.set("tab", "activity");
+  // The URL sync effect updates the state for the next render.
+  ui.runEffects();
+  ui.runEffects();
+  assert.equal(initial.signal.aborted, true);
+  assert.deepEqual(ui.scheduledDelays(), [0]);
+  const activity = ui.startRequest();
+  assert.equal(activity.params.get("range"), "7d");
+  initial.respond(fixture);
+  await setImmediate();
+  assert.deepEqual(ui.scheduledDelays(), []);
+
+  ui.window.location.searchParams.set("path", "/beta");
+  ui.runEffects();
+  ui.runEffects();
+  assert.equal(activity.signal.aborted, true);
+  assert.deepEqual(ui.scheduledDelays(), [0]);
+  const other = ui.startRequest();
+  assert.equal(other.params.get("path"), "/beta");
+  ui.unmount();
+  assert.equal(other.signal.aborted, true);
+});
 
 test("空の path は path 未指定と同じエラーを表示する", () => {
   const alerts = [null, ""].map((path) => {
