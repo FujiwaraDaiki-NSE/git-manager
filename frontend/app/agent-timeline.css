@@ -460,15 +460,10 @@
 .desktop-notifications > label { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; font-size: 11px; }
 .desktop-notifications > span { display: block; margin-top: 4px; color: var(--control-muted); font-size: 11px; }
 @media (max-width: 900px) {
-  .workspace-agent-layout { padding-top: 0; }
-  .agent-sidebar-controls { position: sticky; top: 0; z-index: 41; padding: 8px 16px; background: var(--control-bg); border-bottom: 1px solid var(--control-border); }
-  .workspace-agent-sidebar { position: static; }
+  .workspace-agent-layout { display: flex; flex-direction: column; padding-top: 0; }
+  .agent-sidebar-controls { position: sticky; top: 0; z-index: 41; padding: 8px 16px; background: var(--control-bg); border-bottom: 1px solid var(--control-border); order: 0; width: 100%; box-sizing: border-box; }
+  .workspace-agent-sidebar { position: static; order: 1; width: 100%; }
   .workspace-agent-sidebar .agent-timeline-sidebar { position: relative; top: auto; margin: 8px 16px; max-height: 45dvh; }
-}
-@media (max-width: 900px) {
-  .workspace-agent-layout { display: flex; flex-direction: column; }
-  .agent-sidebar-controls { order: 0; width: 100%; box-sizing: border-box; }
-  .workspace-agent-sidebar { order: 1; width: 100%; }
   .workspace-primary { order: 2; width: 100%; }
 }
 

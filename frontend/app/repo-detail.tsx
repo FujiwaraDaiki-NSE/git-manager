@@ -192,7 +192,8 @@ function StatusPane({ repo }: { repo: Repo }) {
   const fileKey = (entry: NonNullable<Repo["entries"]>[number]) =>
     JSON.stringify([entry.path, entry.original_path, entry.xy]);
   const selectedVisibleFiles = visible.filter((entry) => selectedFiles.has(fileKey(entry)));
-  const stageFiles = selectedVisibleFiles.filter((entry) => statusStagePaths(entry).length > 0);
+  const visibleStageFiles = visible.filter((entry) => statusStagePaths(entry).length > 0);
+  const stageFiles = visibleStageFiles.filter((entry) => selectedFiles.has(fileKey(entry)));
   const stageCommands = buildStatusStageCommands(repo.path, stageFiles);
   const hasHead = Boolean(repo.head);
   const unstageCommand = buildStatusUnstageCommand(repo.path, hasHead, selectedVisibleFiles, availableEntries);
@@ -240,8 +241,26 @@ function StatusPane({ repo }: { repo: Repo }) {
         <div className="status-file-tools-panel">
           <div className="status-file-tools-controls" aria-label="変更項目の表示条件">
             <label className="status-file-search"><span>変更項目を検索</span><input type="search" aria-label="変更項目を検索" placeholder="名前・パスで検索" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-            <label><span>ディレクトリ</span><select aria-label="変更項目をディレクトリで絞り込み" value={directory} onChange={(event) => setDirectory(event.target.value)}><option value={STATUS_FILE_DIRECTORY_ALL}>すべて</option>{directoryOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_DIRECTORY_ROOT ? "ルート" : item}</option>)}</select></label>
-            <label><span>拡張子</span><select aria-label="変更項目を拡張子で絞り込み" value={extension} onChange={(event) => setExtension(event.target.value)}><option value={STATUS_FILE_EXTENSION_ALL}>すべて</option>{extensionOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_EXTENSION_NONE ? "拡張子なし" : item}</option>)}</select></label>
+            <label>
+              <span>ディレクトリ</span>
+              <select aria-label="変更項目をディレクトリで絞り込み" value={directory} onChange={(event) => setDirectory(event.target.value)}>
+                <option value={STATUS_FILE_DIRECTORY_ALL}>すべて</option>
+                {directory !== STATUS_FILE_DIRECTORY_ALL && !directoryOptions.includes(directory) && (
+                  <option value={directory}>{`${directory === STATUS_FILE_DIRECTORY_ROOT ? "ルート" : directory}（現在0件）`}</option>
+                )}
+                {directoryOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_DIRECTORY_ROOT ? "ルート" : item}</option>)}
+              </select>
+            </label>
+            <label>
+              <span>拡張子</span>
+              <select aria-label="変更項目を拡張子で絞り込み" value={extension} onChange={(event) => setExtension(event.target.value)}>
+                <option value={STATUS_FILE_EXTENSION_ALL}>すべて</option>
+                {extension !== STATUS_FILE_EXTENSION_ALL && !extensionOptions.includes(extension) && (
+                  <option value={extension}>{`${extension === STATUS_FILE_EXTENSION_NONE ? "拡張子なし" : extension}（現在0件）`}</option>
+                )}
+                {extensionOptions.map((item) => <option key={item} value={item}>{item === STATUS_FILE_EXTENSION_NONE ? "拡張子なし" : item}</option>)}
+              </select>
+            </label>
             <button className="status-file-order" type="button" onClick={() => setOrder((value) => value === "asc" ? "desc" : "asc")} aria-label={`パス順を${order === "asc" ? "降順" : "昇順"}に変更`} title={`現在はパス${order === "asc" ? "昇順" : "降順"}`}>{order === "asc" ? "パス順 ↑" : "パス順 ↓"}</button>
           </div>
           <div className="status-file-tools-summary">
@@ -307,6 +326,14 @@ function StatusPane({ repo }: { repo: Repo }) {
         {entries.some((entry) => statusStagePaths(entry).length > 0 || (entry.xy === "??" && entry.path.endsWith("/"))) && (
           <div className="status-file-command-copy" aria-label="ステージするコマンド">
             <h4>選んだファイルをステージ</h4>
+            <button
+              className="subtle-button"
+              type="button"
+              disabled={visibleStageFiles.length === 0}
+              onClick={() => setSelectedFiles((previous) => new Set([...previous, ...visibleStageFiles.map(fileKey)]))}
+            >
+              表示中のステージ対象をすべて選択
+            </button>
             <p role="status">表示中の選択 {stageFiles.length} 件</p>
             {visible.some((entry) => entry.xy === "??" && entry.path.endsWith("/")) && (
               <p className="status-file-diff-note">未追跡ディレクトリの行は、中のファイルを個別に選べないため対象外です。</p>
@@ -744,7 +771,7 @@ export default function RepoDetail({
   useEffect(() => {
     setGraph(null);
     setGraphLimit(GRAPH_LIMIT_STEP);
-  }, [repo.path, allRefs]);
+  }, [repo.path]);
 
   useEffect(() => {
     if (activeTab !== "graph") {
@@ -930,7 +957,11 @@ export default function RepoDetail({
               <input
                 type="checkbox"
                 checked={allRefs}
-                onChange={(event) => setAllRefs(event.target.checked)}
+                onChange={(event) => {
+                  setAllRefs(event.target.checked);
+                  setGraphLimit(GRAPH_LIMIT_STEP);
+                  setGraph(null);
+                }}
               />
               --all
             </label>

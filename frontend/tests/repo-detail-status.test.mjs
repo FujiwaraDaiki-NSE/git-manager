@@ -2,30 +2,150 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { createElement } from "react";
+import { setImmediate } from "node:timers/promises";
+import { Children, createElement, isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
-test("Git detail exposes the conflict inspector for the selected worktree only when status confirms a conflict", () => {
-  const source = new URL("../app/repo-detail.tsx", import.meta.url);
-  const compiled = ts.transpileModule(readFileSync(source, "utf8"), {
-    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
-  });
-  const requireApp = createRequire(source);
+const source = new URL("../app/repo-detail.tsx", import.meta.url);
+const compiled = ts.transpileModule(readFileSync(source, "utf8") + "\nexport { StatusPane };", {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+});
+const requireApp = createRequire(source);
+
+function loadComponents({ hooks, fetch } = {}) {
   const module = { exports: {} };
-  new Function("require", "exports", compiled.outputText)((id) => {
+  new Function("require", "exports", "fetch", compiled.outputText)((id) => {
+    if (id === "react" && hooks) return hooks;
     if (id === "./conflict-inspector") {
       return { default: ({ path }) => createElement("div", { "data-conflict-repo": path }) };
     }
     if (id === "./status") return { codeColor: () => undefined, stateBadges: () => [] };
     if (id === "./git-state-facts") return { OperationFacts: () => null };
+    if (id === "./graph-view") return { GraphView: () => null };
     if (id.startsWith("./") && !id.endsWith(".mjs")) return { default: () => null };
     return requireApp(id);
-  }, module.exports);
+  }, module.exports, fetch);
+  return module.exports;
+}
 
+function interactiveRender(component, fetch) {
+  const state = [];
+  const effects = [];
+  let stateIndex;
+  let effectIndex;
+  let pendingEffects;
+  const components = loadComponents({ fetch, hooks: {
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial;
+      return [state[index], (next) => {
+        state[index] = typeof next === "function" ? next(state[index]) : next;
+      }];
+    },
+    useMemo: (compute) => compute(),
+    useEffect(effect, deps) {
+      const index = effectIndex++;
+      const previous = effects[index];
+      if (previous && deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
+      pendingEffects.push(() => {
+        previous?.cleanup?.();
+        effects[index] = { deps, cleanup: effect() };
+      });
+    },
+  } });
+  return (props) => {
+    stateIndex = 0;
+    effectIndex = 0;
+    pendingEffects = [];
+    const tree = components[component](props);
+    pendingEffects.forEach((run) => run());
+    return tree;
+  };
+}
+
+function findElement(tree, predicate) {
+  if (!isValidElement(tree)) return undefined;
+  if (predicate(tree)) return tree;
+  return Children.toArray(tree.props.children).map((child) => findElement(child, predicate)).find(Boolean);
+}
+
+test("Git detail exposes the conflict inspector for the selected worktree only when status confirms a conflict", () => {
+  const { default: RepoDetail } = loadComponents();
   const repo = { path: "/linked", common_dir: "/main", entries: [{ xy: "UU", path: "file", original_path: null }] };
-  const render = (repo) => renderToStaticMarkup(createElement(module.exports.default, { repo, activeTab: "status" }));
+  const render = (repo) => renderToStaticMarkup(createElement(RepoDetail, { repo, activeTab: "status" }));
   assert.match(render(repo), /data-conflict-repo="\/linked"/);
   assert.doesNotMatch(render({ ...repo, entries: [] }), /data-conflict-repo/);
   assert.doesNotMatch(render({ ...repo, error: "git status を実行できませんでした" }), /data-conflict-repo/);
+});
+
+test("status refresh keeps the selected directory and extension when their last entry disappears", () => {
+  const render = interactiveRender("StatusPane");
+  const entry = (path) => ({ xy: ".M", path, original_path: null });
+  const remaining = entry("lib/app.ts");
+  const repo = { path: "/linked", entries: [entry("src/app.tsx"), remaining] };
+  const field = (tree, name) => findElement(tree, (node) => node.props["aria-label"] === `変更項目を${name}で絞り込み`);
+  field(render({ repo }), "ディレクトリ").props.onChange({ target: { value: "src" } });
+  field(render({ repo }), "拡張子").props.onChange({ target: { value: ".tsx" } });
+
+  const refreshedRepo = { ...repo, entries: [remaining] };
+  const refreshed = render({ repo: refreshedRepo });
+  const markup = renderToStaticMarkup(refreshed);
+  assert.match(markup, /<option value="src" selected="">src（現在0件）<\/option>/);
+  assert.match(markup, /<option value="\.tsx" selected="">\.tsx（現在0件）<\/option>/);
+  assert.match(markup, /0 \/ 1 変更項目/);
+  field(refreshed, "ディレクトリ").props.onChange({ target: { value: "/" } });
+  field(refreshed, "拡張子").props.onChange({ target: { value: "all" } });
+  assert.match(renderToStaticMarkup(render({ repo: refreshedRepo })), /1 \/ 1 変更項目/);
+});
+
+test("bulk stage selection adds only visible eligible rows and preserves hidden selections", () => {
+  const renderPane = interactiveRender("StatusPane");
+  const entries = [
+    ["src/app.ts", ".M"], ["src/new.ts", "??"], ["src/cache/", "??"],
+    ["lib/selected.ts", ".M"], ["lib/unselected.ts", ".M"],
+  ].map(([path, xy]) => ({ xy, path, original_path: null }));
+  const render = () => renderPane({ repo: { path: "/linked", entries } });
+  const search = () => findElement(render(), (node) => node.props.type === "search");
+  findElement(render(), (node) => node.props["aria-label"] === "lib/selected.ts をステージ対象に選択")
+    .props.onChange({ currentTarget: { checked: true } });
+  search().props.onChange({ target: { value: "src/" } });
+  findElement(render(), (node) => node.props.children === "表示中のステージ対象をすべて選択").props.onClick();
+
+  const command = (label) => findElement(render(), (node) => node.props.label === label).props.value;
+  const expectedPaths = "':(literal)src/app.ts' ':(literal)src/new.ts'";
+  assert.match(renderToStaticMarkup(render()), /表示中の選択 2 件/);
+  assert.equal(command("ステージするコマンドをコピー"), `git -C '/linked' add -- ${expectedPaths}`);
+  assert.equal(command("ステージの dry-run コマンドをコピー"), `git -C '/linked' add --dry-run -- ${expectedPaths}`);
+  search().props.onChange({ target: { value: "" } });
+  assert.equal(command("ステージするコマンドをコピー"),
+    `git -C '/linked' add -- ':(literal)lib/selected.ts' ${expectedPaths}`);
+});
+
+test("changing --all after loading more requests the graph once at 200 rows", async () => {
+  const requests = [];
+  const renderDetail = interactiveRender("default", async (request) => {
+    const url = new URL(request, "http://gitdash.test");
+    assert.equal(url.pathname, "/api/repo/graph");
+    const limit = url.searchParams.get("limit");
+    requests.push([url.searchParams.get("all"), limit]);
+    return { ok: true, json: async () => ({
+      rows: Array.from({ length: Number(limit) }, (_, i) => ({ hash: String(i) })),
+      branch_heads: [], truncated: true,
+    }) };
+  });
+  const repo = { path: "/linked", common_dir: "/main" };
+  const render = () => renderDetail({ repo, activeTab: "graph" });
+  render();
+  await setImmediate();
+  findElement(render(), (node) => node.type === "button" && node.props.children[0] === "さらに表示（+").props.onClick();
+  render();
+  await setImmediate();
+  assert.deepEqual(requests, [["false", "200"], ["false", "400"]]);
+
+  findElement(render(), (node) => node.props.type === "checkbox").props.onChange({ target: { checked: true } });
+  render();
+  await setImmediate();
+  render();
+  assert.deepEqual(requests.slice(2), [["true", "200"]]);
 });

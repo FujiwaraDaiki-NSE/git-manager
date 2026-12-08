@@ -17,6 +17,7 @@ import { updateProjectUrl } from "./project-flow.mjs";
 import ThemeControl from "./theme-control";
 import RescanControl from "./rescan-control";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 import {
   AGENT_SUMMARY_LABELS,
   FAVORITES_STORAGE_KEY,
@@ -144,7 +145,7 @@ function ProjectCard({
   density: CardDensity;
   homeQuery: string;
   showPath: boolean;
-  onFavorite: () => void;
+  onFavorite: (event: MouseEvent<HTMLButtonElement>) => void;
   onInteractEnd: () => void;
   onInteractStart: () => void;
 }) {
@@ -425,19 +426,33 @@ export default function Page() {
   }, [readSavedViews]);
   const persistViews = (change: (current: typeof savedViews) => typeof savedViews | null) => {
     const current = readSavedViews();
-    if (current === null) return;
+    if (current === null) return false;
     const next = change(current);
-    if (next === null) return;
+    if (next === null) return false;
     try {
       window.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(next));
       setSavedViews(next);
-      setViewName("");
+      return true;
     } catch {
       setSavedViewsIssue("表示条件の変更を保存できませんでした。保存済みの条件は変更していません。");
+      return false;
     }
   };
   const [favoritesStorageIssue, setFavoritesStorageIssue] = useState<"read" | "format" | "write" | "reset" | null>(null);
   const gridRef = useRef<HTMLElement>(null);
+  const favoritesOnlyButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFavoriteFocus = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const index = pendingFavoriteFocus.current;
+    pendingFavoriteFocus.current = null;
+    if (index === null) return;
+    const buttons = gridRef.current?.querySelectorAll<HTMLButtonElement>(".project-favorite");
+    if (!buttons?.length) {
+      favoritesOnlyButtonRef.current?.focus();
+      return;
+    }
+    buttons[Math.min(index, buttons.length - 1)].focus();
+  }, [favorites]);
   const [acknowledgements, setAcknowledgements] = useState<Acknowledgements | null>(null);
   useEffect(() => {
     const read = () => {
@@ -609,7 +624,11 @@ export default function Page() {
   const divergedProjects = useMemo(() => divergedWorktreesByProject(repos.values()), [repos]);
   const stashProjects = useMemo(() => projectsWithStashes(projects, repos), [projects, repos]);
   const gitProjectCounts = useMemo(() => Object.fromEntries(gitFilters.map(({ key }) => [key, gitCountProjects.filter((project) => matchesGitFilter(project, key)).length])), [gitCountProjects]);
-  const toggleFavorite = (projectId: string) => {
+  const toggleFavorite = (projectId: string, index: number, event: MouseEvent<HTMLButtonElement>) => {
+    if (event.detail === 0 && view.favoritesOnly && favorites.has(projectId)) {
+      pendingFavoriteFocus.current = index;
+      if (visible.length === 1) finishInteraction();
+    }
     setFavorites((current) => {
       const next = new Set(current);
       if (next.has(projectId)) next.delete(projectId);
@@ -690,9 +709,10 @@ export default function Page() {
       </details>}
       {invalidUrlParams.length === 0 && <section className="home-toolbar" aria-label="プロジェクト検索と絞り込み">
         <label className="home-search"><span className="sr-only">プロジェクトを検索</span><span aria-hidden="true">⌕</span><input ref={searchRef} aria-keyshortcuts="/" value={view.query} onChange={(event) => applyView({ query: event.target.value }, "replace")} placeholder="プロジェクト、パス、リモートを検索" type="search" /><kbd aria-hidden="true">/</kbd></label>
-        <label>並び順<select value={view.sort} onChange={(event) => applyView({ sort: event.target.value as ProjectSort })} aria-label="プロジェクトの並び順"><option value="priority">優先度</option><option value="name">名前</option><option value="latest">最新更新</option></select></label>
+        <label>並び順<select value={view.sort} onChange={(event) => applyView({ sort: event.target.value as ProjectSort })} aria-label="プロジェクトの並び順" aria-describedby={view.sort === "latest" ? "home-latest-sort-description" : undefined}><option value="priority">優先度</option><option value="name">名前</option><option value="latest">最近の活動順</option></select></label>
+        {view.sort === "latest" && <span className="toolbar-note" id="home-latest-sort-description">コミット・agent報告・Git操作のうち最新の時刻順</span>}
         <div role="group" aria-label="Git状態で絞り込み"><button type="button" aria-pressed={view.gitFilter === "all"} onClick={() => applyView({ gitFilter: "all" })}>すべて</button>{gitFilters.map(({ key, label }) => <button type="button" key={key} aria-pressed={view.gitFilter === key} onClick={() => applyView({ gitFilter: view.gitFilter === key ? "all" : key })}>{label}<span className="filter-count">{projectsUnavailable ? "—" : gitProjectCounts[key]}</span></button>)}</div>
-        <button type="button" aria-pressed={view.favoritesOnly} onClick={() => applyView({ favoritesOnly: !view.favoritesOnly })}>{view.favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入り"}</button>
+        <button ref={favoritesOnlyButtonRef} type="button" aria-pressed={view.favoritesOnly} onClick={() => applyView({ favoritesOnly: !view.favoritesOnly })}>{view.favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入り"}</button>
         <button type="button" aria-pressed={view.hideDormant} title="最新コミットが30日以上前で、変更・未push・未確認の判断待ち・実行中がないプロジェクト" onClick={() => applyView({ hideDormant: !view.hideDormant })}>休眠プロジェクトを隠す<span className="filter-count">{projectsUnavailable ? "—" : `${dormantCount}件${view.hideDormant ? "を非表示" : ""}`}</span></button>
         <div role="group" aria-label="カード密度"><button type="button" aria-pressed={view.density === "comfortable"} onClick={() => applyView({ density: "comfortable" })}>ゆったり</button><button type="button" aria-pressed={view.density === "compact"} onClick={() => applyView({ density: "compact" })}>コンパクト</button></div>
         <span className="toolbar-note">{projectsUnavailable ? (loading ? "Git件数を取得中…" : "Git件数の取得失敗") : <>{previousLabel}{gitTotals.lanes === null ? "ローカルブランチ数 未取得" : `ローカルブランチ ${gitTotals.lanes}件`} · {gitTotals.failed === 0 ? `${gitTotals.dirty} 作業ディレクトリに変更` : `${gitTotals.available ? `取得できた範囲で ${gitTotals.dirty} 作業ディレクトリに変更` : "変更件数は未取得"} · Git状態の取得失敗 ${gitTotals.failed}件`}</>}</span>
@@ -703,13 +723,23 @@ export default function Page() {
           event.preventDefault();
           const name = viewName.trim();
           if (!savedViewsReady || invalidUrlParams.length > 0 || !name) return;
-          persistViews((current) => current.some((entry) => entry.name === name) ? null : [...current, { name, view: { ...view } }]);
+          if (persistViews((current) => current.some((entry) => entry.name === name) ? null : [...current, { name, view: { ...view } }])) {
+            setViewName("");
+          }
         }}>
           <label>表示条件の名前<input value={viewName} onChange={(event) => setViewName(event.target.value)} /></label>
           <button type="submit" disabled={!savedViewsReady || invalidUrlParams.length > 0 || !viewName.trim() || savedViews.some((entry) => entry.name === viewName.trim())}>現在の条件を保存</button>
           {savedViews.some((entry) => entry.name === viewName.trim()) && <span>同じ名前が保存されています。別の名前を入力してください。</span>}
         </form>
-        {savedViews.length > 0 && <ul>{savedViews.map((entry) => <li key={entry.name}><span>{entry.name}</span><button type="button" aria-label={entry.name + "の表示条件を適用"} onClick={() => applyView(entry.view)}>適用</button><button type="button" aria-label={entry.name + "の表示条件を削除"} onClick={() => persistViews((current) => current.filter((item) => item.name !== entry.name))}>削除</button></li>)}</ul>}
+        {savedViews.length > 0 && <ul>{savedViews.map((entry) => <li key={entry.name}>
+          <span>{entry.name}</span>
+          <button type="button" aria-label={entry.name + "の表示条件を適用"} onClick={() => applyView(entry.view)}>適用</button>
+          <button type="button" aria-label={entry.name + "を現在の条件で更新"} disabled={!savedViewsReady || invalidUrlParams.length > 0} onClick={() => persistViews((current) => {
+            if (!current.some((item) => item.name === entry.name)) return null;
+            return current.map((item) => item.name === entry.name ? { name: item.name, view: { ...view } } : item);
+          })}>現在の条件で更新</button>
+          <button type="button" aria-label={entry.name + "の表示条件を削除"} onClick={() => persistViews((current) => current.filter((item) => item.name !== entry.name))}>削除</button>
+        </li>)}</ul>}
         {savedViewsIssue && <div role="alert"><span>{savedViewsIssue}</span>{!savedViewsReady && <button type="button" onClick={() => {
           try {
             window.localStorage.removeItem(SAVED_VIEWS_STORAGE_KEY);
@@ -739,7 +769,7 @@ export default function Page() {
       {invalidUrlParams.length === 0 && projectsUnavailable && loading && <SkeletonGrid />}
       {error && <div className="home-state home-state-error" role="alert"><strong>{hasPreviousProjects ? "最新情報を取得できませんでした。前回取得した一覧を表示しています。" : "プロジェクト情報を取得できませんでした。"}</strong><span className="sr-only">{error}</span><button type="button" onClick={retry}>再試行</button></div>}
       {invalidUrlParams.length === 0 && !loading && !error && visible.length === 0 && <div className="home-state home-empty"><h3>該当するプロジェクトがありません</h3><p>{hasActiveFilters ? "現在の条件に一致するプロジェクトはありません。条件をリセットして一覧を確認できます。" : "登録されたプロジェクトはありません。"}</p>{hasActiveFilters && <button type="button" onClick={resetView}>条件をリセット</button>}</div>}
-      {invalidUrlParams.length === 0 && <section ref={gridRef} className={`project-grid${view.density === "compact" ? " project-grid-compact" : ""}`} aria-label="プロジェクト一覧">{visible.map((project) => <ProjectCard acknowledgements={acknowledgements} key={project.id} showPath={duplicateNames.has(project.name)} density={view.density} homeQuery={homeQuery} favorite={favorites.has(project.id)} onFavorite={() => toggleFavorite(project.id)} onInteractEnd={finishInteraction} onInteractStart={() => startInteraction(project.id)} project={project} cloneGroup={cloneGroups.get(project.id)} reposByPath={repos} gitStatusFailures={gitStatusFailuresByProject.get(project.id) ?? null} />)}</section>}
+      {invalidUrlParams.length === 0 && <section ref={gridRef} className={`project-grid${view.density === "compact" ? " project-grid-compact" : ""}`} aria-label="プロジェクト一覧">{visible.map((project, index) => <ProjectCard acknowledgements={acknowledgements} key={project.id} showPath={duplicateNames.has(project.name)} density={view.density} homeQuery={homeQuery} favorite={favorites.has(project.id)} onFavorite={(event) => toggleFavorite(project.id, index, event)} onInteractEnd={finishInteraction} onInteractStart={() => startInteraction(project.id)} project={project} cloneGroup={cloneGroups.get(project.id)} reposByPath={repos} gitStatusFailures={gitStatusFailuresByProject.get(project.id) ?? null} />)}</section>}
       <GitGuide path={null} />
       <details className="git-reading-guide"><summary>Git状態の見方</summary><div>
         <p><strong>変更あり</strong> 作業ディレクトリに未コミットの変更があります。<code>git status</code> で確認できます。</p>

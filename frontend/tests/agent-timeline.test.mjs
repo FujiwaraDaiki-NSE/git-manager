@@ -223,12 +223,10 @@ test("a closed old decision group shows its count without rendering its cards", 
   assert.match(html, /<span>recent<\/span>/);
 });
 
-test("restoring an old decision focuses the closed group heading or the open card", () => {
-  const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });
-  const other = { ...old, event_id: "other", branch: "other" };
+function mountTimeline(tasks, acknowledgements = {}) {
   const props = {
     agentEvents: [],
-    projectSummaries: [{ id: old.project_id, name: "project", main_path: null, agent_tasks: [old, other] }],
+    projectSummaries: [{ id: tasks[0].project_id, name: "project", main_path: null, agent_tasks: tasks }],
     connected: true,
   };
   const state = [];
@@ -237,7 +235,7 @@ test("restoring an old decision focuses the closed group heading or the open car
   window.setInterval = () => 1;
   let cursor, frame, focusedId;
   window.requestAnimationFrame = (callback) => { frame = callback; };
-  const storage = new Map([[ACKNOWLEDGEMENTS_STORAGE_KEY, JSON.stringify(updateAcknowledgements([old], {}, true))]]);
+  const storage = new Map([[ACKNOWLEDGEMENTS_STORAGE_KEY, JSON.stringify(acknowledgements)]]);
   const { default: Timeline } = loadTimeline({
     useState(initial) {
       const index = cursor++;
@@ -253,32 +251,47 @@ test("restoring an old decision focuses the closed group heading or the open car
     document: { getElementById: (id) => ({ focus() { focusedId = id; } }) },
   });
   const render = () => { cursor = 0; return Timeline(props); };
-  function find(node, predicate) {
-    if (node?.props === undefined) return undefined;
-    if (predicate(node)) return node;
-    for (const child of Children.toArray(node.props.children)) {
-      const match = find(child, predicate);
-      if (match !== undefined) return match;
-    }
+  render();
+  for (const effect of effects) effect();
+  return {
+    render,
+    storedAcknowledgements: () => JSON.parse(storage.get(ACKNOWLEDGEMENTS_STORAGE_KEY)),
+    runFocus: () => { frame(); return focusedId; },
+  };
+}
+
+function find(node, predicate) {
+  if (node?.props === undefined) return undefined;
+  if (predicate(node)) return node;
+  for (const child of Children.toArray(node.props.children)) {
+    const match = find(child, predicate);
+    if (match !== undefined) return match;
   }
+}
+
+function toggleDetails(details, open) {
+  const target = { open };
+  details.props.onToggle({ target, currentTarget: target });
+}
+
+test("restoring an old decision focuses the closed group heading or the open card", () => {
+  const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });
+  const other = { ...old, event_id: "other", branch: "other" };
+  const { render, runFocus } = mountTimeline([old, other], updateAcknowledgements([old], {}, true));
   const toggleOldGroup = (open) => {
     const details = find(render(), (node) => node.props.className === "agent-timeline-old-reports");
-    const target = { open };
-    details.props.onToggle({ target, currentTarget: target });
+    toggleDetails(details, open);
   };
   const restore = () => {
     const row = find(render(), (node) => node.props.task === old && node.props.acknowledged);
     row.props.onAcknowledge(old, false);
-    frame();
-    return focusedId;
+    return runFocus();
   };
   const acknowledge = () => {
     const row = find(render(), (node) => node.props.task === old);
     row.props.onAcknowledge(old, true);
   };
 
-  render();
-  for (const effect of effects) effect();
   assert.equal(restore(), "agent-old-decisions-summary");
   toggleOldGroup(true);
   acknowledge();
@@ -286,6 +299,54 @@ test("restoring an old decision focuses the closed group heading or the open car
   acknowledge();
   toggleOldGroup(false);
   assert.equal(restore(), "agent-old-decisions-summary");
+});
+
+test("検索の最後の文字を消しても絞り込み欄を開いたまま入力を続けられる", () => {
+  const { render } = mountTimeline([event("waiting", new Date().toISOString(), { status: "waiting_for_user" })]);
+  const filters = () => find(render(), (node) => node.props.className === "agent-timeline-filters");
+  const search = (value) => find(filters(), (node) => node.props.type === "search").props.onChange({ target: { value } });
+  const filterLabel = () => find(filters(), (node) => node.type === "summary").props.children[1].props.children;
+
+  assert.equal(filters().props.open, false);
+  toggleDetails(filters(), true);
+  search("g");
+  assert.equal(filterLabel(), "条件あり");
+  search("");
+  assert.equal(filters().props.open, true);
+  assert.equal(filterLabel(), "条件なし");
+  search("design_db");
+  assert.equal(filters().props.open, true);
+  assert.equal(filterLabel(), "条件あり");
+  toggleDetails(filters(), false);
+  assert.equal(filters().props.open, false);
+});
+
+test("確認済みにして次へは表示順の次の未確認カードにフォーカスし、操作した報告だけを保存する", () => {
+  const recent = event("recent", new Date().toISOString(), { branch: "design_db-recent", status: "waiting_for_user" });
+  const oldest = { ...recent, event_id: "oldest", branch: "design_db-oldest", occurred_at: "2020-01-01T00:00:00Z" };
+  const older = { ...oldest, event_id: "older", branch: "design_db-older", occurred_at: "2020-01-03T00:00:00Z" };
+  const excluded = { ...oldest, event_id: "excluded", branch: "excluded", occurred_at: "2020-01-02T00:00:00Z" };
+  const { render, storedAcknowledgements, runFocus } = mountTimeline([recent, oldest, older, excluded]);
+  const row = (task) => find(render(), (node) => node.props.task === task);
+  const nextButton = (task) => {
+    const card = row(task);
+    return find(card.type(card.props), (node) => node.type === "button" && node.props.children === "確認済みにして次へ");
+  };
+  const tree = render();
+  find(tree, (node) => node.props.type === "search").props.onChange({ target: { value: "design_db" } });
+  find(tree, (node) => node.props.className === "agent-timeline-decision-controls").props.children[0].props.children[1].props.onChange({ target: { value: "oldest" } });
+  assert.equal(nextButton(recent), undefined);
+  toggleDetails(find(render(), (node) => node.props.className === "agent-timeline-old-reports"), true);
+  assert.equal(nextButton(older), undefined);
+
+  nextButton(oldest).props.onClick();
+  assert.deepEqual(storedAcknowledgements(), updateAcknowledgements([oldest], {}, true));
+  assert.equal(row(oldest).props.acknowledged, true);
+  const next = row(older);
+  const heading = next.type(next.props).props.children[0];
+  assert.equal(runFocus(), heading.type(heading.props).props.id);
+  assert.equal(heading.props.report, older);
+  assert.equal(nextButton(oldest), undefined);
 });
 
 test("a decision card with a report identity offers a memo even without a question", () => {

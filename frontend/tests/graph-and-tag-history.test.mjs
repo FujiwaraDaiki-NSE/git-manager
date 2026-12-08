@@ -109,6 +109,26 @@ test("worktree row actions share the HEAD comparison selection across filters", 
   assert.equal(compareAction().props.disabled, true);
 });
 
+test("worktree cards offer the exact branch name for copying only on named branches", () => {
+  const CopyButton = () => null;
+  const explorer = componentHarness("worktree-explorer.tsx", { "./copy-button": { default: CopyButton } });
+  const worktrees = [
+    { path: "/repo/named", branch: "feature/topic", detached: false },
+    { path: "/repo/detached", branch: null, detached: true },
+    { path: "/repo/unknown", branch: null, detached: false },
+    { path: "/repo/empty", branch: "", detached: false },
+  ];
+  const view = explorer({ project: { name: "repo", main_path: "/repo", lanes: [], worktrees } });
+  const copy = ({ path }) => {
+    const card = findNode(view, (node) => node.type === "article" && node.key === path);
+    assert.ok(card);
+    return findNode(card, (node) => node.type === CopyButton && node.props.label === "ブランチ名をコピー");
+  };
+
+  assert.equal(copy(worktrees[0])?.props.value, "feature/topic");
+  for (const row of worktrees.slice(1)) assert.equal(copy(row), undefined);
+});
+
 test("clearing worktree filters with the keyboard returns focus to the search field", () => {
   const explorer = componentHarness("worktree-explorer.tsx", { "./copy-button": { default: () => null } });
   const project = { name: "repo", main_path: "/repo", lanes: [], worktrees: [] };

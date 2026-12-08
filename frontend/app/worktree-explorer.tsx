@@ -426,7 +426,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     const lastCommitDate = worktreeLastCommitDate(row);
     const reportDate = worktreeAgentReportDate(row);
     const agent = worktreeAgentReport(row);
-    const path = row.worktree.path;
+    const { branch, detached, path } = row.worktree;
     const canSelectHead = canCompareWorktreeHead(row);
     const isBase = canSelectHead && basePath === path;
     const isTarget = canSelectHead && targetPath === path;
@@ -473,6 +473,9 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <button className={isBase ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isBase} onClick={() => setBasePath(path)}>比較元にする</button>
           <button className={isTarget ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isTarget} onClick={() => setTargetPath(path)}>比較先にする</button>
           {row.worktree.path.length > 0 && <CopyButton value={row.worktree.path} label="パスをコピー" />}
+          {detached !== true && typeof branch === "string" && branch.length > 0 && (
+            <CopyButton value={branch} label="ブランチ名をコピー" />
+          )}
           {cd ? <CopyButton value={cd} label="cd をコピー" /> : state === "prunable" && (
             <button className="worktree-explorer-action" type="button" disabled>cd をコピー</button>
           )}

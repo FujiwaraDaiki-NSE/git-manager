@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+test("workspace reorders one keyed timeline at 900px and keeps it mounted when collapsed", () => {
+  const source = new URL("../app/workspace-shell.tsx", import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const require = createRequire(source);
+  const exports = {};
+  const state = [];
+  const effects = [];
+  let nextState;
+  let width = 900;
+  let mediaChanged;
+  const modules = {
+    react: {
+      ...require("react"),
+      useState(initial) {
+        const index = nextState++;
+        if (index === state.length) state.push(initial);
+        return [state[index], (value) => { state[index] = value; }];
+      },
+      useEffect: (effect) => effects.push(effect),
+      useMemo: (compute) => compute(),
+    },
+    "./home-next-check.mjs": { workspaceAttention: () => "" },
+    "./ui-preferences": { CodeSizeControl: () => null, PaneSeparator: () => null, paneStyle: () => ({}), usePaneWidth: () => [340, () => {}] },
+    "./favicon-badge": { default: () => null },
+    "./home-overview.mjs": { aggregateAgentCounts: () => ({ waiting_for_user: 0 }) },
+    "./agent-timeline": { default: () => null },
+    "./repo-stream": { useRepoStream: () => ({ projectSummaries: [] }) },
+  };
+  runInNewContext(`${outputText}\nexports.WorkspaceContent = WorkspaceContent;`, {
+    exports,
+    require: (name) => Object.hasOwn(modules, name) ? modules[name] : require(name),
+    localStorage: { getItem: () => null, setItem: () => {} },
+    window: {
+      matchMedia(query) {
+        assert.equal(query, "(max-width: 900px)");
+        return {
+          get matches() { return width <= 900; },
+          addEventListener: (event, listener) => { assert.equal(event, "change"); mediaChanged = listener; },
+        };
+      },
+    },
+  });
+
+  const render = () => {
+    nextState = 0;
+    return exports.WorkspaceContent({ children: "本文" }).props.children;
+  };
+  const [, , desktop] = render();
+  effects.splice(0).forEach((effect) => effect());
+  const [, controls, mobile] = render();
+  const [sidebar, primary, separator] = mobile;
+  assert.equal(sidebar.props.id, "workspace-agent-timeline");
+  assert.equal(primary.props.children, "本文");
+  assert.deepEqual(Array.from(desktop, ({ key }) => key), [primary.key, separator.key, sidebar.key]);
+  assert.equal(new Set(Array.from(mobile, ({ key }) => key)).size, 3);
+  assert.equal(sidebar.props.hidden, false);
+
+  const toggle = controls.props.children[1].props.onClick;
+  toggle();
+  const [, collapsedControls, [hiddenSidebar]] = render();
+  assert.equal(hiddenSidebar.key, sidebar.key);
+  assert.equal(hiddenSidebar.props.hidden, true);
+  collapsedControls.props.children[1].props.onClick();
+  assert.equal(render()[2][0].props.hidden, false);
+
+  width = 901;
+  mediaChanged();
+  const [, , resized] = render();
+  assert.equal(resized[0].key, primary.key);
+  assert.equal(resized[2].key, sidebar.key);
+});

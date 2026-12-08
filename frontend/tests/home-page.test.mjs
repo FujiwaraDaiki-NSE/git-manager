@@ -37,7 +37,7 @@ function home(search = "", onAgentCountButton, {
   runInNewContext(code, {
     exports, URLSearchParams, localStorage, document: {},
     window: {
-      localStorage, location: { search },
+      localStorage, location: { pathname: "/", search, hash: "" }, history: { pushState() {} },
       addEventListener(type, listener) { if (type === "storage") storageEventListeners?.add(listener); },
       removeEventListener(type, listener) { if (type === "storage") storageEventListeners?.delete(listener); },
     },
@@ -164,6 +164,47 @@ test("Home counts Git filters within the current search, favorites and agent sta
   assert.match(html, /<article[^>]*aria-label="alpha-ahead"/);
 });
 
+test("Home moves focus after a keyboard unfavorite only when its card disappears", () => {
+  for (const [search, firstDetail, expectedFocus] of [
+    ["?favorites=1", 0, ["beta", "beta", "お気に入りのみ"]],
+    ["?favorites=1", 1, ["beta", "お気に入りのみ"]],
+    ["", 0, []],
+  ]) {
+    const clicks = new Map();
+    const focused = [];
+    const render = home(search, undefined, {
+      favorites: ["/alpha", "/beta", "/gamma"],
+      onElement(type, props) {
+        if (type === "button" && props.className === "project-favorite") {
+          clicks.set(props["aria-label"], props.onClick);
+        }
+        if (type === "button" && props.children === "★ お気に入りのみ") {
+          props.ref.current = { focus: () => focused.push("お気に入りのみ") };
+        }
+        if (type === "section" && props["aria-label"] === "プロジェクト一覧") {
+          props.ref.current = {
+            querySelectorAll(selector) {
+              assert.equal(selector, ".project-favorite");
+              return props.children.map(({ props: { project } }) => ({ focus: () => focused.push(project.name) }));
+            },
+          };
+        }
+      },
+    });
+    const snapshot = {
+      projectSummaries: [project("/alpha", 0), project("/beta", 0), project("/gamma", 0)],
+      projectsLoading: false, projectsError: null,
+    };
+    render(snapshot);
+    for (const [name, detail] of [["alpha", firstDetail], ["gamma", 0], ["beta", 0]]) {
+      clicks.get(`${name}のお気に入りを解除`)({ detail });
+      const html = render(snapshot);
+      assert.doesNotMatch(html, new RegExp(`${name}のお気に入りを解除`));
+    }
+    assert.deepEqual(focused, expectedFocus);
+  }
+});
+
 test("Git next-check links use lane IDs and omit selection when the ID is null", () => {
   const render = home("?q=alpha");
   for (const [label, id, display] of [
@@ -260,6 +301,7 @@ test("Home preserves saved views across tabs even before storage events arrive",
   const tab = (query) => {
     let enterName;
     let submit;
+    const actions = new Map();
     const deletes = new Map();
     const render = home(`?q=${query}`, undefined, {
       localStorage, storageEventListeners,
@@ -267,6 +309,9 @@ test("Home preserves saved views across tabs even before storage events arrive",
         if (type === "input" && props.type === undefined) enterName = props.onChange;
         if (type === "form") submit = props.onSubmit;
         if (type === "button" && props.children === "削除") deletes.set(props["aria-label"], props.onClick);
+        if (type === "button" && ["適用", "現在の条件で更新"].includes(props.children)) {
+          actions.set(props["aria-label"], props.onClick);
+        }
       },
     });
     const html = () => render(snapshot);
@@ -279,6 +324,8 @@ test("Home preserves saved views across tabs even before storage events arrive",
         submit({ preventDefault() {} });
       },
       remove(name) { deletes.get(`${name}の表示条件を削除`)(); },
+      update(name) { actions.get(`${name}を現在の条件で更新`)(); },
+      apply(name) { actions.get(`${name}の表示条件を適用`)(); },
     };
   };
   const first = tab("git-manager");
@@ -293,8 +340,18 @@ test("Home preserves saved views across tabs even before storage events arrive",
     assert.match(browserTab.html(), /条件Aの表示条件を適用.*条件Bの表示条件を適用/);
   }
 
+  const updater = tab("git-manager&sort=latest");
   second.save("条件C");
+  updater.update("条件A");
+  assert.deepEqual(stored(), [["条件A", "git-manager"], ["条件B", "design_db"], ["条件C", "design_db"]]);
+  const reloaded = tab("reload");
+  reloaded.apply("条件A");
+  const updated = reloaded.html();
+  assert.match(updated, /type="search" value="git-manager"/);
+  assert.match(updated, /<option value="latest" selected="">最近の活動順<\/option>/);
   first.remove("条件A");
+  assert.deepEqual(stored(), [["条件B", "design_db"], ["条件C", "design_db"]]);
+  updater.update("条件A");
   assert.deepEqual(stored(), [["条件B", "design_db"], ["条件C", "design_db"]]);
   storageEvent();
   assert.doesNotMatch(second.html(), /条件Aの表示条件を適用/);
@@ -305,6 +362,18 @@ test("Home preserves saved views across tabs even before storage events arrive",
   assert.match(second.html(), /保存した表示条件の形式が正しくありません/);
   storageEvent();
   assert.match(first.html(), /保存した表示条件の形式が正しくありません/);
+});
+
+test("Home explains recent activity sorting only while it is selected", () => {
+  const snapshot = { projectSummaries: [], projectsLoading: false, projectsError: null };
+  const latest = home("?sort=latest")(snapshot);
+  assert.match(latest, /aria-describedby="home-latest-sort-description"/);
+  assert.match(latest, /id="home-latest-sort-description">コミット・agent報告・Git操作のうち最新の時刻順/);
+  for (const query of ["", "?sort=name"]) {
+    const html = home(query)(snapshot);
+    assert.match(html, /<option value="latest">最近の活動順<\/option>/);
+    assert.doesNotMatch(html, /home-latest-sort-description/);
+  }
 });
 
 test("Home paginates ordered agent reports and moves focus on keyboard activation", () => {
