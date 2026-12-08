@@ -206,8 +206,8 @@ def _command(left: str, right: str) -> str:
     )
 
 
-def get_comparison(repo: str, base: str, target: str, mode: str) -> dict[str, Any]:
-    """Return a bounded, read-only diff between two explicitly supplied refs.
+def _comparison_inventory(repo: str, base: str, target: str, mode: str) -> dict[str, Any]:
+    """Resolve the revisions and read the changed files.
 
     ``base`` and ``target`` are resolved before any diff command.  In
     ``merge-base`` mode exactly one best common ancestor is required; criss-
@@ -240,13 +240,6 @@ def get_comparison(repo: str, base: str, target: str, mode: str) -> dict[str, An
     numstat = gitinfo._run(repo, _diff_args(comparison_base, target_hash, numstat=True))
     if numstat is None:
         raise ComparisonError("git_unavailable", "差分のファイル一覧を取得できませんでした")
-    files = _parse_numstat(numstat)
-    patch_raw = gitinfo._run_limited(repo, _diff_args(comparison_base, target_hash), PATCH_MAX_BYTES)
-    if patch_raw is None:
-        raise ComparisonError("git_unavailable", "差分本文を取得できませんでした")
-    patch, patch_truncated = _truncate_patch(patch_raw)
-    label_prefix = "merge-base" if mode == "merge-base" else "base"
-    comparison_label = f"{label_prefix} {comparison_base} → target {target_hash}"
     return {
         "mode": mode,
         "base": base_hash,
@@ -254,9 +247,29 @@ def get_comparison(repo: str, base: str, target: str, mode: str) -> dict[str, An
         "comparison_base": comparison_base,
         "merge_base": merge_base,
         "merge_bases": merge_bases,
+        "files": _parse_numstat(numstat),
+    }
+
+
+def get_comparison_files(repo: str, base: str, target: str, mode: str) -> dict[str, Any]:
+    return {"files": _comparison_inventory(repo, base, target, mode)["files"]}
+
+
+def get_comparison(repo: str, base: str, target: str, mode: str) -> dict[str, Any]:
+    """Return a bounded, read-only diff between two explicitly supplied refs."""
+    inventory = _comparison_inventory(repo, base, target, mode)
+    comparison_base = inventory["comparison_base"]
+    target_hash = inventory["target"]
+    patch_raw = gitinfo._run_limited(repo, _diff_args(comparison_base, target_hash), PATCH_MAX_BYTES)
+    if patch_raw is None:
+        raise ComparisonError("git_unavailable", "差分本文を取得できませんでした")
+    patch, patch_truncated = _truncate_patch(patch_raw)
+    label_prefix = "merge-base" if mode == "merge-base" else "base"
+    comparison_label = f"{label_prefix} {comparison_base} → target {target_hash}"
+    return {
+        **inventory,
         "comparison_label": comparison_label,
-        "files": files,
-        "stats": _stats(files),
+        "stats": _stats(inventory["files"]),
         "patch": patch,
         "patch_truncated": patch_truncated,
         "command": _command(comparison_base, target_hash),
@@ -268,4 +281,5 @@ __all__ = [
     "ComparisonError",
     "PATCH_MAX_BYTES",
     "get_comparison",
+    "get_comparison_files",
 ]

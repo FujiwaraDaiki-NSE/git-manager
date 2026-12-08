@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import ScrollShadow from "./scroll-shadow";
 import CopyButton from "./copy-button";
 import { buildComparisonQuery, comparisonReproductionCommand } from "./commit-compare-tools.mjs";
@@ -53,6 +54,7 @@ type PullRequestRecord = {
 
 const githubPendingTitle = "GitHubに照会中";
 const openPullRequestCopyLabel = "表示中のPRをMarkdownでコピー";
+const mergedPullRequestPageSize = 50;
 
 const rangeOptions: { id: PrRange; label: string }[] = [
   { id: "7", label: "7日" },
@@ -99,21 +101,26 @@ function githubStatusMessage(status: string) {
 }
 
 type OpenPullRequestRevisions = { number: number; base: string; target: string };
-type OpenPullRequestFiles = { files: Numstat[]; patch: string; patch_truncated: boolean; command: string };
+type OpenPullRequestFileList = { files: Numstat[] };
+type OpenPullRequestFiles = OpenPullRequestFileList & { patch: string; patch_truncated: boolean; command: string };
 type CommonFilesResult = { state: "loading" } | { state: "error"; message: string }
   | { state: "ready"; paths: string[]; left: OpenPullRequestFiles; right: OpenPullRequestFiles };
 
-async function fetchOpenPullRequestFiles(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal) {
+function fetchOpenPullRequestComparison(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal, content: "files"): Promise<OpenPullRequestFileList>;
+function fetchOpenPullRequestComparison(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal, content: "patch"): Promise<OpenPullRequestFiles>;
+async function fetchOpenPullRequestComparison(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal, content: "files" | "patch") {
   let status: number | null = null;
   try {
     const query = buildComparisonQuery(path, revisions.base, revisions.target, "merge-base");
-    const response = await fetch(`/api/repo/compare?${query}`, { cache: "no-store", signal });
+    const endpoint = content === "files" ? "/api/repo/compare-files" : "/api/repo/compare";
+    const response = await fetch(`${endpoint}?${query}`, { cache: "no-store", signal });
     if (!response.ok) {
       status = response.status;
       throw new Error();
     }
     const data = await response.json() as OpenPullRequestFiles;
     if (!Array.isArray(data.files) || data.files.some((file) => typeof file?.path !== "string")) throw new Error();
+    if (content === "files") return { files: data.files };
     if (typeof data.patch !== "string" || typeof data.patch_truncated !== "boolean" || typeof data.command !== "string") throw new Error();
     return data;
   } catch {
@@ -175,8 +182,8 @@ function OpenPullRequestFileResult({ path, first, second }: {
     setResult({ state: "loading" });
     try {
       const [left, right] = await Promise.all([
-        fetchOpenPullRequestFiles(path, first, controller.signal),
-        fetchOpenPullRequestFiles(path, second, controller.signal),
+        fetchOpenPullRequestComparison(path, first, controller.signal, "patch"),
+        fetchOpenPullRequestComparison(path, second, controller.signal, "patch"),
       ]);
       if (!controller.signal.aborted) setResult({ state: "ready", paths: commonPullRequestFilePaths(left.files, right.files), left, right });
     } catch (error) {
@@ -306,7 +313,7 @@ function OpenPullRequestWorktreeOverlap({ path, worktree, revisions }: {
     request.current = controller;
     setResult({ state: "loading" });
     try {
-      const { files } = await fetchOpenPullRequestFiles(path, revisions, controller.signal);
+      const { files } = await fetchOpenPullRequestComparison(path, revisions, controller.signal, "files");
       if (controller.signal.aborted) return;
       const commonPaths = commonPullRequestFilePaths(files, statusPaths);
       const candidates = untrackedDirectoryCandidates(files, untrackedDirectories, commonPaths);
@@ -634,7 +641,7 @@ function PullRequestCard({ record, onOpenCommit, comparison }: { record: PullReq
     ? new Date(record.merged_at).toISOString()
     : undefined;
   return (
-    <li className="pr-explorer-card">
+    <li className="pr-explorer-card" data-merged-pr-url={record.url} tabIndex={-1}>
       <div className="pr-explorer-card-rail" aria-hidden="true"><span>#{record.number}</span></div>
       <article className="pr-explorer-card-body">
         <header className="pr-explorer-card-head">
@@ -713,7 +720,7 @@ function PullRequestTable({ records, onOpenCommit, comparison }: { records: Pull
               ? new Date(record.merged_at).toISOString()
               : undefined;
             return (
-              <tr key={`${record.url}:${record.number}:${index}`}>
+              <tr key={`${record.url}:${record.number}:${index}`} data-merged-pr-url={record.url} tabIndex={-1}>
                 <th scope="row">
                   {href ? <a href={href} target="_blank" rel="noreferrer">{recordNumber(record.number)} <span aria-hidden="true">↗</span></a> : <strong>{recordNumber(record.number)}</strong>}
                   <span className="pr-explorer-merged-label">マージ済み</span>
@@ -748,6 +755,8 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
   const [view, setView] = useState<PrView>("cards");
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
   const [comparisonSelection, setComparisonSelection] = useState<ComparisonSelection>({ base: null, target: null });
+  const [visibleLimit, setVisibleLimit] = useState(mergedPullRequestPageSize);
+  const historySection = useRef<HTMLElement>(null);
   const commitDialog = useRef<HTMLDialogElement>(null);
   const model = useMemo(() => buildPullRequestExplorerData(project, {
     query,
@@ -758,6 +767,8 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
     endDate: endDate === "" ? null : endDate,
     sort,
   }), [project, query, target, source, range, startDate, endDate, sort]);
+  const invalidDateWindow = model.dateWindow.state === "invalid";
+  const visibleRecords = model.filtered.slice(0, visibleLimit);
   const branchRowsAvailable = project.branch_rows !== null;
   const githubStatus = project.github.status;
   const unavailableMessage = githubStatusMessage(githubStatus);
@@ -788,7 +799,14 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
     commitDialog.current?.showModal();
   };
 
+  const showNextPage = () => {
+    const firstNewRecord = model.filtered[visibleRecords.length];
+    flushSync(() => setVisibleLimit((limit) => limit + mergedPullRequestPageSize));
+    historySection.current?.querySelector<HTMLElement>(`[data-merged-pr-url="${CSS.escape(firstNewRecord.url)}"]`)?.focus();
+  };
+
   const chooseRange = (nextRange: PrRange) => {
+    setVisibleLimit(mergedPullRequestPageSize);
     setRange(nextRange);
     if (nextRange !== "custom") {
       setStartDate("");
@@ -797,6 +815,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
   };
 
   const resetFilters = () => {
+    setVisibleLimit(mergedPullRequestPageSize);
     setQuery("");
     setTarget("all");
     setSource("all");
@@ -818,14 +837,14 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
   };
 
   return (
-    <section className="pr-explorer" aria-labelledby="pr-explorer-title">
+    <section ref={historySection} className="pr-explorer" aria-labelledby="pr-explorer-title">
       <div className="pr-explorer-heading">
         <div>
           <span className="pr-explorer-eyebrow">MERGED PR HISTORY</span>
           <h4 id="pr-explorer-title">マージ済み PR</h4>
           <p>ブランチの履歴から、重複をまとめて確認できます。</p>
         </div>
-        <div className="pr-explorer-total" aria-label="マージ済みPR件数"><strong>{model.all.length}</strong><span>件の記録</span></div>
+        {!invalidDateWindow && <div className="pr-explorer-total" aria-label="マージ済みPR件数"><strong>{model.all.length}</strong><span>件の記録</span></div>}
       </div>
 
       <div className="pr-explorer-provenance" role="note">
@@ -855,33 +874,33 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
       <div className="pr-explorer-toolbar" role="search" aria-label="マージ済みPRを絞り込む">
         <label className="pr-explorer-search">
           <span>検索（提出側・取り込み側SHA対応）</span>
-          <input type="search" className="pr-explorer-merged-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="番号・題名・マージ元・マージ先・SHA" aria-label="マージ済みPRを検索（提出側・取り込み側SHAに対応）" />
+          <input type="search" className="pr-explorer-merged-search" value={query} onChange={(event) => { setQuery(event.target.value); setVisibleLimit(mergedPullRequestPageSize); }} placeholder="番号・題名・マージ元・マージ先・SHA" aria-label="マージ済みPRを検索（提出側・取り込み側SHAに対応）" />
         </label>
         <label className="pr-explorer-select">
           <span>マージ先</span>
-          <select value={target} onChange={(event) => setTarget(event.target.value)} aria-label="targetブランチで絞り込む">
+          <select value={target} onChange={(event) => { setTarget(event.target.value); setVisibleLimit(mergedPullRequestPageSize); }} aria-label="targetブランチで絞り込む">
             <option value="all">すべてのマージ先</option>
             {model.targetOptions.map((value: string) => <option value={value} key={value}>{targetBranchName(value) || value} · {value}</option>)}
           </select>
         </label>
         <label className="pr-explorer-select">
           <span>マージ元</span>
-          <select value={source} onChange={(event) => setSource(event.target.value)} aria-label="sourceブランチで絞り込む">
+          <select value={source} onChange={(event) => { setSource(event.target.value); setVisibleLimit(mergedPullRequestPageSize); }} aria-label="sourceブランチで絞り込む">
             <option value="all">すべてのマージ元</option>
             {model.sourceOptions.map((value: string) => <option value={value} title={value} key={value}>{value}</option>)}
           </select>
         </label>
         <label className="pr-explorer-select">
           <span>並び順</span>
-          <select value={sort} onChange={(event) => setSort(event.target.value as PrSort)} aria-label="マージ済みPRの並び順">
+          <select value={sort} onChange={(event) => { setSort(event.target.value as PrSort); setVisibleLimit(mergedPullRequestPageSize); }} aria-label="マージ済みPRの並び順">
             {sortOptions.map((option) => <option value={option.id} key={option.id}>{option.label}</option>)}
           </select>
         </label>
-        <button className="pr-explorer-export" type="button" onClick={downloadCsv} disabled={!model.filtered.length} title={model.filtered.length ? "表示中のPRをCSVで保存" : "保存するPRがありません"}>CSVを保存</button>
-        <div className="pr-explorer-copy-urls">
-          {model.urlDetails.validCount > 0 ? <CopyButton value={model.urlDetails.value} label={`表示中の${model.urlDetails.validCount}件のPR URLをコピー`} /> : <button className="copy-button" type="button" disabled aria-label="有効なPR URLはありません">PR URLをコピー</button>}
+        <button className="pr-explorer-export" type="button" onClick={downloadCsv} disabled={!model.filtered.length} title={model.filtered.length ? "条件に一致するすべてのPRをCSVで保存" : "保存するPRがありません"}>CSVを保存</button>
+        {!invalidDateWindow && <div className="pr-explorer-copy-urls">
+          {model.urlDetails.validCount > 0 ? <CopyButton value={model.urlDetails.value} label={`条件に一致する${model.urlDetails.validCount}件のPR URLをコピー`} /> : <button className="copy-button" type="button" disabled aria-label="有効なPR URLはありません">PR URLをコピー</button>}
           <span className="pr-explorer-url-summary" role="status">{model.urlDetails.validCount}件をコピー対象{model.urlDetails.invalidCount > 0 && ` · ${model.urlDetails.invalidCount}件は有効なhttp(s) URLではないため除外`}</span>
-        </div>
+        </div>}
         {hasActiveFilters && <button className="pr-explorer-clear-toolbar" type="button" onClick={resetFilters}>条件をすべて解除</button>}
       </div>
 
@@ -890,32 +909,37 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
         <div className="pr-explorer-range-buttons">
           {rangeOptions.map((option) => <button key={option.id} type="button" aria-pressed={range === option.id} onClick={() => chooseRange(option.id)}>{option.label}</button>)}
         </div>
-        <label className="pr-explorer-date-input"><span>開始日</span><input type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); setRange("custom"); }} aria-label="マージ日の開始日" /></label>
-        <label className="pr-explorer-date-input"><span>終了日</span><input type="date" value={endDate} onChange={(event) => { setEndDate(event.target.value); setRange("custom"); }} aria-label="マージ日の終了日" /></label>
-        <span className="pr-explorer-result-count" role="status">{model.filtered.length} / {model.all.length} 件表示</span>
+        <label className="pr-explorer-date-input"><span>開始日</span><input type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); chooseRange("custom"); }} aria-label="マージ日の開始日" /></label>
+        <label className="pr-explorer-date-input"><span>終了日</span><input type="date" value={endDate} onChange={(event) => { setEndDate(event.target.value); chooseRange("custom"); }} aria-label="マージ日の終了日" /></label>
+        {!invalidDateWindow && <span className="pr-explorer-result-count" role="status">{`該当${model.filtered.length}件中${visibleRecords.length}件を表示`}</span>}
       </div>
 
       {model.dateWindow.state === "invalid" && <p className="pr-explorer-inline-note pr-explorer-inline-error" role="alert">期間を適用できません。{model.dateWindow.error}</p>}
       {range !== "all" && model.dateWindow.state === "unknown" && <p className="pr-explorer-inline-note" role="status">プロジェクトの観測時刻が未取得のため、期間を判定できません。全期間の記録を表示しています。</p>}
       {model.finiteRangeUnknownDatesExcluded && model.unknownDates > 0 && <p className="pr-explorer-inline-note" role="status">マージ日が未取得の {model.unknownDates} 件は期間を判定できないため除外しています。全期間で確認できます。</p>}
 
-      <div className="pr-explorer-view-row" role="toolbar" aria-label="PRの表示形式">
+      {!invalidDateWindow && <div className="pr-explorer-view-row" role="toolbar" aria-label="PRの表示形式">
         <span>表示形式</span>
         <div className="pr-explorer-view-buttons">
           <button type="button" aria-pressed={view === "cards"} onClick={() => setView("cards")}>カード</button>
           <button type="button" aria-pressed={view === "table"} onClick={() => setView("table")}>コンパクト表</button>
         </div>
-      </div>
+      </div>}
 
-      {model.all.length > 0 && <div className="pr-explorer-compare-controls pr-explorer-inline-note">
+      {!invalidDateWindow && model.all.length > 0 && <div className="pr-explorer-compare-controls pr-explorer-inline-note">
         <span role="status">取り込み後の比較　比較元 {base ? `#${base.number}` : "未選択"} → 比較先 {comparisonTarget ? `#${comparisonTarget.number}` : "未選択"}</span>
         {compareHref !== null && <a href={compareHref} target="_blank" rel="noreferrer">差分を開く <span aria-label="新しいタブで開く">↗</span></a>}
       </div>}
 
-      {!branchRowsAvailable ? null : model.filtered.length ? (
-        view === "table"
-          ? <PullRequestTable records={model.filtered} onOpenCommit={openCommit} comparison={comparison} />
-          : <PullRequestTimeline records={model.filtered} sort={sort} onOpenCommit={openCommit} comparison={comparison} />
+      {!branchRowsAvailable || invalidDateWindow ? null : visibleRecords.length ? (
+        <>
+          {view === "table"
+            ? <PullRequestTable records={visibleRecords} onOpenCommit={openCommit} comparison={comparison} />
+            : <PullRequestTimeline records={visibleRecords} sort={sort} onOpenCommit={openCommit} comparison={comparison} />}
+          {visibleRecords.length < model.filtered.length && (
+            <button className="pr-explorer-export" type="button" onClick={showNextPage}>次の50件を表示</button>
+          )}
+        </>
       ) : githubStatus !== "available" ? (
         <div className="pr-explorer-empty" role="status">
           <strong>確認できるPR記録はありません</strong>

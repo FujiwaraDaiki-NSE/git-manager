@@ -78,6 +78,9 @@ def test_known_repository_endpoints_are_read_only(investigation):
     response = client.get('/api/repo/compare', params={'path': path, 'base': base, 'target': target, 'mode': 'direct'})
     assert response.status_code == 200
     assert response.json()['files'][0]['path'] == 'file.txt'
+    files = client.get('/api/repo/compare-files', params={'path': path, 'base': base, 'target': target, 'mode': 'merge-base'})
+    assert files.status_code == 200
+    assert files.json() == {'files': response.json()['files']}
     response = client.get('/api/repo/file-history', params={'path': path, 'revision': target, 'file': 'file.txt', 'follow': False, 'offset': 0})
     assert response.status_code == 200
     assert len(response.json()['commits']) == 2
@@ -85,7 +88,14 @@ def test_known_repository_endpoints_are_read_only(investigation):
 
 def test_unknown_repository_and_required_parameters(investigation):
     client, path, base, target, stash, _ = investigation
-    endpoints = [('stashes', {}), ('stash', {'hash': stash}), ('compare', {'base': base, 'target': target, 'mode': 'direct'}), ('file-history', {'revision': target, 'file': 'file.txt', 'follow': False, 'offset': 0})]
+    compare_params = {'base': base, 'target': target, 'mode': 'direct'}
+    endpoints = [
+        ('stashes', {}),
+        ('stash', {'hash': stash}),
+        ('compare', compare_params),
+        ('compare-files', compare_params),
+        ('file-history', {'revision': target, 'file': 'file.txt', 'follow': False, 'offset': 0}),
+    ]
     for endpoint, params in endpoints:
         assert client.get(f'/api/repo/{endpoint}', params={'path': '/unregistered', **params}).status_code == 404
         for field in params:

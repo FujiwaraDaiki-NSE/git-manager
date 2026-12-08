@@ -93,3 +93,27 @@ test("lane detail compares its full head with only the open PRs attached to its 
   assert.match(render({}, { ...project, branch_rows: [{ ...attached, open_pull_requests: [] }] }), /0 件/);
   assert.match(render({}, { ...project, github: { open: { ...open, status: "unavailable" } } }), /オープンPRの照会に失敗しました/);
 });
+
+test("lane detail shows merged PRs from its row only at the same full HEAD", () => {
+  const mergedAt = "2026-12-07T12:33:21Z";
+  const url = "https://github.com/example/repo/pull/42";
+  const pull = { number: 42, url, head_hash: lane.head.toUpperCase(), merged_at: mergedAt };
+  const project = { branch_rows: [
+    { name: lane.branch, locals: [{ id: "other" }], pull_requests: [{ ...pull, number: 99 }] },
+    { name: lane.branch, locals: [lane], pull_requests: [
+      pull,
+      { ...pull, number: 43, head_hash: `${lane.head.slice(0, -1)}b` },
+      { ...pull, number: 44, head_hash: lane.head.slice(0, 8) },
+      { ...pull, number: 45, head_hash: null },
+      { ...pull, number: 46, merged_at: null },
+    ] },
+  ] };
+  const html = render({ agent: { attention: "review_required" } }, project);
+  assert.match(html, /このHEADのマージ済みPR/);
+  assert.ok(html.includes(`<a href="${url}" target="_blank" rel="noreferrer">PR #42</a>`));
+  assert.ok(html.includes(`マージ日時 <time dateTime="${mergedAt}">`));
+  assert.match(html, /レビュー待ち/);
+  assert.doesNotMatch(html, /PR #(?:43|44|45|46|99)/);
+  assert.doesNotMatch(render({ head: lane.head.slice(0, 8) }, project), /このHEADのマージ済みPR/);
+  assert.doesNotMatch(render({ head: null }, project), /このHEADのマージ済みPR/);
+});

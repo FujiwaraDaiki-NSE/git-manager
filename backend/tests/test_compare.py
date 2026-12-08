@@ -100,6 +100,18 @@ def test_merge_base_comparison_requires_one_unique_base(divergent_repo):
     assert result["stats"]["additions"] == 1
 
 
+def test_comparison_files_use_merge_base_without_generating_patch(divergent_repo, monkeypatch):
+    args = (str(divergent_repo["repo"]), "refs/heads/main", "refs/heads/feature", "merge-base")
+    expected = compare.get_comparison(*args)["files"]
+
+    def unexpected_patch(*args, **kwargs):
+        pytest.fail("The file list must not generate a patch")
+
+    monkeypatch.setattr(compare.gitinfo, "_run_limited", unexpected_patch)
+    assert compare.get_comparison_files(*args) == {"files": expected}
+    assert [file["path"] for file in expected] == ["feature.txt"]
+
+
 def test_no_merge_base_is_an_explicit_error(tmp_path: Path):
     first = tmp_path / "first"
     first.mkdir()

@@ -9,6 +9,7 @@ import {
   groupWorktreesByDirectory,
   hasComparableWorktreeHead,
   worktreeAgentReport,
+  worktreeAgentReportDate,
   worktreeBranchFilterValue,
   worktreeBranchKey,
   worktreeCdCommands,
@@ -159,7 +160,7 @@ test("directory groups use the full parent path and preserve filtered row order"
   ]);
 });
 
-test("report-time filter compares absolute times and requires both dates and the exact report path", () => {
+test("report dates require an exact path and the HEAD-newer filter compares both absolute times", () => {
   const path = "/repo/feature";
   const sameTime = "2026-11-13T13:58:05+09:00";
   const report = { worktree: path, occurred_at: sameTime };
@@ -178,7 +179,11 @@ test("report-time filter compares absolute times and requires both dates and the
     lane: lane(path, { last_commit: { date }, agent }),
   }));
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ reportTime: "head-newer" })), [rows[0]]);
-  assert.equal(worktreeReportBeforeHead(rows[0]).toISOString(), "2026-11-13T04:58:05.000Z");
+  const reportDate = new Date("2026-11-13T04:58:05Z");
+  assert.deepEqual(rows.map(worktreeAgentReportDate), [
+    reportDate, reportDate, reportDate, reportDate, reportDate, null, null, null, null,
+  ]);
+  assert.deepEqual(worktreeReportBeforeHead(rows[0]), reportDate);
 });
 
 test("inventory shows only explicit agent reports attributed to that exact worktree", () => {
@@ -472,6 +477,29 @@ test("upstream selector keeps exact names, null no-upstream, and absent unknown 
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ upstream: "upstream:origin/main" })).map((row) => row.worktree.path), ["/repo/main"]);
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ upstream: "no-upstream" })).map((row) => row.worktree.path), ["/repo/local"]);
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ upstream: "unknown" })).map((row) => row.worktree.path), ["/repo/unknown", "/repo/no-lane"]);
+});
+
+test("a missing local tracking ref takes priority over zero counts in filters and exports", () => {
+  const path = "/repo/gone";
+  const synced = { worktree: worktree(), lane: lane("/repo/main") };
+  const gone = {
+    worktree: worktree({ path }),
+    lane: lane(path, { destinations: { upstream_gone: true } }),
+  };
+  const rows = [synced, gone];
+  assert.equal(worktreeSyncLabel(gone), "追跡参照がローカルにない");
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ sync: "synced" })), [synced]);
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ sync: "upstream-gone" })), [gone]);
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ minAhead: 0 })), [synced]);
+  assert.deepEqual(sortWorktreeInventory([gone, synced], "upstream-behind"), [synced, gone]);
+
+  const context = { project: "demo", mainPath: "/repo", order: "path", filters: {} };
+  const [exported] = JSON.parse(worktreeInventoryJson([gone], context)).worktrees;
+  assert.equal(exported.upstream_sync, "upstream-gone");
+  assert.equal(exported.lane.upstream_ahead, null);
+  assert.equal(exported.lane.upstream_behind, null);
+  assert.match(worktreeInventoryTsv([gone]), /\torigin\/main\t\t\tupstream-gone\t/);
+  assert.match(worktreeInventoryMarkdown([gone], context), /origin\/main · 追跡参照がローカルにない \| 未取得 \| 未取得 \|/);
 });
 
 test("numeric ahead and behind thresholds validate and require known tracking counts", () => {

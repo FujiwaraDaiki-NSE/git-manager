@@ -7,6 +7,8 @@ import { Children, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
+import { ACKNOWLEDGEMENTS_STORAGE_KEY, updateAcknowledgements } from "../app/agent-acknowledgements.mjs";
+import { agentReportKey } from "../app/agent-overview.mjs";
 import {
   agentReportLaneId,
   applyBufferedAgentEvents,
@@ -216,9 +218,74 @@ test("a closed old decision group shows its count without rendering its cards", 
   const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });
   const html = renderTimeline([recent, old]);
 
-  assert.match(html, /<summary>古い判断待ち · 1件（最終報告から24時間以上）<\/summary><\/details>/);
+  assert.match(html, /<summary id="agent-old-decisions-summary">古い判断待ち · 1件（最終報告から24時間以上）<\/summary><\/details>/);
   assert.equal((html.match(/<li class="agent-timeline-current-row/g) || []).length, 1);
   assert.match(html, /<span>recent<\/span>/);
+});
+
+test("restoring an old decision focuses the closed group heading or the open card", () => {
+  const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });
+  const other = { ...old, event_id: "other", branch: "other" };
+  const props = {
+    agentEvents: [],
+    projectSummaries: [{ id: old.project_id, name: "project", main_path: null, agent_tasks: [old, other] }],
+    connected: true,
+  };
+  const state = [];
+  const effects = [];
+  const window = new EventTarget();
+  window.setInterval = () => 1;
+  let cursor, frame, focusedId;
+  window.requestAnimationFrame = (callback) => { frame = callback; };
+  const storage = new Map([[ACKNOWLEDGEMENTS_STORAGE_KEY, JSON.stringify(updateAcknowledgements([old], {}, true))]]);
+  const { default: Timeline } = loadTimeline({
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+    useEffect(callback) { effects.push(callback); },
+    useMemo(callback) { return callback(); },
+    useRef: (current) => ({ current }),
+  }, {
+    window, Event,
+    localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+    document: { getElementById: (id) => ({ focus() { focusedId = id; } }) },
+  });
+  const render = () => { cursor = 0; return Timeline(props); };
+  function find(node, predicate) {
+    if (node?.props === undefined) return undefined;
+    if (predicate(node)) return node;
+    for (const child of Children.toArray(node.props.children)) {
+      const match = find(child, predicate);
+      if (match !== undefined) return match;
+    }
+  }
+  const toggleOldGroup = (open) => {
+    const details = find(render(), (node) => node.props.className === "agent-timeline-old-reports");
+    const target = { open };
+    details.props.onToggle({ target, currentTarget: target });
+  };
+  const restore = () => {
+    const row = find(render(), (node) => node.props.task === old && node.props.acknowledged);
+    row.props.onAcknowledge(old, false);
+    frame();
+    return focusedId;
+  };
+  const acknowledge = () => {
+    const row = find(render(), (node) => node.props.task === old);
+    row.props.onAcknowledge(old, true);
+  };
+
+  render();
+  for (const effect of effects) effect();
+  assert.equal(restore(), "agent-old-decisions-summary");
+  toggleOldGroup(true);
+  acknowledge();
+  assert.equal(restore(), `agent-ack-${encodeURIComponent(agentReportKey(old))}`);
+  acknowledge();
+  toggleOldGroup(false);
+  assert.equal(restore(), "agent-old-decisions-summary");
 });
 
 test("a decision card with a report identity offers a memo even without a question", () => {

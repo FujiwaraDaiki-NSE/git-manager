@@ -689,6 +689,9 @@ function LaneDetail({ lane, project, defaultBranch, onOpenGit }: { lane: Project
   const row = project.branch_rows?.find((item) => item.locals.some((local) => local.id === lane.id));
   const openPulls = open?.status === "available" ? row?.open_pull_requests : null;
   const fullSha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+  const head = lane.head !== null && fullSha.test(lane.head) ? lane.head.toLowerCase() : null;
+  const mergedPulls = head === null ? null : row?.pull_requests?.filter((pr) =>
+    pr.head_hash?.toLowerCase() === head && pr.merged_at);
   const checkedAt = open && open.checked_at !== null ? new Date(open.checked_at * 1000).toISOString() : null;
   const nextCommand = lane.next_command === null ? null : worktreeCommand(lane.next_command.command, lane.path, project.main_path);
   const nextTarget = lane.next_command === null ? null : commandTarget(lane.next_command.command, lane.path, project.main_path);
@@ -721,6 +724,17 @@ function LaneDetail({ lane, project, defaultBranch, onOpenGit }: { lane: Project
           <div><dt>{agentState}の最初の連続報告</dt><dd><time dateTime={reportTimes.first ?? undefined}>{exactDate(reportTimes.first)}</time></dd></div>
           <div><dt>最終報告</dt><dd><time dateTime={reportTimes.latest ?? undefined}>{exactDate(reportTimes.latest)}</time></dd></div>
         </>}
+        {mergedPulls?.map((pr) => {
+          const href = validHttpUrl(pr.url);
+          const label = `PR #${pr.number}`;
+          return <div key={pr.number}>
+            <dt>このHEADのマージ済みPR</dt>
+            <dd>
+              {href ? <a href={href} target="_blank" rel="noreferrer">{label}</a> : label}
+              <small>マージ日時 <time dateTime={pr.merged_at ?? undefined}>{exactDate(pr.merged_at)}</time></small>
+            </dd>
+          </div>;
+        })}
         {lane.branch !== null && <>
           <div>
             <dt>オープンPR{row && `（${row.remote_ref ?? row.name} に対応）`}</dt>
@@ -948,6 +962,7 @@ function SelectionPane({
 
 function LegacyGitModal({
   repos,
+  onOpenLane,
   onOpenWorktree,
   repo,
   tab,
@@ -960,6 +975,7 @@ function LegacyGitModal({
   urlCopyState,
 }: {
   repos: ReadonlyMap<string, Repo>;
+  onOpenLane: (() => void) | null;
   onOpenWorktree: (path: string) => void;
   repo: Repo;
   tab: DetailTab;
@@ -981,6 +997,7 @@ function LegacyGitModal({
           <div>
             <span className="eyebrow">GIT DETAIL</span>
             <strong>{repo.branch ?? repo.name}</strong>
+            {onOpenLane !== null && <button className="subtle-button" type="button" onClick={onOpenLane}>このworktreeの作業レーンを開く</button>}
             <button className="subtle-button" type="button" onClick={onCopyUrl}>
               {urlCopyState === "success" ? "URLをコピーしました" : "この画面のURLをコピー"}
             </button>
@@ -1296,6 +1313,8 @@ export default function ProjectControl() {
     updateUrl({ tab });
   };
   const hasSelection = panelReady && (selectedEvent !== null || Boolean(selectedLane));
+  const gitLanes = gitPath === null ? [] : project.lanes.filter((lane) => lane.path === gitPath);
+  const gitLane = gitLanes.length === 1 ? gitLanes[0] : null;
 
   return (
     <main className="control-shell" id="main-content" tabIndex={-1}>
@@ -1334,7 +1353,7 @@ export default function ProjectControl() {
       </div>
       {panelReady && <GitGuide key={project.main_path} path={project.main_path} />}
       {gitDetail && (legacyRepo
-        ? <LegacyGitModal repos={repos} onOpenWorktree={openWorktreeGit} copied={copied} copyError={copyError} onClose={closeGit} onCopy={copy} onCopyUrl={copyCurrentProjectUrl} onTabChange={(gitTab) => updateUrl({ gitTab }, "replace")} repo={legacyRepo} tab={gitDetail.tab} urlCopyState={projectUrlCopyState} />
+        ? <LegacyGitModal repos={repos} onOpenLane={gitLane === null ? null : () => updateUrl({ tab: "lanes", lane: gitLane.id, event: null, branchRow: null, relationRef: null, gitPath: null, gitTab: null })} onOpenWorktree={openWorktreeGit} copied={copied} copyError={copyError} onClose={closeGit} onCopy={copy} onCopyUrl={copyCurrentProjectUrl} onTabChange={(gitTab) => updateUrl({ gitTab }, "replace")} repo={legacyRepo} tab={gitDetail.tab} urlCopyState={projectUrlCopyState} />
         : <LegacyUnavailableModal onClose={closeGit} />)}
     </main>
   );

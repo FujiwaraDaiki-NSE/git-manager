@@ -16,6 +16,7 @@ import {
   groupWorktreesByDirectory,
   hasComparableWorktreeHead,
   worktreeAgentReport,
+  worktreeAgentReportDate,
   worktreeBranchKey,
   worktreeCdCommands,
   sortWorktreeInventory,
@@ -34,7 +35,6 @@ import {
   sharedWorktreeUpstreams,
   summarizeWorktreeHeads,
   worktreeLastCommitDate,
-  worktreeReportBeforeHead,
   worktreeUpstreamKey,
   worktreeUrlFilters,
   worktreeState,
@@ -202,11 +202,14 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
   );
 }
 
-function upstreamFactLabel(row: WorktreeInventoryRow) {
+function upstreamFactLabel(row: WorktreeInventoryRow, sync: ReturnType<typeof worktreeSync>) {
   const lane = row.lane;
+  if (sync === "upstream-gone") return lane?.upstream
+    ? `${lane.upstream} · ${WORKTREE_SYNC_LABELS[sync]}`
+    : WORKTREE_SYNC_LABELS[sync];
   if (lane?.upstream === null) return "なし";
   if (!lane?.upstream) return "未取得";
-  if (worktreeSync(row) === "unknown") return `${lane.upstream} · 同期数未取得`;
+  if (sync === "unknown") return `${lane.upstream} · 同期数未取得`;
   return `${lane.upstream} · ahead ${lane.upstream_ahead} · behind ${lane.upstream_behind}`;
 }
 
@@ -420,7 +423,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     const lane = row.lane;
     const operations = lane?.operations;
     const lastCommitDate = worktreeLastCommitDate(row);
-    const reportDate = worktreeReportBeforeHead(row);
+    const reportDate = worktreeAgentReportDate(row);
     const agent = worktreeAgentReport(row);
     const path = row.worktree.path;
     const canSelectHead = canCompareWorktreeHead(row);
@@ -459,7 +462,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
               ))}
             {agent !== null && <span className="worktree-explorer-agent"><b>agent</b> {agentStateLabel(agent.status)}{agent.summary && <> · {agent.summary}</>}</span>}
             <div className="worktree-explorer-sync-facts">
-              <span><b>追跡先</b> {upstreamFactLabel(row)}</span>
+              <span><b>追跡先</b> {upstreamFactLabel(row, sync)}</span>
               <span><b>既定ブランチ</b> {defaultBranchFactLabel(lane, project.default_branch)}</span>
               <WorktreeUnpushedCommits lane={lane} path={path} commitSubjects={commitSubjects} pathsByHash={pathsByUnpushedCommit} />
             </div>

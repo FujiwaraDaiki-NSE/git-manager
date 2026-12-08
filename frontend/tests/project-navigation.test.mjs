@@ -185,6 +185,41 @@ test("空の lane で詳細ペインを開かない", async () => {
   assert.equal(selection().props.selectedLane, "branch:main");
 });
 
+test("Git詳細から同じ絶対パスのレーンが一意のときだけ履歴を追加して遷移する", async () => {
+  const path = "/alpha-worktrees/feature";
+  const lane = { id: "branch:feature", branch: "feature", path };
+  const other = { ...lane, id: "branch:other", path: `${path}-other` };
+  for (const matches of [[], [lane], [lane, { ...lane, id: "branch:duplicate" }]]) {
+    const ui = navigation();
+    const params = ui.window.location.searchParams;
+    for (const [key, value] of Object.entries({
+      range: "current", gitPath: path, gitTab: "status", event: "old", branchRow: "old", relationRef: "old",
+    })) params.set(key, value);
+    ui.stream.repos.set(path, { path, branch: "feature" });
+    ui.startRequest().respond({ ...fixture, worktrees: [{ path }], lanes: [other, ...matches] });
+    await setImmediate();
+
+    const modal = find(ui.render(), (element) => element.type.name === "LegacyGitModal");
+    const action = find(modal.type(modal.props), (element) =>
+      element.type === "button" && element.props.children === "このworktreeの作業レーンを開く");
+    if (matches.length !== 1) {
+      assert.equal(action, undefined);
+      continue;
+    }
+    action.props.onClick();
+    assert.equal(ui.history.length, 1);
+    const next = ui.window.location.searchParams;
+    assert.equal(next.get("tab"), "lanes");
+    assert.equal(next.get("lane"), lane.id);
+    assert.equal(next.get("path"), fixture.main_path);
+    for (const key of ["gitPath", "gitTab", "event", "branchRow", "relationRef"]) {
+      assert.equal(next.has(key), false);
+    }
+    const selection = find(ui.render(), (element) => element.type.name === "SelectionPane");
+    assert.equal(selection.props.selectedLane, lane.id);
+  }
+});
+
 test("タブを維持して対象パネルに取得中・エラー・再試行を表示する", async () => {
   const ui = navigation();
   const initial = ui.startRequest();

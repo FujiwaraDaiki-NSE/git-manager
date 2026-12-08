@@ -32,14 +32,18 @@ runInNewContext(compiled.outputText, {
         ...react,
         useState: (initial) => openState === null ? useState(initial) : openState.shift(),
         useMemo: (create, deps) => {
-          if (openState === null || worktreeFixture === null) return react.useMemo(create, deps);
+          if (openState === null) return react.useMemo(create, deps);
+          if (worktreeFixture === null) return create();
           const memo = worktreeFixture.memo;
           if (memo !== undefined && deps.every((dep, index) => Object.is(dep, memo.deps[index]))) return memo.value;
           const value = create();
           worktreeFixture.memo = { deps, value };
           return value;
         },
-        useRef: (initial) => worktreeFixture === null ? react.useRef(initial) : worktreeFixture.request,
+        useRef: (initial) => {
+          if (worktreeFixture !== null) return worktreeFixture.request;
+          return openState === null ? react.useRef(initial) : { current: initial };
+        },
         useEffect: (effect, deps) => worktreeFixture === null ? react.useEffect(effect, deps) : undefined,
       };
     }
@@ -88,7 +92,6 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
       return { ok: true, json: async () => ({
         files: [{ path: "after", old_path: "before" }, { path: "pr-only" },
           { path: "newdir/nested/file", old_path: "newdir/old-file" }, { path: "newdir/deleted" }, { path: "newdir-other/file" }],
-        patch: "", patch_truncated: false, command: "git diff",
       }) };
     },
   };
@@ -118,7 +121,7 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
     assert.equal(calls.length, 0);
     await button.props.onClick();
     assert.deepEqual(calls.map(({ url: { pathname, searchParams } }) => [pathname, Object.fromEntries(searchParams)]), [
-      ["/api/repo/compare", { path, base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base" }],
+      ["/api/repo/compare-files", { path, base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base" }],
       ["/api/repo/untracked-paths", {}],
     ]);
     assert.equal(calls[1].options.method, "POST");
@@ -165,7 +168,7 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
     assert.doesNotMatch(empty, /未追跡ディレクトリ配下/);
     const count = calls.length;
     await find(renderOverlap(), (node) => node?.type === "button").props.onClick();
-    assert.deepEqual(calls.slice(count).map(({ url }) => url.pathname), ["/api/repo/compare"]);
+    assert.deepEqual(calls.slice(count).map(({ url }) => url.pathname), ["/api/repo/compare-files"]);
   } finally {
     worktreeFixture = null;
   }
@@ -281,7 +284,7 @@ test("オープンPRの取得結果から件数と照会時刻を表示する", 
 
   const notApplicable = render({ status: "not_applicable", reason: "GitHubのoriginがありません", checked_at: null, pulls: [] });
   assert.match(notApplicable, /オープンPR情報は対象外です/);
-  assert.doesNotMatch(notApplicable, /件中|照会時刻/);
+  assert.doesNotMatch(notApplicable.split("</section>")[0], /件中|照会時刻/);
 });
 
 test("照会中のオープンPRとマージ済みPRは進行中の表示を使い、取得失敗と区別する", () => {
@@ -374,4 +377,58 @@ test("上限に達したPR履歴は照会件数を表示し、空の結果も照
   assert.match(render(false), /照会範囲内にマージ済みPRの記録はありません/);
   assert.doesNotMatch(render(true), /一部取得|マージ済みPR 2000件/);
   assert.match(render(true), /マージ済みPRはありません/);
+});
+
+test("マージ済みPRの表示を50件ずつ増やし、初期表示外のPRも検索できる", () => {
+  const records = Array.from({ length: 101 }, (_, index) => {
+    const number = 101 - index;
+    return { number, url: `https://github.com/example/repo/pull/${number}`,
+      title: `変更 ${number}`, source: "topic", target: "main",
+      commit_hash: null, head_hash: null, merged_at: "2026-12-06T00:00:00Z" };
+  });
+  const project = { main_path: "/repo", observed_at: 0, github: { status: "available" },
+    branch_rows: [{ pull_requests: records }] };
+  const [, history] = exports.default({ project }).props.children;
+  const state = ["", "all", "all", "all", "", "", "newest", "cards", null, { base: null, target: null }, 50];
+  function render() {
+    openState = state.map((value, index) => [value, (next) => {
+      state[index] = typeof next === "function" ? next(state[index]) : next;
+    }]);
+    try { return history.type(history.props); }
+    finally { openState = null; }
+  }
+  function find(node, predicate) {
+    if (predicate(node)) return node;
+    return Children.toArray(node?.props?.children).map((child) => find(child, predicate)).find(Boolean);
+  }
+  const nextPage = (node) => find(node, (child) => child?.type === "button" && child.props.children === "次の50件を表示");
+  const input = (node, label) => find(node, (child) => child?.type === "input" && child.props["aria-label"] === label);
+  const change = (element, value) => element.props.onChange({ target: { value } });
+  const initial = renderToStaticMarkup(history);
+  assert.equal([...initial.matchAll(/class="pr-explorer-card"/g)].length, 50);
+  assert.match(initial, /該当101件中50件を表示/);
+  assert.doesNotMatch(initial, /PR #51 /);
+  nextPage(render()).props.onClick();
+  assert.match(renderToStaticMarkup(render()), /該当101件中100件を表示/);
+  nextPage(render()).props.onClick();
+  assert.match(renderToStaticMarkup(render()), /該当101件中101件を表示/);
+  assert.equal(nextPage(render()), undefined);
+
+  const search = () => input(render(), "マージ済みPRを検索（提出側・取り込み側SHAに対応）");
+  change(search(), "#51");
+  assert.match(renderToStaticMarkup(render()), /該当1件中1件を表示.*PR #51 /);
+  change(search(), "");
+  assert.match(renderToStaticMarkup(render()), /該当101件中50件を表示/);
+
+  change(input(render(), "マージ日の開始日"), "2026-12-07");
+  change(input(render(), "マージ日の終了日"), "2026-12-01");
+  const invalid = renderToStaticMarkup(render());
+  assert.match(invalid, /value="2026-12-07".*value="2026-12-01".*role="alert">期間を適用できません/);
+  assert.doesNotMatch(invalid, /件を表示|件の記録|件をコピー対象|class="pr-explorer-empty"|class="pr-explorer-card"|次の50件を表示/);
+  change(input(render(), "マージ日の終了日"), "2026-12-08");
+  const empty = renderToStaticMarkup(render());
+  assert.match(empty, /該当0件中0件を表示.*条件に一致するPRはありません/);
+  assert.doesNotMatch(empty, /role="alert"/);
+  change(input(render(), "マージ日の開始日"), "2026-12-05");
+  assert.match(renderToStaticMarkup(render()), /該当101件中50件を表示/);
 });

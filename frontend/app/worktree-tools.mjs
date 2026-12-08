@@ -6,6 +6,7 @@
 
 import { agentTaskState } from "./agent-overview.mjs";
 import { AGENT_DECISION_STATUSES } from "./agent-timeline-tools.mjs";
+import { missingLocalTrackingRefLabel } from "./upstream-label.mjs";
 
 export const WORKTREE_STATE_FILTERS = Object.freeze(/** @type {const} */ ([
   "all",
@@ -32,6 +33,7 @@ export const WORKTREE_SYNC_FILTERS = Object.freeze(/** @type {const} */ ([
   "behind",
   "diverged",
   "synced",
+  "upstream-gone",
   "no-upstream",
   "unknown",
 ]));
@@ -61,6 +63,7 @@ export const WORKTREE_SYNC_LABELS = Object.freeze({
   behind: "behind（追跡先より遅れ）",
   diverged: "分岐",
   synced: "同期済み",
+  "upstream-gone": missingLocalTrackingRefLabel,
   "no-upstream": "追跡先なし",
   unknown: "同期状態未取得",
 });
@@ -338,6 +341,7 @@ export function worktreeHealthMatches(row, filter) {
 export function worktreeSync(row) {
   const lane = row.lane;
   if (!lane) return "unknown";
+  if (lane.destinations?.upstream_gone === true) return "upstream-gone";
   if (lane.upstream === null) return "no-upstream";
   if (typeof lane.upstream !== "string" || lane.upstream.length === 0) return "unknown";
   const ahead = lane.upstream_ahead;
@@ -419,7 +423,8 @@ export function worktreeSyncThresholdsMatch(row, minAhead, minBehind) {
   if (minBehind !== null && !validSyncThreshold(minBehind)) return false;
   if (minAhead === null && minBehind === null) return true;
   const lane = row.lane;
-  if (!lane || worktreeSync(row) === "unknown" || worktreeSync(row) === "no-upstream") return false;
+  const sync = worktreeSync(row);
+  if (!lane || sync === "unknown" || sync === "no-upstream" || sync === "upstream-gone") return false;
   const ahead = lane.upstream_ahead;
   const behind = lane.upstream_behind;
   if (!validSyncThreshold(ahead) || !validSyncThreshold(behind)) return false;
@@ -607,19 +612,25 @@ export function worktreeLastCommitDate(row) {
 }
 
 /** @param {{ worktree: { path: string }, lane: import("./types").ProjectLane | null }} row */
-export function worktreeReportBeforeHead(row) {
+export function worktreeAgentReportDate(row) {
   const agent = row.lane?.agent;
   if (agent?.worktree !== row.worktree.path || typeof agent.occurred_at !== "string") return null;
-  const commitDate = worktreeLastCommitDate(row);
-  if (commitDate === null) return null;
   const reportDate = new Date(agent.occurred_at);
+  return Number.isNaN(reportDate.getTime()) ? null : reportDate;
+}
+
+/** @param {{ worktree: { path: string }, lane: import("./types").ProjectLane | null }} row */
+export function worktreeReportBeforeHead(row) {
+  const reportDate = worktreeAgentReportDate(row);
+  const commitDate = worktreeLastCommitDate(row);
+  if (commitDate === null || reportDate === null) return null;
   return commitDate.getTime() > reportDate.getTime() ? reportDate : null;
 }
 
 /** @param {{ lane: import("./types").ProjectLane | null }} row */
 function worktreeBehindCount(row) {
   const lane = row.lane;
-  if (!lane?.upstream) return null;
+  if (!lane?.upstream || lane.destinations?.upstream_gone === true) return null;
   const count = lane.upstream_behind;
   return typeof count === "number" && validSyncThreshold(count) ? count : null;
 }
@@ -730,6 +741,7 @@ export function worktreeInventoryTsv(rows) {
   const lines = [WORKTREE_TSV_HEADERS.map(tsvCell).join("\t")];
   for (const row of rows) {
     const lane = row.lane;
+    const sync = worktreeSync(row);
     lines.push([
       row.worktree.path,
       row.worktree.branch,
@@ -741,9 +753,9 @@ export function worktreeInventoryTsv(rows) {
       lane?.conflict,
       lane?.id,
       lane?.upstream,
-      lane?.upstream_ahead,
-      lane?.upstream_behind,
-      worktreeSync(row),
+      sync === "upstream-gone" ? null : lane?.upstream_ahead,
+      sync === "upstream-gone" ? null : lane?.upstream_behind,
+      sync,
       row.worktree.git_dir_missing,
     ].map(tsvCell).join("\t"));
   }
@@ -753,6 +765,7 @@ export function worktreeInventoryTsv(rows) {
 function metadataRow(row) {
   const worktree = row.worktree;
   const lane = row.lane;
+  const sync = worktreeSync(row);
   const upstreamPresent = Boolean(lane && Object.prototype.hasOwnProperty.call(lane, "upstream"));
   return {
     path: worktree.path,
@@ -770,10 +783,10 @@ function metadataRow(row) {
       conflict: lane.conflict ?? null,
       upstream: lane.upstream ?? null,
       upstream_present: upstreamPresent,
-      upstream_ahead: lane.upstream_ahead ?? null,
-      upstream_behind: lane.upstream_behind ?? null,
+      upstream_ahead: sync === "upstream-gone" ? null : lane.upstream_ahead ?? null,
+      upstream_behind: sync === "upstream-gone" ? null : lane.upstream_behind ?? null,
     } : null,
-    upstream_sync: worktreeSync(row),
+    upstream_sync: sync,
   };
 }
 
@@ -809,7 +822,12 @@ export function worktreeInventoryMarkdown(rows, context) {
     "| --- | --- | --- | --- | --- | --- | ---: | ---: |",
   ];
   for (const row of rows) {
-    lines.push(`| ${markdownCell(row.worktree.path)} | ${markdownCell(row.worktree.branch)} | ${markdownCell(worktreeHeadLabel(row))} | ${markdownCell(worktreeStateLabel(row.worktree))} | ${markdownCell(worktreeHealth(row))} | ${markdownCell(worktreeUpstreamKey(row).replace(/^upstream:/, ""))} | ${markdownCell(row.lane?.upstream_ahead ?? "未取得")} | ${markdownCell(row.lane?.upstream_behind ?? "未取得")} |`);
+    const upstreamGone = worktreeSync(row) === "upstream-gone";
+    const upstream = worktreeUpstreamKey(row).replace(/^upstream:/, "");
+    const upstreamLabel = upstreamGone ? `${upstream} · ${missingLocalTrackingRefLabel}` : upstream;
+    const ahead = upstreamGone ? null : row.lane?.upstream_ahead;
+    const behind = upstreamGone ? null : row.lane?.upstream_behind;
+    lines.push(`| ${markdownCell(row.worktree.path)} | ${markdownCell(row.worktree.branch)} | ${markdownCell(worktreeHeadLabel(row))} | ${markdownCell(worktreeStateLabel(row.worktree))} | ${markdownCell(worktreeHealth(row))} | ${markdownCell(upstreamLabel)} | ${markdownCell(ahead ?? "未取得")} | ${markdownCell(behind ?? "未取得")} |`);
   }
   return `${lines.join("\n")}\n`;
 }

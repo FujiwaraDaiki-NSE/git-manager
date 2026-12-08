@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -185,9 +185,12 @@ def _read_stash_sync(host_path: str, repo: str, commit_hash: str) -> dict[str, A
         return stashes.get_stash(repo, commit_hash)
 
 
-def _compare_sync(host_path: str, repo: str, base: str, target: str, mode: str) -> dict[str, Any]:
+def _compare_sync(
+    host_path: str, repo: str, base: str, target: str, mode: str,
+    read_comparison: Callable[[str, str, str, str], dict[str, Any]],
+) -> dict[str, Any]:
     with _repo_lock(host_path):
-        return compare.get_comparison(repo, base, target, mode)
+        return read_comparison(repo, base, target, mode)
 
 
 def _file_history_sync(host_path: str, repo: str, revision: str, file: str, follow: bool, offset: int) -> dict[str, Any] | None:
@@ -1488,14 +1491,28 @@ async def read_repo_stash(path: str, hash: str) -> dict[str, Any]:
     return result
 
 
-@app.get("/api/repo/compare")
-async def compare_repo_commits(path: str, base: str, target: str, mode: str) -> dict[str, Any]:
+async def _compare_repo(
+    path: str, base: str, target: str, mode: str,
+    read_comparison: Callable[[str, str, str, str], dict[str, Any]],
+) -> dict[str, Any]:
     repo = _known_repo(path)
     try:
-        return await asyncio.get_running_loop().run_in_executor(pool, _compare_sync, path, repo, base, target, mode)
+        return await asyncio.get_running_loop().run_in_executor(
+            pool, _compare_sync, path, repo, base, target, mode, read_comparison,
+        )
     except compare.ComparisonError as error:
         status = 502 if error.code == "git_unavailable" else 422 if error.code.startswith("invalid_") else 409
         raise HTTPException(status_code=status, detail=str(error)) from error
+
+
+@app.get("/api/repo/compare")
+async def compare_repo_commits(path: str, base: str, target: str, mode: str) -> dict[str, Any]:
+    return await _compare_repo(path, base, target, mode, compare.get_comparison)
+
+
+@app.get("/api/repo/compare-files")
+async def compare_repo_files(path: str, base: str, target: str, mode: str) -> dict[str, Any]:
+    return await _compare_repo(path, base, target, mode, compare.get_comparison_files)
 
 
 @app.get("/api/repo/file-history")

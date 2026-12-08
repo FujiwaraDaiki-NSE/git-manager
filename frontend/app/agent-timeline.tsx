@@ -614,7 +614,10 @@ export default function AgentTimelineSidebar({
   const acknowledge = (task: AgentTask, acknowledged: boolean) => {
     const key = agentReportKey(task);
     if (key === null || reportIdentity(task) === null) return;
-    saveAcknowledgements([task], acknowledged, acknowledged ? "agent-acknowledged-summary" : `agent-ack-${encodeURIComponent(key)}`);
+    const unacknowledgedFocusId = !oldDecisionsOpen && agentReportFreshness(task.occurred_at, now) === "old"
+      ? "agent-old-decisions-summary"
+      : `agent-ack-${encodeURIComponent(key)}`;
+    saveAcknowledgements([task], acknowledged, acknowledged ? "agent-acknowledged-summary" : unacknowledgedFocusId);
   };
   const bulkAcknowledge = (rows: CurrentRow[], acknowledged: boolean) => {
     const tasks = rows.map(({ task }) => task).filter((task) => agentReportKey(task) !== null && reportIdentity(task) !== null);
@@ -992,7 +995,7 @@ export default function AgentTimelineSidebar({
                 setOldDecisionsOpen(open);
                 if (open) setOldDecisionsOpened(true);
               }}>
-                <summary>古い判断待ち · {oldDecisions.length}件（最終報告から24時間以上）</summary>
+                <summary id="agent-old-decisions-summary">古い判断待ち · {oldDecisions.length}件（最終報告から24時間以上）</summary>
                 {oldDecisionsOpened && <>
                   <div className="agent-timeline-bulk-actions"><button type="button" className="agent-timeline-pause" onClick={() => bulkAcknowledge(oldDecisions, true)}>このグループを一括で確認済みにする</button><span>現在の絞り込みに一致する古い判断待ちが対象です。</span></div>
                   {renderCurrentRows(oldDecisions, "oldDecision")}
