@@ -41,7 +41,7 @@ runInNewContext(compiled.outputText, {
           return value;
         },
         useRef: (initial) => {
-          if (worktreeFixture !== null) return worktreeFixture.request;
+          if (worktreeFixture !== null) return worktreeFixture.useRef();
           return openState === null ? react.useRef(initial) : { current: initial };
         },
         useEffect: (effect, deps) => worktreeFixture === null ? react.useEffect(effect, deps) : undefined,
@@ -62,6 +62,110 @@ runInNewContext(compiled.outputText, {
   },
 });
 
+function findPrElement(node, predicate) {
+  if (predicate(node)) return node;
+  return Children.toArray(node?.props?.children).map((child) => findPrElement(child, predicate)).find(Boolean);
+}
+
+function renderWithState(node, state) {
+  openState = state.map((value, index) => [value, (next) => { state[index] = next; }]);
+  try { return node.type(node.props); }
+  finally { openState = null; }
+}
+
+test("PR比較を閉じても選択と結果を保ち、ファイルを開いたときだけ差分本文をペア単位で取得する", async () => {
+  const path = "/repo";
+  const first = { number: 1, title: "変更1", baseRefName: "main", baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40) };
+  const second = { ...first, number: 2, title: "変更2", headRefOid: "c".repeat(40) };
+  const open = { status: "available", checked_at: null, pulls: [first, second] };
+  const calls = [];
+  const refs = [{ current: null }, { current: null }];
+  let refIndex = 0;
+  const files = [{ path: "one.txt", additions: 1, deletions: 0 }, { path: "two.txt" }];
+  worktreeFixture = {
+    useRef: () => refs[refIndex++],
+    fetch(url) {
+      const request = new URL(url, "http://localhost");
+      calls.push(request);
+      return { ok: true, json: async () => request.pathname.endsWith("/compare-files") ? { files } : {
+        files, patch: "diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -0,0 +1 @@\n+line\n",
+        patch_truncated: true, command: "git diff",
+      } };
+    },
+  };
+  const detailsState = [false];
+  const selection = ["1", "2"];
+  const comparisonState = [null, null];
+  const toggle = (details, open) => details.props.onToggle({ currentTarget: { open } });
+  const component = (node, name) => findPrElement(node, (child) => child?.type?.name === name);
+  try {
+    const [attention] = exports.default({ project: { main_path: path, github: { open }, branch_rows: [], worktrees: [] } }).props.children;
+    const comparison = component(renderWithState(attention, ["", "", false, false, "", "", "", "", "newest", false]), "OpenPullRequestCommonFiles");
+    const renderDetails = () => renderWithState(comparison, detailsState);
+    const body = () => component(renderDetails(), "OpenPullRequestFileComparison");
+    assert.equal(body(), undefined);
+    toggle(renderDetails(), true);
+    const result = () => component(renderWithState(body(), selection), "OpenPullRequestFileResult");
+    const renderResult = () => {
+      refIndex = 0;
+      return renderWithState(result(), comparisonState);
+    };
+    assert.equal(calls.length, 0);
+    await findPrElement(renderResult(), (node) => node?.type === "button").props.onClick();
+    assert.deepEqual(calls.map(({ pathname }) => pathname), ["/api/repo/compare-files", "/api/repo/compare-files"]);
+    const key = result().key;
+    toggle(renderDetails(), false);
+    assert.ok(body());
+    toggle(renderDetails(), true);
+    assert.equal(result().key, key);
+    assert.match(renderToStaticMarkup(renderResult()), /共通ファイル 2件.*one\.txt.*two\.txt/);
+    assert.equal(calls.length, 2);
+
+    const rowState = [false];
+    const row = (file, state) => {
+      const item = findPrElement(renderResult(), (node) => node?.props?.file === file);
+      return findPrElement(renderWithState(item, state), (node) => node?.type === "details");
+    };
+    toggle(row("one.txt", rowState), true);
+    assert.match(renderToStaticMarkup(row("one.txt", rowState)), /差分本文を取得中/);
+    const otherRowState = [false];
+    toggle(row("two.txt", otherRowState), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls.slice(2).map(({ pathname, searchParams }) => [pathname, Object.fromEntries(searchParams)]),
+      [first, second].map((pr) => ["/api/repo/compare", { path, base: pr.baseRefOid, target: pr.headRefOid, mode: "merge-base" }]));
+    assert.match(renderToStaticMarkup(row("one.txt", rowState)), /PR #1.*差分本文は一部のみ.*PR #2/);
+    toggle(row("one.txt", rowState), false);
+    toggle(row("one.txt", rowState), true);
+    toggle(row("two.txt", otherRowState), false);
+    toggle(row("two.txt", otherRowState), true);
+    assert.equal(calls.length, 4);
+
+    second.headRefOid = "d".repeat(40);
+    assert.notEqual(result().key, key);
+  } finally {
+    worktreeFixture = null;
+  }
+});
+
+test("オープンPRの検索解除は検索語だけを消し、一括解除は表示順を保って全件に戻す", () => {
+  const pull = {
+    number: 1, title: "新しいPR", baseRefName: "main",
+    updatedAt: "2026-12-09T00:00:00Z", ciState: "SUCCESS", reviewDecision: "APPROVED",
+  };
+  const older = { ...pull, number: 2, title: "古いPR", updatedAt: "2026-12-08T00:00:00Z" };
+  const open = { status: "available", checked_at: null, pulls: [pull, older] };
+  const [attention] = exports.default({ project: { main_path: "/repo", github: { open }, branch_rows: [], worktrees: [] } }).props.children;
+  const filters = ["検索語", "main", true, true, "APPROVED", "SUCCESS", "same", "alice", "oldest", true];
+  const render = () => renderWithState(attention, filters);
+  const button = (label) => findPrElement(render(), (node) => node?.type === "button" && node.props.children === label);
+  button("検索を解除").props.onClick();
+  assert.deepEqual(filters, ["", "main", true, true, "APPROVED", "SUCCESS", "same", "alice", "oldest", true]);
+  filters[0] = "検索語";
+  button("絞り込みをすべて解除").props.onClick();
+  assert.deepEqual(filters, ["", "", false, false, "", "", "", "", "oldest", false]);
+  assert.match(renderToStaticMarkup(render()), /2 \/ 2 件表示.*PR #2.*PR #1/);
+});
+
 test("選んだworktreeの未コミット変更を、操作時に取得したPR差分と改名前後のパスで照合する", async () => {
   const path = "/repo";
   const worktree = { path: "/selected", branch: "topic", head: "c".repeat(40), git_dir_missing: false };
@@ -80,9 +184,10 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
     { xy: "??", path: "newdir/", original_path: null },
   ];
   const calls = [];
+  const request = { current: null };
   worktreeFixture = {
     repos: new Map([[worktree.path, { entries, error: null, checked_at: 1 }], [path, { entries: [{ path: "pr-only" }] }]]),
-    request: { current: null },
+    useRef: () => request,
     fetch(url, options) {
       calls.push({ url: new URL(url, "http://localhost"), options });
       if (url === "/api/repo/untracked-paths") {

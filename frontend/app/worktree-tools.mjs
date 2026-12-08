@@ -85,6 +85,7 @@ export const WORKTREE_ORDER_LABELS = Object.freeze({
   path: "パス順",
   "last-commit": "最終コミットが古い順",
   "upstream-behind": "追跡先からの遅れが多い順",
+  "agent-report": "agent最終報告が新しい順",
 });
 
 export const WORKTREE_DEFAULT_FILTERS = Object.freeze({
@@ -662,6 +663,14 @@ export function sortWorktreeInventory(rows, order) {
       if (aBehind === null && bBehind !== null) return 1;
       if (aBehind !== null && bBehind === null) return -1;
       if (aBehind !== null && bBehind !== null && aBehind !== bBehind) return bBehind - aBehind;
+    } else if (order === "agent-report") {
+      const aDate = worktreeAgentReportDate(a);
+      const bDate = worktreeAgentReportDate(b);
+      if (aDate === null && bDate !== null) return 1;
+      if (aDate !== null && bDate === null) return -1;
+      if (aDate !== null && bDate !== null && aDate.getTime() !== bDate.getTime()) {
+        return bDate.getTime() - aDate.getTime();
+      }
     }
     const path = compareNullableText(a.worktree.path, b.worktree.path);
     if (path !== 0) return path;

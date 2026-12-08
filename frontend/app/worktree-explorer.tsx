@@ -262,6 +262,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const [pageUrl, setPageUrl] = useState<string | null>(null);
   const [order, setOrder] = useState<WorktreeOrder>("status");
   const [view, setView] = useState<WorktreeView>("list");
+  const searchInput = useRef<HTMLInputElement>(null);
   const thresholdsForm = useRef<HTMLFormElement>(null);
   const [badThresholdInput, setBadThresholdInput] = useState({ minAhead: false, minBehind: false });
   const thresholdErrorId = useId();
@@ -522,7 +523,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       <div className="worktree-explorer-toolbar">
         <label className="worktree-explorer-search">
           <span className="sr-only">作業ツリーを検索</span>
-          <input type="search" value={query} placeholder="パス・ブランチ・作業ブランチを検索" onChange={(event) => updateFilters({ query: event.target.value })} />
+          <input ref={searchInput} type="search" value={query} placeholder="パス・ブランチ・作業ブランチを検索" onChange={(event) => updateFilters({ query: event.target.value })} />
         </label>
         <div className="worktree-explorer-toolbar-controls">
           <label className="worktree-explorer-order">
@@ -561,7 +562,10 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
             <label>behind <input aria-label="最低 behind 数" inputMode="numeric" type="number" min="0" step="1" value={minBehindInput} aria-invalid={minBehindError} aria-describedby={minBehindError ? thresholdErrorId : undefined} onInput={(event) => updateThreshold("minBehind", event.currentTarget)} /></label>
           </form>
           {shareUrl && <CopyButton value={shareUrl} label="台帳の共有URLをコピー" />}
-          {hasActiveFilters && <button className="worktree-explorer-clear" type="button" onClick={() => resetFilters()}>絞り込みを解除</button>}
+          {hasActiveFilters && <button className="worktree-explorer-clear" type="button" onClick={(event) => {
+            resetFilters();
+            if (event.detail === 0) searchInput.current?.focus();
+          }}>絞り込みを解除</button>}
         </div>
       </div>
       {invalidUrl && <p className="worktree-explorer-filter-error" role="alert">URLの台帳設定が無効です（{invalidUrlParams.join("、")}）。</p>}
@@ -618,7 +622,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       <section className="worktree-explorer-head-summary" aria-label="同じHEADの比較">
         <div className="worktree-explorer-head-summary-heading">
           <strong>HEAD比較</strong>
-          {headSummary !== null && <span>{headSummary.uniqueCount} unique · 表示中の重複 {headSummary.duplicateCount} 組 · {headSummary.unknownCount} 未取得{headSummary.unbornCount > 0 && ` · ${headSummary.unbornCount} 初回コミット前`}</span>}
+          {headSummary !== null && <span>表示中の異なるHEAD {headSummary.uniqueCount}件・複数worktreeで共有 {headSummary.duplicateCount}組 · {headSummary.unknownCount} 未取得{headSummary.unbornCount > 0 && ` · ${headSummary.unbornCount} 初回コミット前`}</span>}
         </div>
         {headSummary !== null && (headSummary.groups.some((group: { count: number }) => group.count > 1) ? <div className="worktree-explorer-head-groups">
           {headSummary.groups.filter((group: { count: number }) => group.count > 1).map((group: { head: string; paths: string[]; count: number }) => <div className="worktree-explorer-head-group" key={group.head}>

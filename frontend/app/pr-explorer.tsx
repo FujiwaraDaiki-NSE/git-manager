@@ -104,7 +104,9 @@ type OpenPullRequestRevisions = { number: number; base: string; target: string }
 type OpenPullRequestFileList = { files: Numstat[] };
 type OpenPullRequestFiles = OpenPullRequestFileList & { patch: string; patch_truncated: boolean; command: string };
 type CommonFilesResult = { state: "loading" } | { state: "error"; message: string }
-  | { state: "ready"; paths: string[]; left: OpenPullRequestFiles; right: OpenPullRequestFiles };
+  | { state: "ready"; paths: string[] };
+type CommonFilesPatches = { state: "loading" } | { state: "error"; message: string }
+  | { state: "ready"; left: OpenPullRequestFiles; right: OpenPullRequestFiles };
 
 function fetchOpenPullRequestComparison(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal, content: "files"): Promise<OpenPullRequestFileList>;
 function fetchOpenPullRequestComparison(path: string, revisions: OpenPullRequestRevisions, signal: AbortSignal, content: "patch"): Promise<OpenPullRequestFiles>;
@@ -125,7 +127,8 @@ async function fetchOpenPullRequestComparison(path: string, revisions: OpenPullR
     return data;
   } catch {
     const detail = status === null ? "" : `（HTTP ${status}）`;
-    throw new Error(`PR #${revisions.number} の変更ファイルを取得できませんでした${detail}。`);
+    const label = content === "files" ? "変更ファイル" : "差分本文";
+    throw new Error(`PR #${revisions.number} の${label}を取得できませんでした${detail}。`);
   }
 }
 
@@ -151,17 +154,24 @@ function OpenPullRequestFilePatch({ path, file, number, comparison }: {
   </section>;
 }
 
-function OpenPullRequestCommonFile({ path, file, left, right, firstNumber, secondNumber }: {
-  path: string; file: string; left: OpenPullRequestFiles; right: OpenPullRequestFiles; firstNumber: number; secondNumber: number;
+function OpenPullRequestCommonFile({ path, file, patches, loadPatches, firstNumber, secondNumber }: {
+  path: string; file: string; patches: CommonFilesPatches | null; loadPatches: () => void; firstNumber: number; secondNumber: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   return <li>
-    <details className="pr-explorer-common-file" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details className="pr-explorer-common-file" onToggle={(event) => {
+      const open = event.currentTarget.open;
+      setExpanded(open);
+      if (open) loadPatches();
+    }}>
       <summary><code>{file}</code></summary>
-      {expanded && <div className="pr-explorer-common-file-patches">
-        <OpenPullRequestFilePatch path={path} file={file} number={firstNumber} comparison={left} />
-        <OpenPullRequestFilePatch path={path} file={file} number={secondNumber} comparison={right} />
-      </div>}
+      {expanded && (patches?.state === "ready" ? <div className="pr-explorer-common-file-patches">
+        <OpenPullRequestFilePatch path={path} file={file} number={firstNumber} comparison={patches.left} />
+        <OpenPullRequestFilePatch path={path} file={file} number={secondNumber} comparison={patches.right} />
+      </div> : patches?.state === "error" ? <>
+        <p className="pr-explorer-inline-note pr-explorer-inline-error" role="alert">{patches.message}</p>
+        <button className="subtle-button" type="button" onClick={loadPatches}>差分本文を再取得</button>
+      </> : <p className="pr-explorer-inline-note" role="status">差分本文を取得中…</p>)}
     </details>
   </li>;
 }
@@ -172,8 +182,14 @@ function OpenPullRequestFileResult({ path, first, second }: {
   second: OpenPullRequestRevisions | null;
 }) {
   const [result, setResult] = useState<CommonFilesResult | null>(null);
+  const [patches, setPatches] = useState<CommonFilesPatches | null>(null);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  // Keep the completed request until the pair changes so opening another file reuses its patches.
+  const patchRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    request.current?.abort();
+    patchRequest.current?.abort();
+  }, []);
 
   const compare = async () => {
     if (first === null || second === null || request.current !== null) return;
@@ -182,10 +198,10 @@ function OpenPullRequestFileResult({ path, first, second }: {
     setResult({ state: "loading" });
     try {
       const [left, right] = await Promise.all([
-        fetchOpenPullRequestComparison(path, first, controller.signal, "patch"),
-        fetchOpenPullRequestComparison(path, second, controller.signal, "patch"),
+        fetchOpenPullRequestComparison(path, first, controller.signal, "files"),
+        fetchOpenPullRequestComparison(path, second, controller.signal, "files"),
       ]);
-      if (!controller.signal.aborted) setResult({ state: "ready", paths: commonPullRequestFilePaths(left.files, right.files), left, right });
+      if (!controller.signal.aborted) setResult({ state: "ready", paths: commonPullRequestFilePaths(left.files, right.files) });
     } catch (error) {
       if (!controller.signal.aborted) {
         setResult({ state: "error", message: (error as Error).message });
@@ -196,6 +212,26 @@ function OpenPullRequestFileResult({ path, first, second }: {
     }
   };
 
+  const loadPatches = async () => {
+    if (first === null || second === null || patchRequest.current !== null) return;
+    const controller = new AbortController();
+    patchRequest.current = controller;
+    setPatches({ state: "loading" });
+    try {
+      const [left, right] = await Promise.all([
+        fetchOpenPullRequestComparison(path, first, controller.signal, "patch"),
+        fetchOpenPullRequestComparison(path, second, controller.signal, "patch"),
+      ]);
+      if (!controller.signal.aborted) setPatches({ state: "ready", left, right });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setPatches({ state: "error", message: (error as Error).message });
+        controller.abort();
+        patchRequest.current = null;
+      }
+    }
+  };
+
   return <>
     <button className="subtle-button pr-explorer-compare-common" type="button" disabled={first === null || second === null || result?.state === "loading"} onClick={compare}>共通ファイルを比較</button>
     {result?.state === "loading" && <p className="pr-explorer-inline-note" role="status">変更ファイルを取得中…</p>}
@@ -203,7 +239,7 @@ function OpenPullRequestFileResult({ path, first, second }: {
     {result?.state === "ready" && first !== null && second !== null && <div className="pr-explorer-common-files-result">
       <p className="pr-explorer-inline-note" role="status">共通ファイル {result.paths.length}件</p>
       {result.paths.length > 0 && <ul className="pr-explorer-open-list">{result.paths.map((file) => <OpenPullRequestCommonFile
-        key={file} path={path} file={file} left={result.left} right={result.right} firstNumber={first.number} secondNumber={second.number} />)}</ul>}
+        key={file} path={path} file={file} patches={patches} loadPatches={loadPatches} firstNumber={first.number} secondNumber={second.number} />)}</ul>}
     </div>}
   </>;
 }
@@ -255,10 +291,12 @@ function OpenPullRequestFileComparison({ path, pulls }: { path: string; pulls: O
 }
 
 function OpenPullRequestCommonFiles({ path, pulls }: { path: string; pulls: OpenPullRequest[] }) {
-  const [expanded, setExpanded] = useState(false);
-  return <details className="pr-explorer-common-files" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+  const [hasOpened, setHasOpened] = useState(false);
+  return <details className="pr-explorer-common-files" onToggle={(event) => {
+    if (event.currentTarget.open) setHasOpened(true);
+  }}>
     <summary>2本のオープンPRの共通ファイル</summary>
-    {expanded && <OpenPullRequestFileComparison path={path} pulls={pulls} />}
+    {hasOpened && <OpenPullRequestFileComparison path={path} pulls={pulls} />}
   </details>;
 }
 
@@ -410,6 +448,19 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
   const [reviewer, setReviewer] = useState("");
   const [order, setOrder] = useState<"newest" | "oldest">("newest");
   const [withoutReviewRequests, setWithoutReviewRequests] = useState(false);
+  const hasFilters = query !== "" || target !== "" || excludeDraft || trackedOnly || reviewFilter !== ""
+    || ciFilter !== "" || sourceFilter !== "" || reviewer !== "" || withoutReviewRequests;
+  const resetFilters = () => {
+    setQuery("");
+    setTarget("");
+    setExcludeDraft(false);
+    setTrackedOnly(false);
+    setReviewFilter("");
+    setCiFilter("");
+    setSourceFilter("");
+    setReviewer("");
+    setWithoutReviewRequests(false);
+  };
   const searchParams = useSearchParams();
   const pulls = open?.status === "available" ? Array.from(new Map(open.pulls.map((pr) => [pr.number, pr])).values()) : [];
   const targets = [...new Set(pulls.map((pr) => pr.baseRefName))].sort();
@@ -528,6 +579,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                   <label><input type="checkbox" checked={excludeDraft} onChange={(event) => setExcludeDraft(event.target.checked)} /> Draftを除く</label>
                   <label><input type="checkbox" checked={trackedOnly} disabled={branchRows === null && !trackedOnly} onChange={(event) => setTrackedOnly(event.target.checked)} /> ローカル追跡ブランチあり</label>
                   <label><input type="checkbox" checked={withoutReviewRequests} onChange={(event) => setWithoutReviewRequests(event.target.checked)} /> レビュー依頼先なし</label>
+                  {hasFilters && <button type="button" className="pr-explorer-clear-toolbar" onClick={resetFilters}>絞り込みをすべて解除</button>}
                   <div className="pr-explorer-copy-urls">
                     {filtered !== null && filtered.length > 0
                       ? <CopyButton value={openPullRequestsToMarkdown(filtered)} label={openPullRequestCopyLabel} />

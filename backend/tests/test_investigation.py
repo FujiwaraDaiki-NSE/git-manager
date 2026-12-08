@@ -2,6 +2,7 @@ import json
 import os
 import shlex
 import subprocess
+from threading import Barrier, Event
 import pytest
 from app import investigation
 
@@ -33,6 +34,37 @@ def test_overlaps_including_rename_and_untracked(repo, tmp_path):
     assert {xy for v in result['overlaps'] for w in v['worktrees'] for xy in w['xy']} == {' M', '??'}
     git(repo, 'mv', 'shared.txt', 'renamed.txt')
     assert 'shared.txt' in [v['path'] for v in investigation.overlaps(str(repo))['overlaps']]
+
+
+def test_overlaps_read_four_statuses_concurrently_and_keep_inventory_order(monkeypatch):
+    worktrees = ['/main', '/z-missing', '/z-topic', '/a-missing', '/a-topic']
+    first_four = Barrier(4, timeout=5)
+    fifth_started = Event()
+
+    def read(path, args):
+        if args == ['worktree', 'list', '--porcelain', '-z']:
+            return ''.join(f'worktree {worktree}\0branch refs/heads{worktree}\0\0' for worktree in worktrees)
+        assert args == ['status', '--porcelain=v1', '-z', '--untracked-files=all']
+        if path == '/a-topic':
+            fifth_started.set()
+        else:
+            first_four.wait()
+            if path != '/a-missing':
+                assert fifth_started.wait(timeout=5)
+        return None if path in {'/z-missing', '/a-missing'} else ' M shared.txt\0'
+
+    monkeypatch.setattr(investigation.gitinfo, '_run', read)
+    assert investigation.overlaps('/main') == {
+        'overlaps': [{
+            'path': 'shared.txt',
+            'worktrees': [
+                {'worktree': path, 'branch': f'refs/heads{path}', 'xy': [' M']}
+                for path in ['/main', '/z-topic', '/a-topic']
+            ],
+        }],
+        'unavailable': ['/z-missing', '/a-missing'],
+        'complete': False,
+    }
 
 
 def test_rename_and_recreated_source_count_once_per_worktree(repo, tmp_path):

@@ -242,7 +242,7 @@ test("overlaps retain XY codes and caution alongside shared Japanese status desc
   const opened = [];
   const h = await investigationHarness("WorktreeOverlaps", [searchFields, { overlaps: [{ path: "file", worktrees }] }], undefined, { agentTasks: null, onOpenWorktree: path => opened.push(path) });
   const html = h.html();
-  for (const text of ["M ", " M", "??", "UU", "ステージ: 変更", "作業: 変更", "未追跡", "双方で変更", "同じパスを変更中でも、競合するとは限りません。各worktreeを順に観測した結果です。"]) assert.ok(html.includes(text));
+  for (const text of ["M ", " M", "??", "UU", "ステージ: 変更", "作業: 変更", "未追跡", "双方で変更", "同じパスを変更中でも、競合するとは限りません。各worktreeの状態を最大4件ずつ並列に取得します。"]) assert.ok(html.includes(text));
   const rows = h.nodes(h.render(), "li").filter(node => node.props.className === "tag-explorer-commit-meta");
   assert.equal(rows.length, 2);
   assert.match(renderToStaticMarkup(rows[0]), /\/repo0.*ステージ: 変更.*作業: 変更.*未追跡/);

@@ -107,6 +107,19 @@ test("last commit order uses absolute dates and places unknown dates last", () =
   ]);
 });
 
+test("agent report order uses newest matching reports first and path order for ties", () => {
+  const rows = [
+    ["/repo/z", { worktree: "/repo/z", occurred_at: "2026-12-02T10:00:00+09:00" }],
+    ["/repo/no-report", null],
+    ["/repo/old", { worktree: "/repo/old", occurred_at: "2026-12-02T00:00:00Z" }],
+    ["/repo/mismatch", { worktree: "/repo/other", occurred_at: "2026-12-03T00:00:00Z" }],
+    ["/repo/a", { worktree: "/repo/a", occurred_at: "2026-12-02T01:00:00Z" }],
+  ].map(([path, agent]) => ({ worktree: worktree({ path }), lane: lane(path, { agent }) }));
+  assert.deepEqual(sortWorktreeInventory(rows, "agent-report").map((row) => row.worktree.path), [
+    "/repo/a", "/repo/z", "/repo/old", "/repo/mismatch", "/repo/no-report",
+  ]);
+});
+
 test("cleanup requires an available, merged and clean linked worktree", () => {
   const rows = [
     ["candidate", {}, {}],
@@ -267,6 +280,13 @@ test("worktree URLs keep legacy links valid and reject invalid or repeated prese
     parseWorktreeUrl("?worktreeOrder=path&worktreeOrder=path&worktreeView=list&worktreeView=directory").invalidParams,
     ["worktreeOrder", "worktreeView"],
   );
+});
+
+test("worktree share URLs restore agent report order with the decision filter", () => {
+  const filters = { ...WORKTREE_DEFAULT_FILTERS, agent: "decision" };
+  const url = new URL(buildWorktreeShareUrl("https://gitdash.example/project", "/repo", filters, "agent-report", "list"));
+  assert.equal(url.searchParams.get("worktreeOrder"), "agent-report");
+  assert.deepEqual(parseWorktreeUrl(url.search), { filters, order: "agent-report", view: "list", invalidParams: [] });
 });
 
 test("operation filter composes with branch, path and state filters on exact lane paths", () => {

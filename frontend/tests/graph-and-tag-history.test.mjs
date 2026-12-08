@@ -109,6 +109,22 @@ test("worktree row actions share the HEAD comparison selection across filters", 
   assert.equal(compareAction().props.disabled, true);
 });
 
+test("clearing worktree filters with the keyboard returns focus to the search field", () => {
+  const explorer = componentHarness("worktree-explorer.tsx", { "./copy-button": { default: () => null } });
+  const project = { name: "repo", main_path: "/repo", lanes: [], worktrees: [] };
+  const search = () => findNode(explorer({ project }), (node) => node.props.type === "search");
+  const clear = () => findNode(explorer({ project }), (node) => node.props.children === "絞り込みを解除");
+  let focusCount = 0;
+  search().ref.current = { focus: () => { focusCount++; } };
+
+  search().props.onChange({ target: { value: "main" } });
+  clear().props.onClick({ detail: 0 });
+
+  assert.equal(search().props.value, "");
+  assert.equal(clear(), undefined);
+  assert.equal(focusCount, 1);
+});
+
 test("graph marks the visible first-parent history in place and extends it when more rows arrive", () => {
   const graphView = componentHarness("graph-view.tsx", { "./branch-relation.mjs": branchRelation });
   const row = (hash, parents, is_head = false) => ({

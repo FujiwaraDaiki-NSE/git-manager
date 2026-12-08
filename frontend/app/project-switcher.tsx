@@ -39,6 +39,14 @@ function focusResult(dialog: HTMLDialogElement | null, index: number) {
   resultAnchors(dialog)[index]?.focus();
 }
 
+function readRecentPaths() {
+  try {
+    return parseRecentProjectPaths(window.localStorage.getItem(RECENT_PROJECT_PATHS_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
 export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPath: string | null; homeQuery: string | null }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -109,49 +117,61 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
   }, [open]);
 
   useEffect(() => {
-    let raw: string | null;
-    try {
-      raw = window.localStorage.getItem(RECENT_PROJECT_PATHS_STORAGE_KEY);
-    } catch {
-      setRecentStorageIssue(true);
-      setRecentReady(true);
-      return;
-    }
-    const parsed = parseRecentProjectPaths(raw);
-    if (parsed === null) {
-      setRecentStorageIssue(true);
-      setRecentReady(true);
-      return;
-    }
-    recentPathsRef.current = parsed;
-    setRecentPaths(parsed);
+    const syncRecentPaths = () => {
+      const saved = readRecentPaths();
+      setRecentStorageIssue(saved === null);
+      if (saved === null) return;
+      recentPathsRef.current = saved;
+      setRecentPaths(saved);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== RECENT_PROJECT_PATHS_STORAGE_KEY && event.key !== null) return;
+      if (event.storageArea !== window.localStorage) return;
+      syncRecentPaths();
+    };
+
+    syncRecentPaths();
     setRecentReady(true);
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  const updateRecentPaths = (paths: string[]) => {
+    recentPathsRef.current = paths;
+    setRecentPaths(paths);
+  };
 
   const rememberRecentPath = (path: string | null) => {
     if (path === null || !recentReady) return;
-    const next = recordRecentProjectPath(recentPathsRef.current, path);
-    if (next.length === recentPathsRef.current.length && next.every((item, index) => item === recentPathsRef.current[index])) return;
-    recentPathsRef.current = next;
-    setRecentPaths(next);
-    if (recentStorageIssue) return;
+    const saved = readRecentPaths();
+    if (saved === null) {
+      setRecentStorageIssue(true);
+      updateRecentPaths(recordRecentProjectPath(recentPathsRef.current, path));
+      return;
+    }
+    const next = recordRecentProjectPath(saved, path);
     try {
-      window.localStorage.setItem(RECENT_PROJECT_PATHS_STORAGE_KEY, serializeRecentProjectPaths(next));
+      if (saved[0] !== path) {
+        window.localStorage.setItem(RECENT_PROJECT_PATHS_STORAGE_KEY, serializeRecentProjectPaths(next));
+      }
     } catch {
       setRecentStorageIssue(true);
+      updateRecentPaths(recordRecentProjectPath(recentPathsRef.current, path));
+      return;
     }
+    updateRecentPaths(next);
+    setRecentStorageIssue(false);
   };
 
   useEffect(() => {
     rememberRecentPath(currentPath);
     // currentPath and the completed initial read are the only events that
-    // should record a visit. A storage error stays visible until cleared.
+    // should record a visit here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPath, recentReady]);
 
   const clearRecentHistory = () => {
-    recentPathsRef.current = [];
-    setRecentPaths([]);
+    updateRecentPaths([]);
     try {
       window.localStorage.removeItem(RECENT_PROJECT_PATHS_STORAGE_KEY);
       setRecentStorageIssue(false);

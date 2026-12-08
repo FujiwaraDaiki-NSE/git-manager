@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
-import {parseRecentProjectPaths, recordRecentProjectPath, serializeRecentProjectPaths, filterProjectSwitcherProjects, findProjectSwitcherAgentReports, findProjectSwitcherWorktrees, sortProjectSwitcherProjects, projectSwitcherResultIndex} from '../app/project-switcher-tools.mjs';
+import {RECENT_PROJECT_PATHS_STORAGE_KEY, parseRecentProjectPaths, recordRecentProjectPath, serializeRecentProjectPaths, filterProjectSwitcherProjects, findProjectSwitcherAgentReports, findProjectSwitcherWorktrees, sortProjectSwitcherProjects, projectSwitcherResultIndex} from '../app/project-switcher-tools.mjs';
 
 const require = createRequire(new URL('../app/project-switcher.tsx', import.meta.url));
 const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 };
@@ -25,20 +25,17 @@ test('a linked worktree visit passes the main path returned by the project API t
   assert.equal(props.currentPath, '/main');
 });
 
-function renderSwitcher({ open, query, projects, projectsError }) {
+function loadSwitcher({ react, projects, projectsError, window }) {
   const source = readFileSync(new URL('../app/project-switcher.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions });
   const React = require('react');
-  const initialState = [open, query];
   const exports = {};
   runInNewContext(outputText, {
     exports,
+    window,
     require(name) {
       if (name.endsWith('.css')) return {};
-      if (name === 'react') return {
-        ...React,
-        useState: (initial) => React.useState(initialState.length > 0 ? initialState.shift() : initial),
-      };
+      if (name === 'react') return react;
       if (name === './repo-stream') return { useRepoStream: () => ({
         repos: new Map(), projectSummaries: projects, projectsLoading: false, projectsError,
         refreshProjects() {}, subscribeProjectsLiveUpdates() {},
@@ -47,7 +44,17 @@ function renderSwitcher({ open, query, projects, projectsError }) {
       return require(name);
     },
   });
-  return renderToStaticMarkup(React.createElement(exports.default, { currentPath: null, homeQuery: null }));
+  return exports.default;
+}
+
+function renderSwitcher({ open, query, projects, projectsError }) {
+  const React = require('react');
+  const initialState = [open, query];
+  const Switcher = loadSwitcher({
+    projects, projectsError,
+    react: { ...React, useState: (initial) => React.useState(initialState.length > 0 ? initialState.shift() : initial) },
+  });
+  return renderToStaticMarkup(React.createElement(Switcher, { currentPath: null, homeQuery: null }));
 }
 
 test('a failed project refresh keeps matches and retry visible when projects are already available', () => {
@@ -80,6 +87,76 @@ test('recent paths distinguish absent from corrupt storage and keep exact unique
  const before=['/a','/b'];assert.deepEqual(recordRecentProjectPath(before,'/b'),['/b','/a']);
  assert.deepEqual(before,['/a','/b']);assert.deepEqual(recordRecentProjectPath(before,null),before);
 });
+
+test('recent visits read saved history before recording and follow other tabs’ updates and clears', () => {
+  const key = RECENT_PROJECT_PATHS_STORAGE_KEY;
+  const values = new Map();
+  const listeners = new Map();
+  const window = {
+    localStorage: {
+      getItem: (name) => values.has(name) ? values.get(name) : null,
+      setItem: (name, value) => values.set(name, value),
+    },
+    addEventListener: (type, callback) => listeners.set(type, callback),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+  const state = [];
+  const deps = [];
+  const pendingEffects = [];
+  let hook;
+  const Switcher = loadSwitcher({
+    projects: [], projectsError: null, window,
+    react: {
+      useState(initial) {
+        const index = hook++;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], (value) => { state[index] = value; }];
+      },
+      useEffect(callback, nextDeps) {
+        const index = hook++;
+        if (deps[index]?.every((value, i) => Object.is(value, nextDeps[i]))) return;
+        deps[index] = nextDeps;
+        pendingEffects.push(callback);
+      },
+      useId: () => 'search-hint',
+      useMemo: (callback) => callback(),
+      useRef(current) {
+        const index = hook++;
+        if (!(index in state)) state[index] = { current };
+        return state[index];
+      },
+    },
+  });
+  function render(currentPath) {
+    hook = 0;
+    const markup = renderToStaticMarkup(Switcher({ currentPath, homeQuery: null }));
+    for (const effect of pendingEffects.splice(0)) effect();
+    return markup;
+  }
+  const notifyStorage = (changedKey) => listeners.get('storage')({ key: changedKey, storageArea: window.localStorage });
+  render(null);
+  values.set(key, '["/design_db"]'); // The other tab's storage event has yet to arrive.
+  render('/thinkplatform');
+  assert.equal(values.get(key), '["/thinkplatform","/design_db"]');
+
+  values.set(key, '["/third","/thinkplatform","/design_db"]');
+  notifyStorage(key);
+  assert.match(render('/thinkplatform'), /最近見たもの <span aria-hidden="true">3<\/span>/);
+  assert.equal(values.get(key), '["/third","/thinkplatform","/design_db"]');
+
+  values.delete(key);
+  notifyStorage(key);
+  assert.match(render('/thinkplatform'), /最近見たもの <span aria-hidden="true">0<\/span>/);
+  assert.equal(values.has(key), false);
+
+  values.set(key, '{broken');
+  render('/new-visit');
+  const temporaryHistory = render('/new-visit');
+  assert.match(temporaryHistory, /最近見たもの <span aria-hidden="true">1<\/span>/);
+  assert.match(temporaryHistory, /この画面では一時的に表示しています/);
+  assert.equal(values.get(key), '{broken');
+});
+
 test('favorite and recent intersection uses exact identities, not duplicate names',()=>{
  const rows=[{id:'a',name:'same',main_path:'/a',remote:null},{id:'b',name:'same',main_path:'/b',remote:null}];
  assert.deepEqual(filterProjectSwitcherProjects(rows,{query:'same',favoritesOnly:true,recentOnly:true,favoriteIds:new Set(['a']),recentPaths:['/b']}),[]);

@@ -16,7 +16,7 @@ import ProjectSwitcher from "./project-switcher";
 import { updateProjectUrl } from "./project-flow.mjs";
 import ThemeControl from "./theme-control";
 import RescanControl from "./rescan-control";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AGENT_SUMMARY_LABELS,
   FAVORITES_STORAGE_KEY,
@@ -162,21 +162,39 @@ function ProjectCard({
   const largestDifferenceHref = largestDifferenceLane === null ? null : workHref("all", `branch:${largestDifferenceLane}`);
   const state = project.agent_state;
   const [selectedStatus, setSelectedStatus] = useState<AgentSummaryKey | null>(null);
+  const [visibleTaskCount, setVisibleTaskCount] = useState(3);
   const agentListId = useId();
   const selectedCount = selectedStatus === null ? null : agentCount(project, selectedStatus);
   const expandedStatus = selectedCount !== null && selectedCount > 0 ? selectedStatus : null;
-  const topTasks = topAgentTasks(project.agent_tasks, 3);
+  const topTasks = topAgentTasks(project.agent_tasks, visibleTaskCount);
   const tasks = expandedStatus === null
     ? topTasks
     : project.agent_tasks?.filter((task) => expandedStatus === "active" ? isActiveAgentTask(task) : agentTaskState(task) === expandedStatus);
   const latestAgent = project.latest_agent_event;
   const latestGit = project.latest_event;
-  const maxRemainder = Math.max(0, (project.agent_tasks?.length ?? 0) - topTasks.length);
+  const hasMoreTasks = project.agent_tasks && project.agent_tasks.length > visibleTaskCount;
   const hasAttention = project.git.conflict > 0 || project.git.dirty > 0 || project.git.behind > 0 || project.git.ahead > 0 || state === "blocked";
   const unknownKeys = unknownAgentSummaryKeys(project);
   const unknownLabels = unknownKeys.map((key) => AGENT_SUMMARY_LABELS[key as keyof typeof AGENT_SUMMARY_LABELS] || key).join("・");
   const completedCount = agentCount(project, "completed");
   const hasAgentCounts = summaryCards.some(({ key }) => agentCount(project, key) !== null) || completedCount !== null;
+  const agentListRef = useRef<HTMLDivElement>(null);
+  const moreTasksButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingTaskFocus = useRef<number | "more" | null>(null);
+  useLayoutEffect(() => {
+    const target = pendingTaskFocus.current;
+    pendingTaskFocus.current = null;
+    if (target === null) return;
+    if (target === "more") {
+      moreTasksButtonRef.current?.focus();
+      return;
+    }
+    const row = agentListRef.current?.querySelectorAll<HTMLDivElement>(".agent-task-entry")[target];
+    if (!row) return;
+    const focusTarget = row.querySelector<HTMLAnchorElement>("a[href]") ?? row;
+    focusTarget.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "start" });
+  }, [visibleTaskCount]);
   return (
     <article
       className={`project-card${hasAttention ? " project-card-attention" : ""}`}
@@ -190,7 +208,7 @@ function ProjectCard({
     >
       <div className="project-card-topline">
         <span title={state === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined} className={`agent-state-badge ${stateClass(state)}`}>{agentStateLabel(state)}</span>
-        <span className="project-lane-count">{project.lane_count === null ? "ブランチ数 未取得" : `${project.lane_count} ブランチ`}</span>
+        <span className="project-lane-count">{project.lane_count === null ? "ローカルブランチ数 未取得" : `ローカルブランチ ${project.lane_count}件`}</span>
       </div>
       <div className="project-card-heading">
         <div className="project-card-title-wrap">
@@ -250,11 +268,11 @@ function ProjectCard({
         })}
         {completedCount !== null && <span><strong>{formatAgentCount(completedCount)}</strong> 完了</span>}
       </div>}
-      {(expandedStatus !== null || topTasks.length > 0) && <div id={agentListId} className={`project-card-agent-list${expandedStatus !== null ? " project-card-agent-list-expanded" : ""}`} aria-label={expandedStatus === null ? "上位ブランチの作業状況" : `${AGENT_SUMMARY_LABELS[expandedStatus]}のブランチ`}>
+      {(expandedStatus !== null || topTasks.length > 0) && <div ref={agentListRef} id={agentListId} className={`project-card-agent-list${expandedStatus !== null ? " project-card-agent-list-expanded" : ""}`} aria-label={expandedStatus === null ? "上位ブランチの作業状況" : `${AGENT_SUMMARY_LABELS[expandedStatus]}のブランチ`}>
         {tasks?.map((task) => {
           const taskState = agentTaskState(task);
           const branchHref = homeBranchHref(target, task.branch, homeQuery);
-          return <div className="agent-task-entry" key={agentReportKey(task) || task.branch || task.worktree || "agent-report"}>
+          return <div className="agent-task-entry" tabIndex={branchHref ? undefined : -1} key={agentReportKey(task) || task.branch || task.worktree || "agent-report"}>
             <div className="agent-task-row">
               <span title={taskState === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined} className={`agent-task-state ${stateClass(taskState)}`}>{agentStateLabel(taskState)}</span>
               <strong>{branchHref ? <Link href={branchHref} prefetch={false}>{task.branch}</Link> : task.branch || "ブランチ未取得"}</strong>
@@ -263,7 +281,16 @@ function ProjectCard({
             {expandedStatus !== null && expandedStatus !== "active" && <AgentDecisionDetails decision={task.decision} />}
           </div>;
         })}
-        {expandedStatus === null && maxRemainder > 0 && <span className="agent-remainder">+{maxRemainder} 件</span>}
+        {expandedStatus === null && (hasMoreTasks || visibleTaskCount > 3) && <div className="agent-remainder">
+          {hasMoreTasks && <button ref={moreTasksButtonRef} type="button" onClick={(event) => {
+            if (event.detail === 0) pendingTaskFocus.current = topTasks.length;
+            setVisibleTaskCount((count) => count + 10);
+          }}>次の10件を表示</button>}
+          {visibleTaskCount > 3 && <button type="button" onClick={(event) => {
+            if (event.detail === 0) pendingTaskFocus.current = "more";
+            setVisibleTaskCount(3);
+          }}>上位3件に戻す</button>}
+        </div>}
       </div>}
       {latestAgent && <div className="project-card-event">
         <span className="eyebrow">最新のブランチ報告</span>
@@ -370,24 +397,40 @@ export default function Page() {
   const [savedViewsReady, setSavedViewsReady] = useState(false);
   const [savedViewsIssue, setSavedViewsIssue] = useState<string | null>(null);
   const [viewName, setViewName] = useState("");
-  useEffect(() => {
+  const readSavedViews = useCallback(() => {
     try {
-      const parsed = parseSavedViews(window.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY));
+      const parsed = parseSavedViews(window.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY)) as typeof savedViews | null;
       if (parsed === null) {
         setSavedViewsIssue("保存した表示条件の形式が正しくありません。");
-        return;
+      } else {
+        setSavedViews(parsed);
+        setSavedViewsReady(true);
+        setSavedViewsIssue(null);
+        return parsed;
       }
-      setSavedViews(parsed as Array<{ name: string; view: HomeView }>);
-      setSavedViewsReady(true);
     } catch {
       setSavedViewsIssue("保存した表示条件を読み込めません。");
     }
+    setSavedViews([]);
+    setSavedViewsReady(false);
+    return null;
   }, []);
-  const persistViews = (next: Array<{ name: string; view: HomeView }>) => {
+  useEffect(() => {
+    readSavedViews();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SAVED_VIEWS_STORAGE_KEY || event.key === null) readSavedViews();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [readSavedViews]);
+  const persistViews = (change: (current: typeof savedViews) => typeof savedViews | null) => {
+    const current = readSavedViews();
+    if (current === null) return;
+    const next = change(current);
+    if (next === null) return;
     try {
       window.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(next));
       setSavedViews(next);
-      setSavedViewsIssue(null);
       setViewName("");
     } catch {
       setSavedViewsIssue("表示条件の変更を保存できませんでした。保存済みの条件は変更していません。");
@@ -652,21 +695,21 @@ export default function Page() {
         <button type="button" aria-pressed={view.favoritesOnly} onClick={() => applyView({ favoritesOnly: !view.favoritesOnly })}>{view.favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入り"}</button>
         <button type="button" aria-pressed={view.hideDormant} title="最新コミットが30日以上前で、変更・未push・未確認の判断待ち・実行中がないプロジェクト" onClick={() => applyView({ hideDormant: !view.hideDormant })}>休眠プロジェクトを隠す<span className="filter-count">{projectsUnavailable ? "—" : `${dormantCount}件${view.hideDormant ? "を非表示" : ""}`}</span></button>
         <div role="group" aria-label="カード密度"><button type="button" aria-pressed={view.density === "comfortable"} onClick={() => applyView({ density: "comfortable" })}>ゆったり</button><button type="button" aria-pressed={view.density === "compact"} onClick={() => applyView({ density: "compact" })}>コンパクト</button></div>
-        <span className="toolbar-note">{projectsUnavailable ? (loading ? "Git件数を取得中…" : "Git件数の取得失敗") : <>{previousLabel}{gitTotals.lanes === null ? "ブランチ数は一部未取得" : `${gitTotals.lanes} ブランチ`} · {gitTotals.failed === 0 ? `${gitTotals.dirty} 作業ディレクトリに変更` : `${gitTotals.available ? `取得できた範囲で ${gitTotals.dirty} 作業ディレクトリに変更` : "変更件数は未取得"} · Git状態の取得失敗 ${gitTotals.failed}件`}</>}</span>
+        <span className="toolbar-note">{projectsUnavailable ? (loading ? "Git件数を取得中…" : "Git件数の取得失敗") : <>{previousLabel}{gitTotals.lanes === null ? "ローカルブランチ数 未取得" : `ローカルブランチ ${gitTotals.lanes}件`} · {gitTotals.failed === 0 ? `${gitTotals.dirty} 作業ディレクトリに変更` : `${gitTotals.available ? `取得できた範囲で ${gitTotals.dirty} 作業ディレクトリに変更` : "変更件数は未取得"} · Git状態の取得失敗 ${gitTotals.failed}件`}</>}</span>
       </section>}
       <section className="home-saved-views" aria-label="表示条件の保存">
         <p>名前を付けた表示条件は、このブラウザ内（localStorage）に保存します。件数・検索結果は保存しません。</p>
         <form onSubmit={(event) => {
           event.preventDefault();
           const name = viewName.trim();
-          if (!savedViewsReady || invalidUrlParams.length > 0 || !name || savedViews.some((entry) => entry.name === name)) return;
-          persistViews([...savedViews, { name, view: { ...view } }]);
+          if (!savedViewsReady || invalidUrlParams.length > 0 || !name) return;
+          persistViews((current) => current.some((entry) => entry.name === name) ? null : [...current, { name, view: { ...view } }]);
         }}>
           <label>表示条件の名前<input value={viewName} onChange={(event) => setViewName(event.target.value)} /></label>
           <button type="submit" disabled={!savedViewsReady || invalidUrlParams.length > 0 || !viewName.trim() || savedViews.some((entry) => entry.name === viewName.trim())}>現在の条件を保存</button>
           {savedViews.some((entry) => entry.name === viewName.trim()) && <span>同じ名前が保存されています。別の名前を入力してください。</span>}
         </form>
-        {savedViews.length > 0 && <ul>{savedViews.map((entry) => <li key={entry.name}><span>{entry.name}</span><button type="button" aria-label={entry.name + "の表示条件を適用"} onClick={() => applyView(entry.view)}>適用</button><button type="button" aria-label={entry.name + "の表示条件を削除"} onClick={() => persistViews(savedViews.filter((item) => item.name !== entry.name))}>削除</button></li>)}</ul>}
+        {savedViews.length > 0 && <ul>{savedViews.map((entry) => <li key={entry.name}><span>{entry.name}</span><button type="button" aria-label={entry.name + "の表示条件を適用"} onClick={() => applyView(entry.view)}>適用</button><button type="button" aria-label={entry.name + "の表示条件を削除"} onClick={() => persistViews((current) => current.filter((item) => item.name !== entry.name))}>削除</button></li>)}</ul>}
         {savedViewsIssue && <div role="alert"><span>{savedViewsIssue}</span>{!savedViewsReady && <button type="button" onClick={() => {
           try {
             window.localStorage.removeItem(SAVED_VIEWS_STORAGE_KEY);

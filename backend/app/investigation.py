@@ -1,5 +1,6 @@
 """Read-only repository investigation, with explicit failures and request scopes."""
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import shlex
 import json
@@ -12,6 +13,7 @@ from app import compare, file_history, gitinfo, ignore_inspector, paths
 PAGE_SIZE = 50
 FORMAT = "%H%x00%s%x00%aI%x00%an%x00"
 COMMIT_FIELDS = ("hash", "subject", "date", "author")
+OVERLAP_STATUS_WORKERS = 4
 
 
 def run(repo, args):
@@ -87,8 +89,7 @@ def records(raw, columns):
 
 def overlaps(repo):
     inventory = run(repo, ["worktree", "list", "--porcelain", "-z"])
-    groups = defaultdict(dict)
-    unavailable = []
+    worktrees = []
     for block in inventory.split("\0\0"):
         fields = block.split("\0")
         if not fields[0]:
@@ -98,24 +99,31 @@ def overlaps(repo):
             continue
         host_path = paths.to_host(worktree)
         branch = next((v.removeprefix("branch ") for v in fields if v.startswith("branch ")), None)
-        raw = gitinfo._run(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
-        if raw is None:
-            unavailable.append(host_path)
-            continue
-        entries = raw.split("\0")
-        index = 0
-        while index < len(entries) and entries[index]:
-            entry = entries[index]
-            xy, file = entry[:2], entry[3:]
-            changed_paths = [file]
-            if "R" in xy or "C" in xy:
+        worktrees.append((worktree, host_path, branch))
+
+    groups = defaultdict(dict)
+    unavailable = []
+    status_args = ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+    with ThreadPoolExecutor(max_workers=OVERLAP_STATUS_WORKERS) as executor:
+        statuses = executor.map(lambda item: gitinfo._run(item[0], status_args), worktrees)
+        for (_, host_path, branch), raw in zip(worktrees, statuses, strict=True):
+            if raw is None:
+                unavailable.append(host_path)
+                continue
+            entries = raw.split("\0")
+            index = 0
+            while index < len(entries) and entries[index]:
+                entry = entries[index]
+                xy, file = entry[:2], entry[3:]
+                changed_paths = [file]
+                if "R" in xy or "C" in xy:
+                    index += 1
+                    changed_paths.append(entries[index])
+                for file in set(changed_paths):
+                    change = groups[file].setdefault(host_path, {"worktree": host_path, "branch": branch, "xy": []})
+                    if xy not in change["xy"]:
+                        change["xy"].append(xy)
                 index += 1
-                changed_paths.append(entries[index])
-            for file in set(changed_paths):
-                change = groups[file].setdefault(host_path, {"worktree": host_path, "branch": branch, "xy": []})
-                if xy not in change["xy"]:
-                    change["xy"].append(xy)
-            index += 1
     return {"overlaps": [{"path": file, "worktrees": list(values.values())} for file, values in sorted(groups.items()) if len(values) > 1], "unavailable": unavailable, "complete": not unavailable}
 
 

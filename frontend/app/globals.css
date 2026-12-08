@@ -1417,7 +1417,8 @@ body {
   font: 10px var(--control-mono);
 }
 .project-card-agent-counts strong { color: var(--control-ink); font-size: 12px; }
-.project-card-agent-counts button {
+.project-card-agent-counts button,
+.agent-remainder button {
   background: var(--control-panel-soft);
   border: 1px solid var(--control-border);
   border-radius: 5px;
@@ -1446,7 +1447,8 @@ body {
 .project-card-agent-list-expanded .agent-task-row > span:last-child { white-space: normal; overflow-wrap: anywhere; }
 .agent-task-state { font-size: 9px; padding: 3px 6px; }
 .agent-task-unknown { grid-template-columns: auto auto minmax(0, 1fr); }
-.agent-remainder { color: var(--control-blue); font: 10px var(--control-mono); justify-self: end; }
+.agent-remainder { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.agent-remainder button { color: var(--control-blue); font: 10px var(--control-mono); }
 .project-card-secondary { border-top: 1px solid var(--control-border); padding-top: 10px; }
 .order-update {
   align-items: center;

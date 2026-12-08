@@ -5,7 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { FAVORITES_STORAGE_KEY } from "../app/home-overview.mjs";
+import { FAVORITES_STORAGE_KEY, SAVED_VIEWS_STORAGE_KEY } from "../app/home-overview.mjs";
 import { parseProjectUrl } from "../app/project-flow.mjs";
 
 const source = new URL("../app/page.tsx", import.meta.url);
@@ -14,32 +14,42 @@ const code = ts.transpileModule(readFileSync(source, "utf8"), {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function home(search = "", onAgentCountButton, { favorites = [], onElement } = {}) {
+function home(search = "", onAgentCountButton, {
+  favorites = [], onElement, storageEventListeners,
+  localStorage = { getItem: (key) => key === FAVORITES_STORAGE_KEY ? JSON.stringify(favorites) : null, setItem() {} },
+} = {}) {
   let stream;
   let cursor;
   let effects;
+  let layoutEffects;
   let effectCursor;
   let stateChanged;
   const states = [];
   const effectDeps = [];
+  function queueEffect(effect, deps, queue) {
+    const index = effectCursor++;
+    const previous = effectDeps[index];
+    if (previous && deps.every((value, i) => Object.is(value, previous[i]))) return;
+    effectDeps[index] = deps;
+    queue.push(effect);
+  }
   const exports = {};
-  const localStorage = { getItem: (key) => key === FAVORITES_STORAGE_KEY ? JSON.stringify(favorites) : null, setItem() {} };
   runInNewContext(code, {
     exports, URLSearchParams, localStorage, document: {},
-    window: { localStorage, location: { search }, addEventListener() {}, removeEventListener() {} },
+    window: {
+      localStorage, location: { search },
+      addEventListener(type, listener) { if (type === "storage") storageEventListeners?.add(listener); },
+      removeEventListener(type, listener) { if (type === "storage") storageEventListeners?.delete(listener); },
+    },
     require(name) {
       if (name === "./repo-stream") return { useRepoStream: () => stream, useProjectsLiveUpdates() {} };
       if (name === "react") return {
+        useCallback: (callback) => (states[cursor++] ??= callback),
         useMemo: (calculate) => calculate(),
-        useEffect(effect, deps) {
-          const index = effectCursor++;
-          const previous = effectDeps[index];
-          if (previous && deps.every((value, i) => Object.is(value, previous[i]))) return;
-          effectDeps[index] = deps;
-          effects.push(effect);
-        },
+        useEffect: (effect, deps) => queueEffect(effect, deps, effects),
+        useLayoutEffect: (effect, deps) => queueEffect(effect, deps, layoutEffects),
         useId: () => "agent-list",
-        useRef: (current) => ({ current }),
+        useRef: (current) => (states[cursor++] ??= { current }),
         useState(initial) {
           const index = cursor++;
           if (!(index in states)) states[index] = initial;
@@ -79,10 +89,15 @@ function home(search = "", onAgentCountButton, { favorites = [], onElement } = {
       cursor = 0;
       effectCursor = 0;
       effects = [];
+      layoutEffects = [];
       stateChanged = false;
       const page = exports.default();
       effects.forEach((effect) => effect());
-      if (!stateChanged) return renderToStaticMarkup(page);
+      if (!stateChanged) {
+        const html = renderToStaticMarkup(page);
+        layoutEffects.forEach((effect) => effect());
+        return html;
+      }
     }
     assert.fail("Home continued to update state after rendering");
   };
@@ -231,6 +246,119 @@ test("Home labels additional worktrees, including zero", () => {
   assert.match(html, /管理情報 <span>追加worktree 35件<\/span>/);
 });
 
+test("Home preserves saved views across tabs even before storage events arrive", () => {
+  const data = new Map();
+  const storageEventListeners = new Set();
+  const localStorage = {
+    getItem: (key) => data.has(key) ? data.get(key) : null,
+    setItem: (key, value) => data.set(key, value),
+  };
+  const snapshot = { projectSummaries: [], projectsLoading: false, projectsError: null };
+  const storageEvent = () => {
+    for (const listener of storageEventListeners) listener({ key: SAVED_VIEWS_STORAGE_KEY, storageArea: localStorage });
+  };
+  const tab = (query) => {
+    let enterName;
+    let submit;
+    const deletes = new Map();
+    const render = home(`?q=${query}`, undefined, {
+      localStorage, storageEventListeners,
+      onElement(type, props) {
+        if (type === "input" && props.type === undefined) enterName = props.onChange;
+        if (type === "form") submit = props.onSubmit;
+        if (type === "button" && props.children === "削除") deletes.set(props["aria-label"], props.onClick);
+      },
+    });
+    const html = () => render(snapshot);
+    html();
+    return {
+      html,
+      save(name) {
+        enterName({ target: { value: name } });
+        html();
+        submit({ preventDefault() {} });
+      },
+      remove(name) { deletes.get(`${name}の表示条件を削除`)(); },
+    };
+  };
+  const first = tab("git-manager");
+  const second = tab("design_db");
+  const stored = () => JSON.parse(data.get(SAVED_VIEWS_STORAGE_KEY)).map(({ name, view }) => [name, view.query]);
+
+  first.save("条件A");
+  second.save("条件B");
+  assert.deepEqual(stored(), [["条件A", "git-manager"], ["条件B", "design_db"]]);
+  storageEvent();
+  for (const browserTab of [first, second, tab("reload")]) {
+    assert.match(browserTab.html(), /条件Aの表示条件を適用.*条件Bの表示条件を適用/);
+  }
+
+  second.save("条件C");
+  first.remove("条件A");
+  assert.deepEqual(stored(), [["条件B", "design_db"], ["条件C", "design_db"]]);
+  storageEvent();
+  assert.doesNotMatch(second.html(), /条件Aの表示条件を適用/);
+
+  data.set(SAVED_VIEWS_STORAGE_KEY, "{");
+  second.save("条件D");
+  assert.equal(data.get(SAVED_VIEWS_STORAGE_KEY), "{");
+  assert.match(second.html(), /保存した表示条件の形式が正しくありません/);
+  storageEvent();
+  assert.match(first.html(), /保存した表示条件の形式が正しくありません/);
+});
+
+test("Home paginates ordered agent reports and moves focus on keyboard activation", () => {
+  const clicks = new Map();
+  const focused = [];
+  const render = home("", undefined, {
+    onElement(type, props) {
+      if (type === "button") clicks.set(props.children, props.onClick);
+      if (type === "button" && props.children === "次の10件を表示") {
+        props.ref.current = { focus: () => focused.push(props.children) };
+      }
+      if (props.id === "agent-list") {
+        props.ref.current = {
+          querySelectorAll(selector) {
+            assert.equal(selector, ".agent-task-entry");
+            return props.children[0].map((row) => ({
+              querySelector(selector) {
+                assert.equal(selector, "a[href]");
+                const link = row.props.children[0].props.children[1].props.children;
+                return { focus: () => focused.push(link.props.children) };
+              },
+              scrollIntoView() {},
+            }));
+          },
+        };
+      }
+    },
+  });
+  const branches = Array.from({ length: 17 }, (_, index) => `branch-${String(index + 1).padStart(2, "0")}`);
+  const tasks = branches.map((branch) => ({ kind: "status", status: "implementing", branch, project_id: "/alpha" }));
+  const snapshot = {
+    projectSummaries: [{ ...project("/alpha", 0), agent_tasks: tasks.reverse() }],
+    projectsLoading: false, projectsError: null,
+  };
+  const shownBranches = (html) => [...html.matchAll(/>(branch-\d+)<\/a>/g)].map(([, branch]) => branch);
+
+  const initial = render(snapshot);
+  assert.deepEqual(shownBranches(initial), branches.slice(0, 3));
+  assert.doesNotMatch(initial, /上位3件に戻す/);
+  clicks.get("次の10件を表示")({ detail: 0 });
+  const expanded = render(snapshot);
+  assert.deepEqual(shownBranches(expanded), branches.slice(0, 13));
+  assert.match(expanded, /上位3件に戻す/);
+  assert.deepEqual(focused, ["branch-04"]);
+  clicks.get("次の10件を表示")({ detail: 1 });
+  const all = render(snapshot);
+  assert.deepEqual(shownBranches(all), branches);
+  assert.doesNotMatch(all, /次の10件を表示/);
+  assert.deepEqual(focused, ["branch-04"]);
+  clicks.get("上位3件に戻す")({ detail: 0 });
+  assert.deepEqual(shownBranches(render(snapshot)), branches.slice(0, 3));
+  assert.deepEqual(focused, ["branch-04", "次の10件を表示"]);
+});
+
 test("Home expands all active reports and keeps their original status labels", () => {
   const clicks = new Map();
   const render = home("", (key, click) => clicks.set(key, click));
@@ -335,14 +463,19 @@ test("Home distinguishes failed initial, successful empty, and previous project 
 
   const initialFailure = render(failed);
   assert.match(initialFailure, /class="project-total">取得失敗.*Git件数の取得失敗.*プロジェクト一覧の取得失敗/);
-  assert.doesNotMatch(initialFailure, /0 ブランチ|0 作業ディレクトリ|登録されたプロジェクトはありません/);
+  assert.doesNotMatch(initialFailure, /ローカルブランチ 0件|0 作業ディレクトリ|登録されたプロジェクトはありません/);
 
   const successfulEmpty = render({ ...empty, projectsError: null });
-  assert.match(successfulEmpty, /class="project-total">0<.*0 ブランチ.*0 作業ディレクトリ.*登録されたプロジェクトはありません/);
-  assert.match(render(failed), /class="project-total">前回取得 · 0<.*前回取得 · 0 ブランチ/);
+  assert.match(successfulEmpty, /class="project-total">0<.*ローカルブランチ 0件.*0 作業ディレクトリ.*登録されたプロジェクトはありません/);
+  assert.match(render(failed), /class="project-total">前回取得 · 0<.*前回取得 · ローカルブランチ 0件/);
 
   const cached = home()({ ...failed, projectsCachedAt: Date.now(), projectSummaries: [project("/alpha", 0)] });
-  assert.match(cached, /class="project-total">前回取得 · 1<.*前回取得 · 3 ブランチ.*1 作業ディレクトリ.*前回取得した一覧を表示しています/);
+  assert.match(cached, /class="project-total">前回取得 · 1<.*前回取得 · ローカルブランチ 3件.*1 作業ディレクトリ.*前回取得した一覧を表示しています/);
+  assert.match(cached, /class="project-lane-count">ローカルブランチ 3件</);
+
+  const unknown = render({ ...empty, projectsError: null, projectSummaries: [{ ...project("/alpha", 0), lane_count: null }] });
+  assert.match(unknown, /class="toolbar-note">ローカルブランチ数 未取得/);
+  assert.match(unknown, /class="project-lane-count">ローカルブランチ数 未取得/);
 });
 
 test("Home lists observed operations per worktree and links to the current lane", () => {

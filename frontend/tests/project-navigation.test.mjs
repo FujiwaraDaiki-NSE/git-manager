@@ -6,10 +6,11 @@ import { setImmediate } from "node:timers/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { localCalendarDate } from "../app/activity-explorer-tools.mjs";
 
 const source = new URL("../app/project-control.tsx", import.meta.url);
 const require = createRequire(source);
-const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
+const { outputText } = ts.transpileModule(readFileSync(source, "utf8") + "\nexport { dialogFocusables };", {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });
 const fixture = {
@@ -24,6 +25,7 @@ function navigation() {
   const timers = new Map();
   const requests = [];
   const history = [];
+  const replacements = [];
   const document = { getElementById: (id) => ({ focus: () => { document.focused = id; } }) };
   let cursor, effectIndex, timerId = 0;
   const window = {
@@ -31,6 +33,9 @@ function navigation() {
     history: { pushState(_state, _title, href) {
       window.location = new URL(href, window.location);
       history.push(window.location.href);
+    }, replaceState(_state, _title, href) {
+      window.location = new URL(href, window.location);
+      replacements.push(window.location.href);
     } },
     addEventListener() {},
     removeEventListener() {},
@@ -43,6 +48,7 @@ function navigation() {
       if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial;
       return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
     },
+    useLayoutEffect() {},
     useRef: (current) => hooks.useState({ current })[0],
     useMemo: (compute) => compute(),
     useCallback: (callback) => callback,
@@ -85,7 +91,8 @@ function navigation() {
     return requests.at(-1);
   }
   return {
-    render, runEffects, startRequest, document, window, history, stream, requests,
+    render, runEffects, startRequest, document, window, history, replacements, stream, requests,
+    dialogFocusables: exports.dialogFocusables,
     scheduledDelays: () => [...timers.values()].map(({ delay }) => delay),
     unmount: () => effects.forEach((entry) => entry.cleanup?.()),
   };
@@ -265,6 +272,65 @@ test("選択中のタブへのクリックとキー操作は履歴を追加し�
   selected.props.onClick();
   selected.props.onKeyDown({ key: "End", preventDefault() {} });
   assert.deepEqual(ui.history.map((href) => new URL(href).searchParams.get("tab")), ["info"]);
+});
+
+test("アクティビティの「今日」は日付欄だけを更新し、一括解除は履歴を1件追加する", async () => {
+  const ui = navigation();
+  const { searchParams } = ui.window.location;
+  for (const [key, value] of Object.entries({
+    tab: "activity", activityQuery: "fix", activityFilter: "commit", activityOrder: "oldest", event: "abc123",
+  })) searchParams.set(key, value);
+  ui.startRequest().respond(fixture);
+  await setImmediate();
+
+  const renderActivity = () => {
+    const activity = find(ui.render(), (element) => element.type.name === "ActivityView");
+    return activity.type(activity.props);
+  };
+  const button = (label) => find(renderActivity(), (element) => element.type === "button" && element.props.children === label);
+  const dates = () => ["開始日", "終了日"].map((label) =>
+    find(renderActivity(), (element) => element.props["aria-label"] === `アクティビティの${label}`).props.value);
+  const before = ui.window.location.href;
+  const beforeClick = localCalendarDate(new Date().toISOString());
+  button("今日").props.onClick();
+  const afterClick = localCalendarDate(new Date().toISOString());
+  const [start, end] = dates();
+  assert.ok([beforeClick, afterClick].includes(start));
+  assert.equal(end, start);
+  assert.equal(ui.window.location.href, before);
+  assert.deepEqual(ui.history, []);
+
+  button("条件をすべて解除").props.onClick();
+  assert.equal(ui.history.length, 1);
+  assert.deepEqual(ui.replacements, []);
+  for (const key of ["activityQuery", "activityFilter", "activityOrder", "event"]) {
+    assert.equal(ui.window.location.searchParams.has(key), false);
+  }
+  assert.deepEqual(dates(), ["", ""]);
+});
+
+test("フォーカス候補に閉じた詳細の見出しを含め、内容と負のタブ順を除く", () => {
+  const ui = navigation();
+  ui.window.getComputedStyle = () => ({ visibility: "visible" });
+  const details = { parentElement: null, querySelector: () => summary };
+  const candidate = (container = null, tabIndex = 0, visible = true) => ({
+    tabIndex,
+    closest: (selector) => selector === "details:not([open])" ? container : null,
+    hasAttribute: () => tabIndex < 0,
+    matches: () => false,
+    getClientRects: () => ({ length: visible ? 1 : 0 }),
+  });
+  const first = candidate();
+  const summary = { ...candidate(details), contains: (element) => element === summary };
+  const hiddenContent = candidate(details);
+  const skippedTab = candidate(null, -1);
+  const hiddenSummary = candidate(null, 0, false);
+  const root = {
+    querySelectorAll(selector) {
+      return [first, hiddenContent, skippedTab, hiddenSummary, ...(selector.includes("summary") ? [summary] : [])];
+    },
+  };
+  assert.deepEqual(ui.dialogFocusables(root), [first, summary]);
 });
 
 test("プロジェクト集計で未取得・ゼロ・取得済みの件数を表示する", async () => {
