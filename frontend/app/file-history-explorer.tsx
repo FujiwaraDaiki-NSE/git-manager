@@ -220,7 +220,12 @@ function CommitDetailPane({
     {state === "loading" && <p role="status">コミット詳細を取得中…</p>}
     {state === "error" && <p className="file-history-error" role="alert">コミット詳細を取得できませんでした。{error && <span>（{error}）</span>}<button type="button" className="subtle-button" onClick={() => setRetry((value) => value + 1)}>再取得</button></p>}
     {state === "ready" && detail && <>
-      <div className="file-history-commit-meta"><strong>{detail.subject || "件名未取得"}</strong><span>{detail.author || "author 未取得"}</span><time dateTime={detail.date || undefined}>{exactDate(detail.date)}</time></div>
+      <div className="file-history-commit-meta">
+        <strong>{detail.subject || "件名未取得"}</strong>
+        <span>{detail.author || "author 未取得"}</span>
+        <span>作成者日時 <time dateTime={detail.author_date || undefined}>{exactDate(detail.author_date)}</time></span>
+        <span>コミッター日時 <time dateTime={detail.date || undefined}>{exactDate(detail.date)}</time></span>
+      </div>
       <div className="file-history-commit-scope" role="group" aria-label="差分の表示範囲">
         <button type="button" className="subtle-button" aria-pressed={!showWholeCommit} onClick={() => setShowWholeCommit(false)}>このファイルの差分</button>
         <button type="button" className="subtle-button" aria-pressed={showWholeCommit} onClick={() => setShowWholeCommit(true)}>コミット全体</button>
@@ -464,11 +469,11 @@ export default function FileHistoryExplorer({ path, projectWorktrees }: { path: 
           <div className="file-history-tools" role="group" aria-label="取得済み履歴の絞り込み">
             <label><span>履歴内検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="件名・パス・ハッシュ" aria-label="取得済みファイル履歴を検索" /></label>
             <label><span>作成者（完全一致）</span><select value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="取得済みファイル履歴を作成者で絞り込み"><option value="">すべて</option>{authors.map((author) => <option key={author} value={encodeFileHistoryAuthor(author)}>{author}</option>)}{includesUnknownAuthor && <option value={UNKNOWN_FILE_HISTORY_AUTHOR_FILTER}>作成者未取得</option>}</select></label>
-            <label><span>開始日（ローカル）</span><input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} aria-label="ファイル履歴の開始日（ローカル）" aria-invalid={Boolean(dateRangeError)} /></label>
-            <label><span>終了日（ローカル）</span><input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} aria-label="ファイル履歴の終了日（ローカル）" aria-invalid={Boolean(dateRangeError)} /></label>
+            <label><span>作成者日時の開始日（ローカル）</span><input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} aria-label="ファイル履歴の作成者日時の開始日（ローカル）" aria-invalid={Boolean(dateRangeError)} /></label>
+            <label><span>作成者日時の終了日（ローカル）</span><input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} aria-label="ファイル履歴の作成者日時の終了日（ローカル）" aria-invalid={Boolean(dateRangeError)} /></label>
             <label><span>変更種別</span><select value={changeKind} onChange={(event) => setChangeKind(event.target.value as FileHistoryChangeKind)} aria-label="ファイル履歴の変更種別で絞り込み"><option value={FILE_HISTORY_CHANGE_ALL}>すべて</option>{FILE_HISTORY_CHANGE_KINDS.map((kind) => <option key={kind} value={kind}>{kind}{kind === "A" ? " 追加" : kind === "M" ? "変更" : kind === "D" ? "削除" : kind === "R" ? "名前変更" : kind === "C" ? "コピー" : kind === "T" ? "タイプ変更" : kind === "U" ? "未解決" : kind === "X" ? "種別不明" : "対応関係の分断"}</option>)}<option value={FILE_HISTORY_CHANGE_UNKNOWN}>不明</option></select></label>
             <label><span>トポロジー</span><select value={topology} onChange={(event) => setTopology(event.target.value as FileHistoryTopology)} aria-label="ファイル履歴のマージトポロジーで絞り込み"><option value={FILE_HISTORY_TOPOLOGY_ALL}>すべて</option><option value={FILE_HISTORY_TOPOLOGY_MERGE}>マージのみ</option><option value={FILE_HISTORY_TOPOLOGY_NON_MERGE}>非マージのみ</option></select></label>
-            <label><span>並び順</span><select value={order} onChange={(event) => setOrder(event.target.value as FileHistoryOrder)} aria-label="ファイル履歴の並び順"><option value={FILE_HISTORY_ORDER_GIT}>Gitの順序</option><option value={FILE_HISTORY_ORDER_NEWEST}>新しい順</option><option value={FILE_HISTORY_ORDER_OLDEST}>古い順</option><option value={FILE_HISTORY_ORDER_SUBJECT}>subject順</option></select></label>
+            <label><span>並び順</span><select value={order} onChange={(event) => setOrder(event.target.value as FileHistoryOrder)} aria-label="ファイル履歴の並び順"><option value={FILE_HISTORY_ORDER_GIT}>Gitの順序</option><option value={FILE_HISTORY_ORDER_NEWEST}>作成者日時の新しい順</option><option value={FILE_HISTORY_ORDER_OLDEST}>作成者日時の古い順</option><option value={FILE_HISTORY_ORDER_SUBJECT}>subject順</option></select></label>
             <button type="button" className="subtle-button" disabled={!hasFilters} onClick={clearFilters}>条件をリセット</button>
             <button type="button" className="subtle-button" disabled={visibleRecords.length === 0} onClick={() => downloadCsv(visibleRecords, setExportStatus)}>一致する履歴をCSV保存</button>
             <button type="button" className="subtle-button" disabled={visibleRecords.length === 0 || exportMetadata === null} onClick={() => exportMetadata && downloadJson(visibleRecords, exportMetadata, setExportStatus)}>一致する履歴をJSON保存</button>
@@ -483,7 +488,7 @@ export default function FileHistoryExplorer({ path, projectWorktrees }: { path: 
               <code className="file-history-path">{displayedPath(record)}</code>
             </li>)}</ol>
           </section>}
-          {visibleRecords.length === 0 ? <p className="file-history-empty" role="status">{records.length === 0 ? "一致するコミットはありません。" : dateRangeError ? "日付範囲が無効なため、履歴を表示できません。" : "条件に一致する取得済み履歴はありません。"}</p> : <div className="file-history-table-wrap" role="region" aria-label="ファイル履歴" tabIndex={0}><table className="file-history-table"><thead><tr><th>ハッシュ</th><th>件名</th><th>作成者</th><th>日時</th><th>変更</th><th>パス</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{visibleRecords.map((record, index) => <FileHistoryRow key={recordKey(record, index)} path={path} record={record} selected={record.hash === selectedHash} onSelect={setSelectedHash} />)}</tbody></table></div>}
+          {visibleRecords.length === 0 ? <p className="file-history-empty" role="status">{records.length === 0 ? "一致するコミットはありません。" : dateRangeError ? "日付範囲が無効なため、履歴を表示できません。" : "条件に一致する取得済み履歴はありません。"}</p> : <div className="file-history-table-wrap" role="region" aria-label="ファイル履歴" tabIndex={0}><table className="file-history-table"><thead><tr><th>ハッシュ</th><th>件名</th><th>作成者</th><th>作成者日時</th><th>変更</th><th>パス</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{visibleRecords.map((record, index) => <FileHistoryRow key={recordKey(record, index)} path={path} record={record} selected={record.hash === selectedHash} onSelect={setSelectedHash} />)}</tbody></table></div>}
           {hasMore && nextOffset !== null && <button type="button" className="file-history-more" onClick={loadMore} disabled={state === "loading"}>{state === "loading" ? "追加履歴を取得中…" : "さらに履歴を取得"}</button>}
           <div className="file-history-navigation" role="group" aria-label="表示中コミットの移動">
             <button type="button" className="subtle-button" onClick={() => navigation.previous && setSelectedHash(navigation.previous.hash)} disabled={navigation.previous === null} aria-label="前の表示中コミットを選択">← 前のコミット</button>

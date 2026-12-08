@@ -47,6 +47,15 @@ test("activity ordering keeps unknown timestamps explicit and supports both dire
   assert.ok(compareActivityEvents(unknown, recent, "oldest") > 0);
 });
 
+test("activity search finds lifecycle rows for the same session across branches", () => {
+  const task_id = "01a15831-7c76-77f1-abd3-360c36c3c80f";
+  const started = { source: "agent", kind: "lifecycle", run_state: "active", branch: "feat/ui-improvements", task_id };
+  const ended = { ...started, run_state: "ended", branch: "development" };
+  const events = [started, ended, { ...started, kind: "status" }, { ...ended, task_id: null }];
+  const query = normalizedSearchQuery(` ${task_id.toUpperCase()} `);
+  assert.deepEqual(events.filter((event) => activityMatchesSearch(event, query)), [started, ended]);
+});
+
 test("activity search matches short and full Git commit SHA prefixes only", () => {
   const commit_hash = "e08e648b593012d17ae8a162b0052430589910e2";
   const event = { source: "git", commit_hash };

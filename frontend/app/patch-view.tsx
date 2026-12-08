@@ -45,11 +45,11 @@ function hunkLabel(text: string) {
   return `旧 ${match[1]}行 / 新 ${match[2]}行${context ? ` · ${context}` : ""}`;
 }
 
-function scrollToPatchRow(container: HTMLDivElement | null, lineIndex: number, focus: boolean) {
+function scrollToPatchRow(container: HTMLDivElement | null, lineIndex: number, focus: boolean, block: "nearest" | "center") {
   const row = container?.querySelector<HTMLElement>(`[data-patch-row="${lineIndex}"]`);
   if (!container || !row) return;
-  row.scrollIntoView({ block: "nearest", inline: "nearest" });
-  container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  row.scrollIntoView({ block, inline: "nearest" });
+  if (block === "nearest") container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top;
   if (focus) row.focus({ preventScroll: true });
 }
 
@@ -104,12 +104,13 @@ function PatchText({ line, matches, activeMatchId, showWhitespace, changeRange }
   return <>{pieces}</>;
 }
 
-function PatchLines({ section, rawSection, wrap, changedOnly, matches, activeMatchId, sideBySide, showWhitespace }: { section: PatchSection; rawSection: string; wrap: boolean; changedOnly: boolean; matches: PatchMatch[]; activeMatchId: string | null; sideBySide: boolean; showWhitespace: boolean }) {
+function PatchLines({ section, rawSection, wrap, changedOnly, matches, activeMatchId, sideBySide, showWhitespace, targetLineIndex }: { section: PatchSection; rawSection: string; wrap: boolean; changedOnly: boolean; matches: PatchMatch[]; activeMatchId: string | null; sideBySide: boolean; showWhitespace: boolean; targetLineIndex: number }) {
   const [limit, setLimit] = useState(PATCH_PAGE_LINES);
   const [hunkSelection, setHunkSelection] = useState<{ section: PatchSection; lineIndex: number } | null>(null);
   const hunkIndexId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const focusRow = useRef<number | null>(null);
+  const pendingTarget = useRef(targetLineIndex >= 0);
   const selectedLines = useMemo(() => selectPatchRows(section.lines, changedOnly), [section.lines, changedOnly]);
   const hunks = useMemo(() => selectedLines.flatMap(({ line, lineIndex }, position) =>
     line.kind === "hunk" ? [{ label: hunkLabel(line.text), lineIndex, position }] : [],
@@ -133,8 +134,10 @@ function PatchLines({ section, rawSection, wrap, changedOnly, matches, activeMat
   const count = Math.min(limit, selectedLines.length);
 
   useLayoutEffect(() => {
-    if (activePosition >= count) {
-      const next = Math.min(Math.ceil((activePosition + 1) / PATCH_PAGE_LINES) * PATCH_PAGE_LINES, selectedLines.length);
+    const targetPosition = pendingTarget.current ? selectedLines.findIndex(({ lineIndex }) => lineIndex === targetLineIndex) : -1;
+    const scrollPosition = Math.max(activePosition, targetPosition);
+    if (scrollPosition >= count) {
+      const next = Math.min(Math.ceil((scrollPosition + 1) / PATCH_PAGE_LINES) * PATCH_PAGE_LINES, selectedLines.length);
       if (next > limit) {
         setLimit(next);
         return;
@@ -143,9 +146,11 @@ function PatchLines({ section, rawSection, wrap, changedOnly, matches, activeMat
     const rowIndex = focusRow.current;
     focusRow.current = null;
     const activeRowIndex = activePosition >= 0 && activePosition < count ? activeMatch?.lineIndex ?? null : null;
-    const targetRowIndex = rowIndex ?? activeRowIndex;
-    if (targetRowIndex !== null) scrollToPatchRow(containerRef.current, targetRowIndex, rowIndex !== null);
-  }, [activeMatch, activePosition, count, limit, selectedLines.length]);
+    const navigationRowIndex = rowIndex ?? activeRowIndex;
+    if (navigationRowIndex !== null) scrollToPatchRow(containerRef.current, navigationRowIndex, rowIndex !== null, "nearest");
+    else if (targetPosition >= 0) scrollToPatchRow(containerRef.current, targetLineIndex, false, "center");
+    pendingTarget.current = false;
+  }, [activeMatch, activePosition, count, limit, selectedLines, targetLineIndex]);
 
   const show = (next: number) => {
     const focusPosition = next > limit ? count : 0;
@@ -163,7 +168,7 @@ function PatchLines({ section, rawSection, wrap, changedOnly, matches, activeMat
           if (!hunk) return;
           setHunkSelection({ section, lineIndex: hunk.lineIndex });
           if (hunk.position < count) {
-            scrollToPatchRow(containerRef.current, hunk.lineIndex, true);
+            scrollToPatchRow(containerRef.current, hunk.lineIndex, true, "nearest");
           } else {
             focusRow.current = hunk.lineIndex;
             setLimit(Math.ceil((hunk.position + 1) / PATCH_PAGE_LINES) * PATCH_PAGE_LINES);
@@ -184,15 +189,18 @@ function PatchLines({ section, rawSection, wrap, changedOnly, matches, activeMat
           const changeRanges = pairedLineChanges(pair.left?.line ?? null, pair.right?.line ?? null);
           return <div className="patch-side-row" key={index}>
             {pair.shared ? <pre className={`patch-side-shared patch-${pair.shared.line.kind}`} data-patch-row={pair.shared.lineIndex} tabIndex={-1}><PatchText line={pair.shared.line} matches={lineMatches.get(pair.shared.lineIndex) ?? []} activeMatchId={activeMatchId} showWhitespace={showWhitespace} changeRange={null} /></pre>
-              : [pair.left, pair.right].map((row, side) => <div key={side} className={`patch-side-cell${row ? ` patch-${row.line.kind}` : " patch-side-empty"}${row?.lineIndex === activeMatch?.lineIndex ? " patch-line-active" : ""}`} data-patch-row={row?.lineIndex} tabIndex={-1}>
-                <span className="patch-number" aria-hidden="true">{row ? side === 0 ? row.line.oldLine : row.line.newLine : null}</span>
-                <pre className="patch-side-text">{row && <PatchText line={row.line} matches={lineMatches.get(row.lineIndex) ?? []} activeMatchId={activeMatchId} showWhitespace={showWhitespace} changeRange={changeRanges[side]} />}</pre>
-              </div>)}
+              : [pair.left, pair.right].map((row, side) => {
+                const isTarget = side === 1 && row?.lineIndex === targetLineIndex;
+                return <div key={side} className={`patch-side-cell${row ? ` patch-${row.line.kind}` : " patch-side-empty"}${isTarget || (row && row.lineIndex === activeMatch?.lineIndex) ? " patch-line-active" : ""}`} data-patch-row={row?.lineIndex} aria-current={isTarget ? "true" : undefined} tabIndex={-1}>
+                  <span className="patch-number" aria-hidden="true">{row ? side === 0 ? row.line.oldLine : row.line.newLine : null}</span>
+                  <pre className="patch-side-text">{row && <PatchText line={row.line} matches={lineMatches.get(row.lineIndex) ?? []} activeMatchId={activeMatchId} showWhitespace={showWhitespace} changeRange={changeRanges[side]} />}</pre>
+                </div>;
+              })}
           </div>;
         })}
       </div> : <>      <pre>{selectedLines.slice(0, count).map(({ line, lineIndex }) => {
         const matchesForLine = lineMatches.get(lineIndex) ?? [];
-        return <span className={`patch-line patch-${line.kind}${activeMatch?.lineIndex === lineIndex ? " patch-line-active" : ""}`} data-patch-row={lineIndex} tabIndex={-1} key={lineIndex} data-patch-active={activeMatch?.lineIndex === lineIndex ? "true" : undefined}>
+        return <span className={`patch-line patch-${line.kind}${lineIndex === targetLineIndex || activeMatch?.lineIndex === lineIndex ? " patch-line-active" : ""}`} data-patch-row={lineIndex} tabIndex={-1} key={lineIndex} aria-current={lineIndex === targetLineIndex ? "true" : undefined} data-patch-active={activeMatch?.lineIndex === lineIndex ? "true" : undefined}>
           <span className="patch-number" aria-hidden="true">{line.oldLine}</span>
           <span className="patch-number" aria-hidden="true">{line.newLine}</span>
           <span className="patch-text"><PatchText line={line} matches={matchesForLine} activeMatchId={activeMatchId} showWhitespace={showWhitespace} changeRange={null} />{lineIndex < section.lines.length - 1 ? "\n" : ""}</span>
@@ -221,8 +229,11 @@ function FileSummary({ section }: { section: PatchSection }) {
   </span>;
 }
 
-export default function PatchView({ patch, patchComplete }: { patch: string; patchComplete: boolean }) {
+export default function PatchView({ patch, patchComplete, targetNewLine }: { patch: string; patchComplete: boolean; targetNewLine?: number }) {
   const sections = useMemo(() => parsePatch(patch), [patch]);
+  // The blame introduction passes a patch scoped to one file.
+  const targetLineIndex = useMemo(() => targetNewLine === undefined || sections.length === 0
+    ? -1 : sections[0].lines.findIndex((line) => line.newLine === targetNewLine), [sections, targetNewLine]);
   const sectionPatches = useMemo(() => splitPatchByFile(patch), [patch]);
   const indexedSections = useMemo<PatchReviewEntry[]>(() => sections.map((section, index) => ({ section, index })), [sections]);
   const [wrap, setWrap] = useState(false);
@@ -337,6 +348,10 @@ export default function PatchView({ patch, patchComplete }: { patch: string; pat
 
   if (!sections.length) return <p className="patch-empty">表示できるテキスト差分はありません。マージやバイナリの変更では、テキスト差分がない場合があります。</p>;
   return <section className="patch-view" aria-label="コミットの差分">
+    {targetNewLine !== undefined && targetLineIndex === -1 && <p className="patch-empty" role="status">
+      {patchComplete ? `変更後の ${targetNewLine}行目は、このファイルの差分に含まれていません。`
+        : `差分の一部が省略されたため、変更後の ${targetNewLine}行目は取得範囲に見つかりません。`}
+    </p>}
     <div className="patch-search">
       {sections.length > 1 && <div className="patch-search-group patch-file-search">
         <label>差分ファイルを検索<input ref={fileSearchRef} type="search" value={fileQuery} onChange={(event) => setFileQuery(event.target.value)} placeholder="ファイル名・パス" /></label>
@@ -420,7 +435,7 @@ export default function PatchView({ patch, patchComplete }: { patch: string; pat
             </button>
             <span className="patch-file-copy" onClick={(event) => { event.preventDefault(); event.stopPropagation(); }} onKeyDown={(event) => event.stopPropagation()}><CopyButton value={rawSection} label={`${section.title} の差分をコピー`} /></span>
           </summary>
-          {expanded.has(index) && <PatchLines sideBySide={wide && layout === "side-by-side"} section={section} rawSection={rawSection} wrap={wrap} changedOnly={changedOnly} matches={sectionMatches} activeMatchId={activeMatchId} showWhitespace={showWhitespace} />}
+          {expanded.has(index) && <PatchLines sideBySide={wide && layout === "side-by-side"} section={section} rawSection={rawSection} wrap={wrap} changedOnly={changedOnly} matches={sectionMatches} activeMatchId={activeMatchId} showWhitespace={showWhitespace} targetLineIndex={index === 0 ? targetLineIndex : -1} />}
         </details>;
       })}
     </div>

@@ -80,6 +80,11 @@ function typeLabel(type: TagType) {
   return type === "annotated" ? "注釈付き" : "軽量";
 }
 
+function tagRefHashLabel(tag: TagSummary) {
+  if (tag.type === "annotated") return "タグオブジェクトのSHA";
+  return tag.peeled_type === null ? "参照先のSHA（型未取得）" : `参照先のSHA（${tag.peeled_type}）`;
+}
+
 function TagCreator({ tag }: { tag: TagSummary }) {
   const label = tag.type === "annotated" ? "タグ作成者・日時"
     : tag.peeled_type === "commit" ? "参照先のコミッター・日時"
@@ -451,7 +456,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
             <div className="tag-explorer-table-wrap">
               <table className="tag-explorer-table">
                 <caption className="sr-only">表示中のタグ一覧</caption>
-                <thead><tr><th scope="col">タグ名</th><th scope="col">種類</th><th scope="col">タグobject</th><th scope="col">参照先</th><th scope="col">人物・日時</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
+                <thead><tr><th scope="col">タグ名</th><th scope="col">種類</th><th scope="col">タグ参照のSHA</th><th scope="col">参照先</th><th scope="col">人物・日時</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
                 <tbody>
                   {groups.map(([tag, ...aliases]) => (
                     <tr key={tag.name} className={tag.name === selectedName ? "is-selected" : undefined}>
@@ -469,7 +474,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
                         </details>}
                       </td>
                       <td><span className={`tag-explorer-type tag-explorer-type-${tag.type}`}>{typeLabel(tag.type)}</span></td>
-                      <td><code title={tag.hash}>{shortHash(tag.hash)}</code><CopyButton value={tag.hash} label={`${tag.name} のtag object hashをコピー`} /></td>
+                      <td><code title={tag.hash}>{shortHash(tag.hash)}</code><CopyButton value={tag.hash} label={`${tag.name} の${tagRefHashLabel(tag)}をコピー`} /></td>
                       <td><code title={tag.peeled_hash || undefined}>{shortHash(tag.peeled_hash)}</code><span className="tag-explorer-target-type">{tag.peeled_type || "対象不明"}</span></td>
                       <td><TagCreator tag={tag} /></td>
                       <td><button className="tag-explorer-detail-button" type="button" onClick={() => setSelectedName(tag.name)} aria-label={`${tag.name}の詳細を表示`}>詳細</button></td>
@@ -512,7 +517,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
 
         {detailState === "loading" && <p className="tag-explorer-state" role="status">選択したタグを読み込んでいます…</p>}
         {detailError && <p className="tag-explorer-error" role="alert">{detailError}</p>}
-        {detail && detail.name === selectedName && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><code>{detail.hash}</code><CopyButton value={detail.hash} label={`${detail.name} のtag object hashをコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div>
+        {detail && detail.name === selectedName && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><span>{tagRefHashLabel(detail)}<br /><code>{detail.hash}</code></span><CopyButton value={detail.hash} label={`${detail.name} の${tagRefHashLabel(detail)}をコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div>
           <TagWorktreeMatches detail={detail} worktrees={projectWorktrees} lanes={projectLanes} />
         </section>}
       </div>

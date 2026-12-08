@@ -27,6 +27,9 @@ export default function BranchFlowSections({ project, section, onSectionChange, 
   useEffect(() => {
     setVisited((previous) => previous.has(section) ? previous : new Set([...previous, section]));
   }, [section]);
+  const historyRowId = selectedRowId === null && selectedLane !== null
+    ? project.branch_rows?.find((row) => row.locals.some((lane) => lane.id === selectedLane))?.id ?? null
+    : selectedRowId;
   return <div>
     <nav className="control-tabs" role="tablist" aria-label="ブランチの調査セクション">
       {sections.map((item, index) => <button key={item.id} type="button" className="control-tab" role="tab" id={`flow-section-tab-${item.id}`} aria-controls={`flow-section-panel-${item.id}`} aria-selected={section === item.id} tabIndex={section === item.id ? 0 : -1} onClick={() => onSectionChange(item.id)} onKeyDown={(event) => {
@@ -39,7 +42,7 @@ export default function BranchFlowSections({ project, section, onSectionChange, 
     </nav>
     {sections.map((item) => <div key={item.id} hidden={section !== item.id} role="tabpanel" tabIndex={0} id={`flow-section-panel-${item.id}`} aria-labelledby={`flow-section-tab-${item.id}`}>
       {(section === item.id || visited.has(item.id)) && item.id === "relations" && <BranchRelations project={project} relationRef={relationRef} selectedLane={selectedLane} selectedRowId={selectedRowId} />}
-      {(section === item.id || visited.has(item.id)) && item.id === "history" && <BranchHistoryExplorer project={project} onSelect={onSelect} />}
+      {(section === item.id || visited.has(item.id)) && item.id === "history" && <BranchHistoryExplorer project={project} projectSelectedRowId={historyRowId} onSelect={onSelect} />}
       {(section === item.id || visited.has(item.id)) && item.id === "notes" && <div onClick={(event) => {
         if (!(event.target instanceof HTMLAnchorElement) || event.target.hash !== "#branch-relations-title") return;
         event.preventDefault();

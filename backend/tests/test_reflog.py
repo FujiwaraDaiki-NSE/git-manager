@@ -42,6 +42,7 @@ def test_reads_actual_reflog_time_and_checkout_reset_actions(tmp_path: Path):
 
     assert result is not None
     assert result["available"] is True
+    assert result["unavailable_reason"] is None
     assert result["truncated"] is False
     assert result["records"]
     assert any(row["hash"] == second and row["message"].startswith("commit:") for row in result["records"])
@@ -66,6 +67,7 @@ def test_full_refs_and_missing_ref_are_explicit(tmp_path: Path):
         "records": [],
         "truncated": False,
         "available": False,
+        "unavailable_reason": "ref_missing",
         "command": missing["command"],
     }
 
@@ -80,6 +82,7 @@ def test_no_reflog_is_not_a_git_failure(tmp_path: Path):
     assert result is not None
     assert result["records"] == []
     assert result["available"] is False
+    assert result["unavailable_reason"] == "reflog_missing"
 
 
 def test_missing_and_git_failure_are_not_fabricated_success(monkeypatch):

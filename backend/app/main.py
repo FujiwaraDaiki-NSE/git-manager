@@ -236,9 +236,9 @@ def _worktree_diff_sync(host_path: str, repo: str, stage: str, file: str | None,
         return worktree_diff.get_worktree_diff(repo, stage, file, ignore_whitespace)
 
 
-def _content_search_sync(host_path: str, repo: str, revision: str, query: str, case_sensitive: bool, directory: str) -> dict[str, Any] | None:
+def _content_search_sync(host_path: str, repo: str, revision: str, query: str, case_sensitive: bool, directory: str, comparison: bool) -> dict[str, Any] | None:
     with _repo_lock(host_path):
-        return content_search.get_content_search(repo, revision, query, case_sensitive, directory)
+        return content_search.get_content_search(repo, revision, query, case_sensitive, directory, comparison)
 
 
 def _ignored_sync(host_path: str, repo: str) -> dict[str, Any] | None:
@@ -1634,10 +1634,16 @@ class AttributesRequest(BaseModel):
 
 
 @app.get("/api/repo/content-search")
-async def search_repo_content(path: str, revision: str, query: str, directory: str, case_sensitive: bool = Query(..., alias="caseSensitive")) -> dict[str, Any]:
+async def search_repo_content(
+    path: str, revision: str, query: str, directory: str,
+    case_sensitive: bool = Query(..., alias="caseSensitive"),
+    comparison: bool = False,
+) -> dict[str, Any]:
     repo = _known_repo(path)
     try:
-        result = await asyncio.get_running_loop().run_in_executor(pool, _content_search_sync, path, repo, revision, query, case_sensitive, directory)
+        result = await asyncio.get_running_loop().run_in_executor(
+            pool, _content_search_sync, path, repo, revision, query, case_sensitive, directory, comparison,
+        )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     if result is None:

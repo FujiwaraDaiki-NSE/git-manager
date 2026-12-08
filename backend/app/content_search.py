@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import selectors
+import signal
 import subprocess
 import time
 from typing import Any
@@ -78,7 +79,7 @@ def _search_command(
     """Build a literal, revision-scoped Git grep command.
 
     ``-e`` keeps a query beginning with ``-`` as data.  The global
-    ``--literal-pathspecs`` option makes the optional directory a literal Git
+    ``--literal-pathspecs`` option makes the optional scope a literal Git
     path instead of a wildcard expression.
     """
     command = [
@@ -109,26 +110,32 @@ def _run_search(
 ) -> tuple[bytes, bool, int] | None:
     """Run Git with bounded stdout and return ``(output, truncated, status)``.
 
-    The command is killed as soon as one byte beyond ``MAX_OUTPUT_BYTES`` is
-    observed.  A timeout, failed process setup, or failed wait is a Git fault
-    and returns ``None``.  ``git grep`` status 1 is retained for the caller to
+    Stop at the first complete match beyond ``MAX_MATCHES`` or one byte
+    beyond ``MAX_OUTPUT_BYTES``. A timeout or failed process setup returns
+    ``None``. ``git grep`` status 1 is retained for the caller to
     distinguish a valid no-match search from an operational error.
     """
     process: subprocess.Popen[bytes] | None = None
     selector: selectors.BaseSelector | None = None
     output = bytearray()
-    truncated = False
+    delimiters = (b"\x00", b"\x00", b"\n")
+    field = 0
+    position = 0
+    match_count = 0
     deadline = time.monotonic() + config.GIT_TIMEOUT_SEC
 
-    def stop_process() -> None:
+    def stop_process() -> int | None:
         if process is None:
-            return
-        if process.poll() is None:
-            process.kill()
+            return None
+        status = process.poll()
+        if status is not None:
+            return status
         try:
-            process.wait(timeout=1)
+            process.kill()
+            status = process.wait(timeout=1)
         except (OSError, subprocess.TimeoutExpired):
-            pass
+            return None
+        return 0 if status == -signal.SIGKILL else status
 
     try:
         process = subprocess.Popen(
@@ -161,16 +168,31 @@ def _run_search(
                 break
             output.extend(chunk)
             if len(output) > MAX_OUTPUT_BYTES:
-                truncated = True
-                output = output[:MAX_OUTPUT_BYTES]
                 stop_process()
-                return bytes(output), True, 0
+                return bytes(output[:MAX_OUTPUT_BYTES]), True, 0
+
+            # Newlines can occur in paths, and fields can span multiple
+            # reads. Resume scanning at the first byte not yet examined.
+            while position < len(output):
+                end = output.find(delimiters[field], position)
+                if end < 0:
+                    position = len(output)
+                    break
+                position = end + 1
+                field = (field + 1) % len(delimiters)
+                if field == 0:
+                    match_count += 1
+                    if match_count > MAX_MATCHES:
+                        status = stop_process()
+                        if status is None:
+                            return None
+                        return bytes(output[:position]), True, status
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise subprocess.TimeoutExpired(command, config.GIT_TIMEOUT_SEC)
         status = process.wait(timeout=remaining)
-        return bytes(output), truncated, status
+        return bytes(output), False, status
     except (OSError, subprocess.TimeoutExpired):
         stop_process()
         return None
@@ -240,14 +262,16 @@ def get_content_search(
     query: str,
     case_sensitive: bool,
     directory: str,
+    comparison: bool = False,
 ) -> dict[str, Any] | None:
     """Return literal text matches in one pinned Git revision.
 
     Every input is required, including ``case_sensitive`` and ``directory``;
-    callers pass an empty directory explicitly to search the whole tree.
+    callers pass an empty path explicitly to search the whole tree.
     Input errors raise :class:`ContentSearchInputError` (a ``ValueError``).
     A Git fault returns ``None``.  A successful search with no matches returns
-    a normal response with an empty ``matches`` list.
+    a normal response with an empty ``matches`` list. Comparison searches
+    also return an empty list when the path is absent from the pinned tree.
     """
     _validate_repo(repo)
     _validate_query(query)
@@ -257,6 +281,17 @@ def get_content_search(
     pinned_hash = _resolve_revision(repo, revision)
     if pinned_hash is None:
         return None
+    path_missing = False
+    if normalized_directory:
+        entry = gitinfo._run(repo, [
+            "--literal-pathspecs", "ls-tree", "-z", "--full-tree",
+            pinned_hash, "--", normalized_directory,
+        ])
+        if entry is None:
+            return None
+        path_missing = entry == ""
+        if path_missing and not comparison:
+            raise ContentSearchInputError(f"この版にパス「{normalized_directory}」が存在しません")
 
     command = _search_command(
         repo,
@@ -265,7 +300,7 @@ def get_content_search(
         case_sensitive,
         normalized_directory,
     )
-    result = _run_search(command)
+    result = (b"", False, 1) if path_missing else _run_search(command)
     if result is None:
         return None
     raw, output_truncated, status = result

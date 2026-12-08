@@ -238,7 +238,7 @@ function ContentSearchComparison({ path, base }: { path: string; base: ContentSe
     setState({ status: "loading" });
     try {
       const params = contentSearchQuery(path, revision, base.query, base.case_sensitive, base.directory);
-      const target = await fetchContentSearch(params, controller.signal);
+      const target = await fetchContentSearch(`${params}&comparison=true`, controller.signal);
       if (target.query !== base.query || target.case_sensitive !== base.case_sensitive || target.directory !== base.directory) {
         throw new Error("比較元と異なる検索条件の応答が返されました。");
       }
@@ -658,12 +658,12 @@ export default function ContentSearch({ path }: { path: string }) {
   const canRun = Boolean(path && revision && query) && state !== "loading";
 
   return <details className="content-search" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary id="content-search-title">版を指定して内容を検索 <span>固定revision・ディレクトリ・ローカル絞り込み・CSV/JSON</span></summary>
+    <summary id="content-search-title">版を指定して内容を検索 <span>固定revision・パス指定・ローカル絞り込み・CSV/JSON</span></summary>
     <div className="content-search-body">
       <div className="content-search-heading">
         <div>
           <h3>コミット済みの内容を検索</h3>
-          <p>リビジョン、検索語、必要ならリポジトリ相対ディレクトリを指定します。検索は固定したGitオブジェクトだけを読み取ります。</p>
+          <p>リビジョンと検索語を指定します。ファイルやディレクトリに絞る場合は、リポジトリからの相対パスを入力します。</p>
         </div>
         <code className="content-search-repo" title={path}>{path}</code>
       </div>
@@ -671,7 +671,7 @@ export default function ContentSearch({ path }: { path: string }) {
       <div className="content-search-inputs" role="group" aria-label="版の内容検索の対象">
         <label><span>リビジョン（必須）</span><input type="text" value={revision} onChange={(event) => setRevision(event.target.value)} placeholder="HEAD、ブランチ名、完全ハッシュ" aria-label="内容検索のリビジョン" /></label>
         <label><span>検索語（必須・文字列）</span><input type="text" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="検索する文字列" aria-label="内容検索の検索語" /></label>
-        <label><span>ディレクトリ（空欄は全体）</span><input type="text" value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder="src/feature" aria-label="内容検索のディレクトリ" /></label>
+        <label><span>検索対象パス（空欄は全体）</span><input type="text" value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder="src/feature" /></label>
         <label className="content-search-case"><input type="checkbox" checked={caseSensitive} onChange={(event) => setCaseSensitive(event.target.checked)} aria-label="大文字・小文字を区別" /><span>大文字・小文字を区別</span></label>
         <button type="button" className="primary-action" disabled={!canRun} onClick={load}>{state === "loading" ? "内容を検索中…" : "内容を検索"}</button>
       </div>

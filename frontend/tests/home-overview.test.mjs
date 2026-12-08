@@ -9,6 +9,7 @@ import {
   hasUnknownAgentCounts,
   homeHref,
   homeSearch,
+  homeWorktreeSyncHref,
   matchesAgentFilter,
   matchesGitFilter,
   parseFavoriteIds,
@@ -18,6 +19,18 @@ import {
   projectsWithStashes,
   sortHomeProjects,
 } from "../app/home-overview.mjs";
+
+test("home sync counts link to worktree thresholds and preserve the home query", () => {
+  const path = "/repo/a b";
+  const home = "q=hello&git=behind";
+  for (const [direction, param] of [["ahead", "worktreeMinAhead"], ["behind", "worktreeMinBehind"]]) {
+    const url = new URL(homeWorktreeSyncHref(path, direction, home), "http://localhost");
+    assert.equal(url.pathname, "/project");
+    assert.equal(url.hash, "#worktree-explorer-title");
+    assert.deepEqual(Object.fromEntries(url.searchParams), { path, tab: "info", range: "current", [param]: "1", home });
+    assert.equal(homeWorktreeSyncHref(null, direction, home), null);
+  }
+});
 
 const counts = (overrides = {}) => ({
   waiting_for_user: 0,

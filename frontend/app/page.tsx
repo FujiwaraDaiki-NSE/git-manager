@@ -23,6 +23,7 @@ import {
   SAVED_VIEWS_STORAGE_KEY,
   parseSavedViews,
   homeBranchHref,
+  homeWorktreeSyncHref,
   aggregateAgentCounts,
   countOldActiveReports,
   agentCount,
@@ -149,7 +150,7 @@ function ProjectCard({
 }) {
   const target = project.main_path;
   const href = target === null ? null : projectHref(target, homeQuery);
-  const workHref = (filter: LaneGitFilter, lane: string | null) => {
+  const workHref = (filter: "all" | "dirty" | "conflict", lane: string | null) => {
     if (target === null) return null;
     const params = new URLSearchParams({ path: target, tab: "lanes", range: "current" });
     if (filter !== "all") params.set("laneFilter", filter);
@@ -285,8 +286,10 @@ function ProjectCard({
           { key: "behind", label: "↓ 未pull", color: "warn", title: "追跡先からの未pullコミットがある作業ディレクトリ数（behind > 0）" },
         ] as const).map(({ key, label, color, title }) => {
           const count = project.git[key];
-          const targetHref = workHref(key, null);
-          return !project.git_status_available ? <span key={key} className="fact" title={title}>{label} <strong>未取得</strong></span> : count > 0 && targetHref ? <Link key={key} className={`fact fact-${color} fact-link`} prefetch={false} href={targetHref} title={`${title}。クリックして該当する作業を表示`} aria-label={`${project.name}の${label} ${count}件の作業を表示`}>{label} <strong>{count}</strong><span className="fact-arrow" aria-hidden="true">↗</span></Link> : <span key={key} className={count > 0 ? `fact fact-${color}` : "fact"} title={title}>{label} <strong>{count}</strong></span>;
+          const isWorktreeSync = key === "ahead" || key === "behind";
+          const targetHref = isWorktreeSync ? homeWorktreeSyncHref(target, key, homeQuery) : workHref(key, null);
+          const destination = isWorktreeSync ? "作業ツリー" : "作業";
+          return !project.git_status_available ? <span key={key} className="fact" title={title}>{label} <strong>未取得</strong></span> : count > 0 && targetHref ? <Link key={key} className={`fact fact-${color} fact-link`} prefetch={false} href={targetHref} title={`${title}。クリックして該当する${destination}を表示`} aria-label={`${project.name}の${label} ${count}件の${destination}を表示`}>{label} <strong>{count}</strong><span className="fact-arrow" aria-hidden="true">↗</span></Link> : <span key={key} className={count > 0 ? `fact fact-${color}` : "fact"} title={title}>{label} <strong>{count}</strong></span>;
         })}
       </div>
       {project.git_status_failed > 0 && <details className="project-card-extra">

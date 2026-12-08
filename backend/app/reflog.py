@@ -152,14 +152,15 @@ def _parse_records(raw: str) -> list[dict[str, Any]] | None:
     return records
 
 
-def _inventory(ref: str, records: list[dict[str, Any]], *, truncated: bool, available: bool) -> dict[str, Any]:
+def _inventory(ref: str, records: list[dict[str, Any]], *, truncated: bool, unavailable_reason: str | None) -> dict[str, Any]:
     """Build the stable response shape used by the endpoint and UI."""
 
     return {
         "ref": ref,
         "records": records,
         "truncated": truncated,
-        "available": available,
+        "available": unavailable_reason is None,
+        "unavailable_reason": unavailable_reason,
         "command": (
             f"git log -g --max-count={MAX_RECORDS + 1} --date=iso-strict "
             f"--format={_REFLOG_FORMAT} {shlex.quote(ref)} --"
@@ -215,8 +216,10 @@ def get_reflog(repo: str, ref: str) -> dict[str, Any] | None:
     log_presence = _reflog_exists(repo, ref)
     if log_presence == "failed":
         return None
-    if presence == "missing" or log_presence == "missing":
-        return _inventory(ref, [], truncated=False, available=False)
+    if presence == "missing":
+        return _inventory(ref, [], truncated=False, unavailable_reason="ref_missing")
+    if log_presence == "missing":
+        return _inventory(ref, [], truncated=False, unavailable_reason="reflog_missing")
 
     raw, status = gitinfo._run_with_status(
         repo,
@@ -241,7 +244,7 @@ def get_reflog(repo: str, ref: str) -> dict[str, Any] | None:
     truncated = len(records) > MAX_RECORDS
     if truncated:
         records = records[:MAX_RECORDS]
-    return _inventory(ref, records, truncated=truncated, available=True)
+    return _inventory(ref, records, truncated=truncated, unavailable_reason=None)
 
 
 __all__ = [

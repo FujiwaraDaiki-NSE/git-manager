@@ -1,0 +1,31 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-08</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>再起動直後の読み込み中止連鎖の解消、判断待ち→worktree→PRの導線、PR照合・内容検索の高速化、台帳・reflog・タグの誤表示修正（2026-12-08）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×3 + 5×5 + 2×3 + 1×12 + 1×4) = <strong>92点</strong>（100点未達）。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済み。今回、backend 再作成直後に大規模プロジェクトの画面が読み込み中のまま止まる別の現象（/api/project の中止・再送の連鎖）を本番で再現し、修正しました。ホストの gh 認証が復旧したため backend も再作成しています。</p>
+
+<h2>高速化（+5 × 3）</h2>
+<table><tr><th>改善</th><th>実測（本番・同条件）</th></tr>
+<tr><td>SSE更新ごとに進行中の /api/project を中止しない（完了後に1回だけ再取得）</td><td>backend 再作成直後の thinkplatform（197 worktree）：初回表示 78秒・159回中止 → 3.0秒・1回</td></tr>
+<tr><td>「未コミット変更と照合」をファイル一覧専用 <code>/api/repo/compare-files</code> に</td><td>design_db 718ファイルの範囲：中央値 384 → 240 ms、290,706 → 84,122 B</td></tr>
+<tr><td>内容検索を1,001件目で打ち切り</td><td>thinkplatform 887695893 <code>import</code>：中央値 85 → 28 ms、応答は完全一致</td></tr></table>
+
+<h2>機能追加（+5 × 5）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>PR×worktree照合で未追跡ディレクトリ配下をファイル単位で判定</td><td>feat/UI-improvement の <code>?? dir/</code> 配下：実在2件一致・不存在は除外</td></tr>
+<tr><td>stash「未追跡ファイルあり」絞り込み（空の第3親は除外）</td><td>thinkplatform 49 → 39件（git と一致）→ 解除で49件</td></tr>
+<tr><td>Git詳細から同じパスの作業レーンへ</td><td>design_db feat/cfihos-adoption → レーン、戻るで復帰</td></tr>
+<tr><td>アクティビティをセッションIDで検索</td><td>design_db 01a15831… → 開始・終了の2件</td></tr>
+<tr><td>選択中ブランチ行をブランチ履歴に1クリックで設定</td><td>origin/feat/personal-bot-p37-routines、先端 48c9fdf4</td></tr></table>
+
+<h2>リッチ化（+2 × 3）</h2>
+<ul><li>レーン詳細に同一HEADのマージ済みPR（design_db #510、マージ日時）</li><li>マージ済みPR履歴を50件ずつ表示（408 → 50カード、DOM 27,627 → 12,694）</li><li>blame「行の導入差分」で選択行（1101行目）に移動・強調</li></ul>
+
+<h2>バグ修正（+1 × 12）</h2>
+<ul><li>「ブランチへ移動」の detached HEAD 25件を worktree パスで識別</li><li>Ctrl K の修飾クリックで検索が消えない</li><li>stash 詳細の失敗から「このstashを再取得」</li><li>含有参照コマンドがそのまま bash で実行可能</li><li>IME変換中の Esc でGit詳細を閉じない</li><li>変更一覧の状態件数が検索・絞り込みに追従</li><li>マージ日の範囲が逆のとき期間エラーだけを表示</li><li>追跡参照がない worktree を「同期済み」にしない</li><li>HEADより後の agent 報告時刻を台帳に表示</li><li>ホームの未push/未pull件数とリンク先（台帳）を一致（5 → 5件）</li><li>内容検索の存在しないパスを「一致なし」にしない</li><li>reflog の「参照なし」と「履歴なし」を区別</li><li>（未加点）通知設定のタブ間同期・古い判断待ちへのフォーカス：単体テストのみ</li></ul>
+<p>※ 読み込み中止連鎖は高速化としてのみ加点（重複加点なし）。PR比較欄の選択肢の遅延生成（19,602 → 0 options）は前後の時間差を本番で測れなかったため未加点。</p>
+
+<h2>文言（+1 × 4）</h2>
+<ul><li>「変更項目」と「（ディレクトリ）」表記</li><li><code>git add -A</code> の対象範囲の説明</li><li>ファイル履歴の「作成者日時」</li><li>軽量タグを「tag object」と呼ばない（タグ参照のSHA）</li></ul>
+
+<h2>確認</h2>
+<p>frontend 731件・backend 508件のテスト、tsc、Claude 組み込みブラウザでの本番画面（http://localhost:4412）確認。Codex レビュー3回（指摘のうち採用: PR照合の staged 削除・観測更新時の破棄・空の第3親・文言・確認スクリプト・追加表示時のフォーカス）。</p>

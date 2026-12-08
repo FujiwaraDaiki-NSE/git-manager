@@ -575,7 +575,7 @@ function ActivityView({
       <div className="project-search-toolbar activity-explorer-toolbar" role="search" aria-label="アクティビティを絞り込む">
         <label>
           <span>検索</span>
-          <input aria-label="アクティビティを検索" type="search" value={searchQuery} onChange={(event) => onSearch(event.target.value)} placeholder="件名・概要・担当者・ブランチ・コミットSHA（前方一致）" />
+          <input aria-label="アクティビティを検索" type="search" value={searchQuery} onChange={(event) => onSearch(event.target.value)} placeholder="件名・概要・担当者・ブランチ・セッションID・コミットSHA（前方一致）" />
         </label>
         <button className="subtle-button" type="button" disabled={!searchQuery} onClick={() => onSearch("")}>クリア</button>
         <label>

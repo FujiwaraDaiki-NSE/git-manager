@@ -91,6 +91,20 @@ def test_search_pins_named_ref_before_it_moves(repository: tuple[Path, str, str]
     assert any(match["path"] == "src/alpha.txt" for match in moved["matches"])
 
 
+def test_scope_must_exist_in_the_selected_revision(repository: tuple[Path, str, str]) -> None:
+    repo, _first, second = repository
+    path = "docs/new[1].md"
+    (repo / path).write_text("Needle here\n", encoding="utf-8")
+    third = commit(repo, "add a search target")
+
+    with pytest.raises(content_search.ContentSearchInputError, match="この版にパス"):
+        content_search.get_content_search(str(repo), second, "Needle", True, path)
+
+    result = content_search.get_content_search(str(repo), third, "Needle", True, path)
+    assert result is not None
+    assert result["matches"] == [{"path": path, "line": 1, "text": "Needle here"}]
+
+
 def test_no_matches_is_a_success_and_invalid_revision_is_a_git_fault(repository: tuple[Path, str, str]) -> None:
     repo, _first, second = repository
     no_match = content_search.get_content_search(str(repo), second, "not present", False, "")
@@ -116,25 +130,55 @@ def test_invalid_inputs_raise_value_error(repository: tuple[Path, str, str]) -> 
             content_search.get_content_search(*args)
 
 
-def test_match_and_output_limits_are_reported(repository: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch) -> None:
-    repo, _first, second = repository
-    source = repo / "many.txt"
-    source.write_text("needle\n" * 20, encoding="utf-8")
-    many = commit(repo, "many matches")
+@pytest.mark.parametrize(
+    ("line_count", "byte_boundary", "expected_count", "truncated"),
+    [(1000, None, 1000, False), (1003, None, 1000, True),
+     (1003, 1000, 999, True), (1003, 1001, 1000, True)],
+)
+def test_match_and_output_limits_are_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    line_count: int, byte_boundary: int | None, expected_count: int, truncated: bool,
+) -> None:
+    configure(tmp_path)
+    path = "many\nlines.txt"
+    lines = [f"needle {line} 日本語" for line in range(1, line_count + 1)]
+    (tmp_path / path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    revision = commit(tmp_path, "many matches")
+    if byte_boundary is not None:
+        command = content_search._search_command(str(tmp_path), revision, "needle", True, "")
+        raw = subprocess.check_output(command)
+        boundary_row = f"{revision}:{path}\x00{byte_boundary}\x00{lines[byte_boundary - 1]}\n".encode()
+        byte_limit = raw.index(boundary_row) + len(boundary_row) - 1
+        monkeypatch.setattr(content_search, "MAX_OUTPUT_BYTES", byte_limit)
 
-    monkeypatch.setattr(content_search, "MAX_MATCHES", 3)
-    result = content_search.get_content_search(str(repo), many, "needle", False, "")
-    assert result is not None
-    assert len(result["matches"]) == 3
-    assert result["truncated"] is True
-    assert result["limit"] == 3
+    assert content_search.get_content_search(str(tmp_path), revision, "needle", True, "") == {
+        "revision": revision,
+        "pinned_hash": revision,
+        "query": "needle",
+        "case_sensitive": True,
+        "directory": "",
+        "matches": [
+            {"path": path, "line": line, "text": text}
+            for line, text in enumerate(lines[:expected_count], start=1)
+        ],
+        "truncated": truncated,
+        "limit": 1000,
+        "byte_limit": content_search.MAX_OUTPUT_BYTES,
+    }
 
-    monkeypatch.setattr(content_search, "MAX_OUTPUT_BYTES", 40)
-    bounded = content_search.get_content_search(str(repo), many, "needle", False, "")
-    assert bounded is not None
-    assert bounded["truncated"] is True
-    assert len(bounded["matches"]) <= 3
-    assert bounded["byte_limit"] == 40
+
+def test_reader_stops_at_first_complete_excess_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    rows = [f"odd\nname\x00{line}\x00needle\n".encode() for line in range(1, 5)]
+    monkeypatch.setattr(content_search, "MAX_MATCHES", 2)
+    read = content_search.os.read
+    monkeypatch.setattr(content_search.os, "read", lambda fd, size: read(fd, min(size, 2)))
+    script = f"import sys; sys.stdout.buffer.write({b''.join(rows)!r})"
+    assert content_search._run_search([sys.executable, "-c", script]) == (b"".join(rows[:3]), True, 0)
+
+    script = f"import sys; sys.stdout.buffer.write({rows[0]!r}); sys.exit(2)"
+    assert content_search._run_search([sys.executable, "-c", script]) == (rows[0], False, 2)
 
 
 def test_search_does_not_change_checkout_index_or_head(repository: tuple[Path, str, str]) -> None:

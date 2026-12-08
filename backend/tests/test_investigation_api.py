@@ -335,6 +335,30 @@ def test_content_and_file_rules_endpoints_are_explicit_and_read_only(investigati
             assert client.post('/api/repo/' + endpoint, json={k: v for k, v in body.items() if k != field}).status_code == 422
 
 
+def test_content_search_comparison_accepts_a_path_missing_from_the_target(investigation):
+    client, path, _, base, _, git = investigation
+    git("rm", "file.txt")
+    (Path(path) / "other.txt").write_text("one\n")
+    git("add", "other.txt")
+    git("commit", "-m", "replace scoped file")
+    target = git("rev-parse", "HEAD")
+    endpoint = "/api/repo/content-search"
+    params = {"path": path, "query": "one", "directory": "file.txt", "caseSensitive": True}
+
+    base_response = client.get(endpoint, params={**params, "revision": base})
+    assert base_response.status_code == 200
+    assert base_response.json()["matches"] == [{"path": "file.txt", "line": 1, "text": "one"}]
+    assert client.get(endpoint, params={**params, "revision": target}).status_code == 422
+
+    response = client.get(endpoint, params={**params, "revision": target, "comparison": True})
+    assert response.status_code == 200
+    assert response.json() == {
+        **base_response.json(), "revision": target, "pinned_hash": target, "matches": [], "truncated": False,
+    }
+    invalid = client.get(endpoint, params={**params, "revision": "does-not-exist", "comparison": True})
+    assert invalid.status_code == 502
+
+
 def test_file_rule_git_failures_do_not_become_empty_results(investigation, monkeypatch):
     client, path, _, revision, _, _ = investigation
     for module, function in [(main.content_search, 'get_content_search'), (main.ignore_inspector, 'inventory_ignored'), (main.ignore_inspector, 'check_ignore'), (main.file_attributes, 'get_eol_inventory'), (main.file_attributes, 'inspect_attributes')]:

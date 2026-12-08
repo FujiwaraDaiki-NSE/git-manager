@@ -118,6 +118,20 @@ export function homeBranchHref(path, branch, homeQuery) {
   return `/project?${params}`;
 }
 
+/**
+ * @param {string | null} path
+ * @param {"ahead" | "behind"} direction
+ * @param {string} homeQuery
+ */
+export function homeWorktreeSyncHref(path, direction, homeQuery) {
+  if (path === null) return null;
+  const params = new URLSearchParams({ path, tab: "info", range: "current" });
+  const thresholdParams = { ahead: "worktreeMinAhead", behind: "worktreeMinBehind" };
+  params.set(thresholdParams[direction], "1");
+  if (homeQuery) params.set("home", homeQuery);
+  return `/project?${params}#worktree-explorer-title`;
+}
+
 const agentSummaryKeySet = new Set(AGENT_SUMMARY_KEYS);
 const gitFilterKeySet = new Set(GIT_FILTER_KEYS);
 const sortKeySet = new Set(["priority", "name", "latest"]);

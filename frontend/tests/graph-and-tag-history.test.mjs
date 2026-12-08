@@ -259,7 +259,7 @@ test("reflog comparison uses the explicitly chosen rows across filters and clear
     "./patch-view": { default: () => null },
     "./reflog-explorer-tools.mjs": reflogTools,
     "./reflog-investigation-tools.mjs": reflogInvestigation,
-  }, async () => ({ ok: true, json: async () => ({ ref: "HEAD", records: [target, base], available: true, truncated: true }) }), { location: current });
+  }, async () => ({ ok: true, json: async () => ({ ref: "HEAD", records: [target, base], available: true, unavailable_reason: null, truncated: true }) }), { location: current });
   const find = (predicate) => findNode(reflogExplorer({ path }), predicate);
   const change = (label, value) => find((node) => node.props["aria-label"] === label).props.onChange({ target: { value } });
   const button = (label) => find((node) => node.type === "button" && node.props.children === label);

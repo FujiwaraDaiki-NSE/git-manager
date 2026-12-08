@@ -20,6 +20,7 @@ export function activityMatchesSearch(event, query) {
     event.author,
     event.agent_id,
     event.branch,
+    event.kind === "lifecycle" ? event.task_id : null,
     ...(event.lane_names ?? []),
   ].some((value) => includesSearchQuery(value, query));
 }

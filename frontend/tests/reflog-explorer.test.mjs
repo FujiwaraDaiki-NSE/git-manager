@@ -20,6 +20,7 @@ const records = [
   { hash, selector: "HEAD@{1}", message: "commit: update", actor: null, date: "2026-10-06T11:00:00Z" },
   { hash: "b".repeat(40), selector: "HEAD@{2}", message: "commit: initial", actor: null, date: null },
 ];
+const availableInventory = { available: true, unavailable_reason: null, records };
 
 function find(node, predicate) {
   if (!React.isValidElement(node)) return undefined;
@@ -27,7 +28,7 @@ function find(node, predicate) {
   return React.Children.toArray(node.props.children).map((child) => find(child, predicate)).find(Boolean);
 }
 
-function explorer() {
+function explorer(inventory) {
   const state = [];
   const requests = [];
   let cursor = 0;
@@ -59,7 +60,7 @@ function explorer() {
   new Function("require", "exports", "fetch", outputText)((id) => dependencies[id] ?? require(id), exports, async (url) => {
     const request = new URL(url, "http://localhost");
     requests.push(request);
-    return { ok: true, json: async () => ({ ref: request.searchParams.get("ref"), available: true, truncated: false, records }) };
+    return { ok: true, json: async () => ({ ref: request.searchParams.get("ref"), truncated: false, ...inventory }) };
   });
   const get = (predicate) => {
     cursor = 0;
@@ -70,8 +71,21 @@ function explorer() {
   return { get, input, button, requests };
 }
 
+test("参照がない場合と移動履歴がない場合で空状態を出し分ける", async () => {
+  for (const [reason, message] of [
+    ["ref_missing", "この参照は存在しません。"],
+    ["reflog_missing", "参照はありますが移動履歴は保存されていません。"],
+  ]) {
+    const { get, input, button } = explorer({ available: false, unavailable_reason: reason, records: [] });
+    input().onChange({ target: { value: "refs/heads/topic" } });
+    button("このrefを調査").onClick();
+    await setImmediate();
+    assert.equal(get((node) => node.props.className === "reflog-explorer-empty").props.children, message);
+  }
+});
+
 test("同じコミットの操作を切り替えても詳細欄を維持し、操作ごとの表示は更新する", async () => {
-  const { get, input, button } = explorer();
+  const { get, input, button } = explorer(availableInventory);
   input().onChange({ target: { value: "HEAD" } });
   button("このrefを調査").onClick();
   await setImmediate();
@@ -96,7 +110,7 @@ test("同じコミットの操作を切り替えても詳細欄を維持し、�
 });
 
 test("無効なrefには修正方法を関連付け、有効なEnter操作で入力どおりに取得する", async () => {
-  const { get, input, button, requests } = explorer();
+  const { get, input, button, requests } = explorer(availableInventory);
   const enter = (isComposing = false) => input().onKeyDown({
     key: "Enter", nativeEvent: { isComposing }, preventDefault() {},
   });

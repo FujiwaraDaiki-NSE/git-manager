@@ -141,6 +141,8 @@ test("selected-tag Markdown captures repository, object, target, annotation, and
   });
   assert.match(markdown, /^# gitdash tag investigation/m);
   assert.match(markdown, /repository_path: \/repo\/&lt;demo&gt;/u);
+  assert.match(markdown, /tag_ref_hash: h6/u);
+  assert.match(markdown, /tag_object_present: true/u);
   assert.match(markdown, /tag_object_hash: h6/u);
   assert.match(markdown, /target_hash: c2/u);
   assert.match(markdown, /message_truncated: true/u);
@@ -148,4 +150,12 @@ test("selected-tag Markdown captures repository, object, target, annotation, and
   assert.match(markdown, /hash: c2/u);
   assert.throws(() => tagInvestigationMarkdown({}, "/repo", null), /provided explicitly/);
   assert.throws(() => tagInvestigationMarkdown({ ...tags[5], annotation: null }, "/repo"), /targetCommit/);
+});
+
+test("lightweight tag Markdown identifies the ref SHA and has no tag object hash", () => {
+  const markdown = tagInvestigationMarkdown({ ...tags[0], peeled_hash: tags[0].hash, annotation: null }, "/repo", null);
+  assert.match(markdown, /tag_ref_hash: h1/u);
+  assert.match(markdown, /tag_object_present: false/u);
+  assert.doesNotMatch(markdown, /tag_object_hash:/u);
+  assert.match(markdown, /target_hash: h1\n- target_type: commit/u);
 });

@@ -108,6 +108,16 @@ test('copy and visible patch export labels describe whether the patch is complet
   assert.doesNotMatch(partial, /差分全体をコピー/);
 });
 
+test('a blame target selects the exact new-side row and explains when it is outside a partial patch', () => {
+  const { default: PatchView } = loadPatchView({ ...React, useLayoutEffect() {} });
+  const patch = '@@ -9 +1 @@\n-old\n+first\n@@ -18 +9 @@\n-before\n+target';
+  const render = (targetNewLine, patchComplete) => renderToStaticMarkup(React.createElement(PatchView, { patch, patchComplete, targetNewLine }));
+  assert.match(render(9, true), /data-patch-row="5"[^>]*aria-current="true"[^>]*>.*\+target/s);
+  assert.match(render(10, false), /差分の一部が省略されたため、変更後の 10行目は取得範囲に見つかりません/);
+  assert.match(render(10, true), /変更後の 10行目は、このファイルの差分に含まれていません/);
+  assert.doesNotMatch(render(undefined, false), /aria-current="true"|変更後の .*行目/);
+});
+
 test('combined summaries identify multiple parents and keep ordinary line totals', () => {
   const { FileSummary } = loadPatchView(React);
   const [combined, ordinary] = parsePatch('diff --cc a\n@@@ -1 -1 +1 @@@\n++merged\ndiff --git a/b b/b\n@@ -1 +1 @@\n-old\n+new');
@@ -154,7 +164,7 @@ test('inline changes coexist with active search matches and whitespace markers',
   assert.equal(markup.replace(/<[^>]+>/g, ''), line.text);
 });
 
-test('hunk navigation reveals later rows, focuses headings, and selects the hunk to copy', () => {
+test('the initial target and hunk navigation reveal later rows without interfering with each other', () => {
   const combined = '@@@ -2 -3 +4 @@@ merged';
   const rawSection = ['@@ -1,302 +1,302 @@ first', ...Array(302).fill(' context'),
     '@@ -421 +459 @@ function review()', '-before', '+after', combined].join('\n');
@@ -169,14 +179,21 @@ test('hunk navigation reveals later rows, focuses headings, and selects the hunk
     }
   }
 
-  for (const sideBySide of [false, true]) {
+  for (const { sideBySide, targetLineIndex } of [
+    { sideBySide: false, targetLineIndex: -1 },
+    { sideBySide: true, targetLineIndex: -1 },
+    { sideBySide: false, targetLineIndex: 305 },
+    { sideBySide: true, targetLineIndex: 305 },
+  ]) {
     const focus = [];
+    const scrolls = [];
     const focusRow = { current: null };
+    const pendingTarget = { current: targetLineIndex >= 0 };
     let limit, selection, refs, rendered, afterRender;
     const container = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }), querySelector(selector) {
       const index = Number(selector.match(/\d+/)[0]);
       if (!find(rendered, (node) => node.props['data-patch-row'] === index)) return null;
-      return { scrollIntoView() {}, getBoundingClientRect: () => ({ top: 2 }), focus: () => focus.push(index) };
+      return { scrollIntoView: ({ block }) => scrolls.push([index, block]), getBoundingClientRect: () => ({ top: 2 }), focus: () => focus.push(index) };
     } };
     const hooks = {
       useState: (initial) => initial === null
@@ -189,8 +206,8 @@ test('hunk navigation reveals later rows, focuses headings, and selects the hunk
     };
     const { PatchLines } = loadPatchView(hooks);
     function render() {
-      refs = [{ current: container }, focusRow];
-      rendered = PatchLines({ section, rawSection, sideBySide, wrap: false, changedOnly: false, matches: [], activeMatchId: null, showWhitespace: false });
+      refs = [{ current: container }, focusRow, pendingTarget];
+      rendered = PatchLines({ section, rawSection, sideBySide, wrap: false, changedOnly: false, matches: [], activeMatchId: null, showWhitespace: false, targetLineIndex });
       afterRender();
       return find(rendered, (node) => node.type === 'select');
     }
@@ -200,13 +217,21 @@ test('hunk navigation reveals later rows, focuses headings, and selects the hunk
       '1. 旧 1行 / 新 1行 · first', '2. 旧 421行 / 新 459行 · function review()', combined,
     ]);
     assert.equal(find(rendered, (node) => node.props['data-patch-row'] === 303), undefined);
+    if (targetLineIndex >= 0) {
+      assert.equal(limit, section.lines.length);
+      select = render();
+      assert.equal(find(rendered, (node) => node.props['aria-current'] === 'true').props['data-patch-row'], targetLineIndex);
+      assert.deepEqual(scrolls, [[305, 'center']]);
+      assert.deepEqual(focus, []);
+    }
     select.props.onChange({ target: { value: '303' } });
     select = render();
-    assert.equal(limit, 600);
+    assert.equal(limit, targetLineIndex >= 0 ? section.lines.length : 600);
     assert.deepEqual(focus, [303]);
     assert.equal(find(rendered, (node) => node.props.label === 'ハンク 2 をコピー').props.value,
       '差分\n@@ -421 +459 @@ function review()\n-before\n+after\n');
     select.props.onChange({ target: { value: '0' } });
     assert.deepEqual(focus, [303, 0]);
+    assert.deepEqual(scrolls.slice(-2), [[303, 'nearest'], [0, 'nearest']]);
   }
 });

@@ -140,9 +140,11 @@ function kindLabel(kind: boolean | null) {
 
 export default function BranchHistoryExplorer({
   project,
+  projectSelectedRowId,
   onSelect,
 }: {
   project: ProjectResponse;
+  projectSelectedRowId: string | null;
   onSelect: (event: ProjectEvent, branchRowId?: string) => void;
 }) {
   const rows = project.branch_rows ?? [];
@@ -185,6 +187,14 @@ export default function BranchHistoryExplorer({
     });
   }, [rows]);
   const selectedRow = rows.find((row) => row.id === selectedRowId) ?? null;
+  const projectSelectedRow = rowOptions.find((row) => row.id === projectSelectedRowId);
+  function selectRow(id: string | null) {
+    if (id === selectedRowId) return;
+    setSelectedRowId(id);
+    setCompareBase(null);
+    setCompareTarget(null);
+  }
+
   const selectedCommits = useMemo(
     () => selectedRow ? resolveBranchCommits(project, selectedRow) : [],
     [project, selectedRow],
@@ -323,17 +333,16 @@ export default function BranchHistoryExplorer({
           </div>
 
           <div className="branch-history-explorer-selector">
-            <label>
-              <span>対象ブランチ</span>
-              <select aria-label="履歴を調べるブランチ" value={selectedRowId ?? ""} onChange={(event) => {
-                setSelectedRowId(event.target.value || null);
-                setCompareBase(null);
-                setCompareTarget(null);
-              }}>
-                <option value="">ブランチを選択</option>
-                {rowOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-              </select>
-            </label>
+            <div>
+              {projectSelectedRow && <button className="table-action" type="button" title={projectSelectedRow.label} onClick={() => selectRow(projectSelectedRow.id)}>選択中のブランチの履歴を表示</button>}
+              <label>
+                <span>対象ブランチ</span>
+                <select aria-label="履歴を調べるブランチ" value={selectedRowId ?? ""} onChange={(event) => selectRow(event.target.value === "" ? null : event.target.value)}>
+                  <option value="">ブランチを選択</option>
+                  {rowOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+            </div>
             {selectedRow && <div className="branch-history-explorer-tip" aria-label="選択中ブランチの先端">
               <span>先端</span>
               {selectedTips.length ? selectedTips.map(({ hash, metadata }) => <code key={hash} title={metadata?.subject ?? undefined}>{shortHash(hash)}{metadata ? ` · ${metadata.subject || "件名未取得"}` : " · メタデータ未取得"}</code>) : <span>未取得</span>}

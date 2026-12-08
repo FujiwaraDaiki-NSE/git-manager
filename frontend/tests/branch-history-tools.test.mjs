@@ -155,20 +155,41 @@ function renderHistoryExplorer(rows) {
   const exports = {};
   runInNewContext(outputText, { exports, require: (id) => Object.hasOwn(modules, id) ? modules[id] : require(id) });
   const project = { id: "project", main_path: "/repo", branch_rows: rows, branch_commits: [], events: [] };
+  let projectSelectedRowId = null;
   function render() {
     cursor = 0;
-    return exports.default({ project, onSelect() {} });
+    return exports.default({ project, projectSelectedRowId, onSelect() {} });
   }
-  function select(tree, label) {
-    if (Array.isArray(tree)) return tree.map((child) => select(child, label)).find(Boolean);
-    if (tree?.type === "select" && tree.props["aria-label"] === label) return tree;
-    if (tree?.props) return select(tree.props.children, label);
+  function find(tree, matches) {
+    if (Array.isArray(tree)) return tree.map((child) => find(child, matches)).find(Boolean);
+    if (tree?.props && matches(tree)) return tree;
+    if (tree?.props) return find(tree.props.children, matches);
   }
   return {
     markup: () => renderToStaticMarkup(render()),
-    choose: (label, value) => select(render(), label).props.onChange({ target: { value } }),
+    choose: (label, value) => find(render(), (node) => node.type === "select" && node.props["aria-label"] === label).props.onChange({ target: { value } }),
+    click: (label) => find(render(), (node) => node.type === "button" && node.props.children === label).props.onClick(),
+    selectProjectRow: (id) => { projectSelectedRowId = id; },
   };
 }
+
+test("project branch history shortcut requires the exact row and preserves manual selection until clicked", () => {
+  const history = renderHistoryExplorer([
+    historyRow("local:feature", "feature", commits[0], {}),
+    historyRow("remote:origin/feature", "feature", commits[1], { remote_ref: "origin/feature" }),
+  ]);
+  const shortcut = "選択中のブランチの履歴を表示";
+  assert.ok(!history.markup().includes(shortcut));
+  history.choose("履歴を調べるブランチ", "local:feature");
+  history.selectProjectRow("feature");
+  assert.ok(!history.markup().includes(shortcut));
+  history.selectProjectRow("remote:origin/feature");
+  assert.ok(history.markup().includes(shortcut));
+  assert.match(history.markup(), /value="local:feature" selected=""/);
+  history.click(shortcut);
+  assert.match(history.markup(), /value="remote:origin\/feature" selected=""/);
+  assert.match(history.markup(), /aria-label="選択中ブランチの先端"><span>先端<\/span><code[^>]*>def456/);
+});
 
 function historyRow(id, name, tip, details) {
   return {

@@ -287,7 +287,7 @@ function BlameIntroduction({ path, target, onClose }: { path: string; target: In
       ? <p role="status">{diff.complete ? "比較結果に対象パスの差分がありません。" : "差分の一部が省略されたため、取得範囲に対象パスの差分が見つかりません。"}</p>
       : <>
         {!diff.complete && <p className="blame-note" role="status">対象ファイルの差分は途中まで取得されています。</p>}
-        <PatchView patch={diff.patch} patchComplete={diff.complete} />
+        <PatchView patch={diff.patch} patchComplete={diff.complete} targetNewLine={line.original_line} />
       </>)}
   </dialog>;
 }

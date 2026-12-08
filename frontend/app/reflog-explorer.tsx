@@ -54,7 +54,13 @@ type ReflogInventory = {
   records: ReflogRecord[];
   truncated: boolean;
   available: boolean;
+  unavailable_reason: "ref_missing" | "reflog_missing" | null;
   command?: string;
+};
+
+const reflogUnavailableMessages = {
+  ref_missing: "この参照は存在しません。",
+  reflog_missing: "参照はありますが移動履歴は保存されていません。",
 };
 
 type LoadState = "idle" | "loading" | "ready" | "error";
@@ -300,7 +306,9 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
       if (!response.ok) throw new Error(await responseError(response));
       const value = await response.json() as ReflogInventory;
       const validResponse = value.ref === ref
-        && typeof value.available === "boolean"
+        && (value.available === true
+          ? value.unavailable_reason === null
+          : value.available === false && (value.unavailable_reason === "ref_missing" || value.unavailable_reason === "reflog_missing"))
         && typeof value.truncated === "boolean"
         && Array.isArray(value.records);
       if (controller.signal.aborted) return;
@@ -538,7 +546,7 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
               </details>
             )}
             {showRecords && (inventory.records.length === 0 ? (
-              <p className="reflog-explorer-empty" role="status">{inventory.available ? "保存された移動記録は0件です。" : "この参照の移動履歴は保存されていません（参照が存在しない場合もあります）。"}</p>
+              <p className="reflog-explorer-empty" role="status">{inventory.unavailable_reason === null ? "保存された移動記録は0件です。" : reflogUnavailableMessages[inventory.unavailable_reason]}</p>
             ) : visible.length === 0 ? (
               <p className="reflog-explorer-empty" role="status">取得済みの reflog に一致する履歴はありません。</p>
             ) : view === "table" ? (
