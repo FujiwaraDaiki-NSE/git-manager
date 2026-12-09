@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import {
   COMMON_ANCESTOR_MARKER,
@@ -625,6 +625,7 @@ export function GraphView({
   const [searchResults, setSearchResults] = useState<"sha" | "subject" | null>(null);
   const [previousHash, setPreviousHash] = useState<string | null>(null);
   const [ancestryStart, setAncestryStart] = useState<Pick<GraphRow, "hash" | "short"> | null>(null);
+  const headUnavailableId = useId();
   const shaPrefix = shaQuery.trim().toLowerCase();
   const shaMatches = shaPrefix ? rows.filter((row) => row.hash.startsWith(shaPrefix)) : [];
   const subjectTerm = subjectQuery.trim().toLowerCase();
@@ -705,7 +706,8 @@ export function GraphView({
     document.getElementById(rowId(next))?.focus();
   };
   const classes = ["graph-view", className].filter(Boolean).join(" ");
-  const headIndex = virtualNode ? rows.findIndex((row) => row.is_head) : -1;
+  const headIndex = rows.findIndex((row) => row.is_head);
+  const headRow = headIndex === -1 ? undefined : rows[headIndex];
   const children = selectedRow ? rows.filter((row) => row.parents.includes(selectedRow.hash)) : [];
 
   const graphRows = (
@@ -756,9 +758,23 @@ export function GraphView({
           <input type="checkbox" checked={showFirstParent} onChange={(event) => setShowFirstParent(event.target.checked)} />
           HEADの第1親履歴
         </label>
-        {history && <span role="status">{history.hashes.size === 0
-          ? "取得範囲にHEADがありません"
-          : `${history.hashes.size}件${history.endsOutside ? "（取得範囲の端）" : ""}`}</span>}
+        {onSelect && (
+          <button
+            className="copy"
+            type="button"
+            disabled={!headRow}
+            aria-describedby={headRow ? undefined : headUnavailableId}
+            onClick={() => {
+              if (headRow) jumpToRow(headRow);
+            }}
+          >
+            HEADへ移動
+          </button>
+        )}
+        {history && headRow && <span role="status">{`${history.hashes.size}件${history.endsOutside ? "（取得範囲の端）" : ""}`}</span>}
+        {!headRow && (onSelect || history) && (
+          <span id={headUnavailableId} role="status">取得範囲にHEADがありません</span>
+        )}
       </div>
       {onSelect && (
         <>

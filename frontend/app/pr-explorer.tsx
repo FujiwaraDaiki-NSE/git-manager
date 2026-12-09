@@ -726,31 +726,41 @@ function PullRequestCard({ record, onOpenCommit, comparison }: { record: PullReq
   );
 }
 
-function PullRequestTimeline({ records, sort, onOpenCommit, comparison }: {
+function PullRequestTimeline({ records, filteredRecords, sort, onOpenCommit, comparison }: {
   records: PullRequestRecord[];
+  filteredRecords: PullRequestRecord[];
   sort: PrSort;
   onOpenCommit: OpenCommit;
   comparison: PullRequestComparison;
 }) {
-  const groups = new Map<string | null, PullRequestRecord[]>();
+  const groups = new Map<string | null, { records: PullRequestRecord[]; total: number }>();
   for (const record of records) {
     const date = sort === "number" ? null : localCalendarDate(record.merged_at);
     const group = groups.get(date);
-    if (group === undefined) groups.set(date, [record]);
-    else group.push(record);
+    if (group === undefined) groups.set(date, { records: [record], total: 1 });
+    else {
+      group.records.push(record);
+      group.total += 1;
+    }
+  }
+  if (sort !== "number") {
+    for (const record of filteredRecords.slice(records.length)) {
+      const group = groups.get(localCalendarDate(record.merged_at));
+      if (group !== undefined) group.total += 1;
+    }
   }
 
   return <div>
-    {[...groups].map(([date, group]) => (
+    {[...groups].map(([date, { records: dayRecords, total }]) => (
       <div key={date === null ? "undated" : date}>
         {sort !== "number" && (
           <h5 className="pr-explorer-day-heading">
             {date === null ? "マージ日未取得" : <time dateTime={date}>{date}</time>}
-            <span>{group.length}件</span>
+            <span>{dayRecords.length < total ? `${total}件中${dayRecords.length}件を表示` : `${total}件`}</span>
           </h5>
         )}
         <ol className="pr-explorer-timeline">
-          {group.map((record) => <PullRequestCard key={record.url} record={record} onOpenCommit={onOpenCommit} comparison={comparison} />)}
+          {dayRecords.map((record) => <PullRequestCard key={record.url} record={record} onOpenCommit={onOpenCommit} comparison={comparison} />)}
         </ol>
       </div>
     ))}
@@ -987,7 +997,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
         <>
           {view === "table"
             ? <PullRequestTable records={visibleRecords} onOpenCommit={openCommit} comparison={comparison} />
-            : <PullRequestTimeline records={visibleRecords} sort={sort} onOpenCommit={openCommit} comparison={comparison} />}
+            : <PullRequestTimeline records={visibleRecords} filteredRecords={model.filtered} sort={sort} onOpenCommit={openCommit} comparison={comparison} />}
           {visibleRecords.length < model.filtered.length && (
             <button className="pr-explorer-export" type="button" onClick={showNextPage}>次の50件を表示</button>
           )}

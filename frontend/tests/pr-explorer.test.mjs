@@ -410,9 +410,9 @@ test("照会中のオープンPRとマージ済みPRは進行中の表示を使�
   assert.doesNotMatch(unavailable, /GitHubに照会中/);
 });
 
-test("オープンPRを番号・題名・作成元で絞り込み、検索を空にすると全件に戻る", () => {
+test("オープンPRを番号・題名・作成元・完全一致のURLで絞り込み、検索を空にすると全件に戻る", () => {
   const pulls = [
-    { number: 12, title: "Fix timeout", headRepository: "alice/tool", headRefName: "shared" },
+    { number: 12, url: "https://github.com/example/tool/pull/12", title: "Fix timeout", headRepository: "alice/tool", headRefName: "shared" },
     { number: 34, title: "設定を追加", headRepository: "bob/tool", headRefName: "shared" },
     { number: 56, title: "README", headRepository: null, headRefName: "docs" },
   ];
@@ -424,6 +424,9 @@ test("オープンPRを番号・題名・作成元で絞り込み、検索を空
   assert.deepEqual(find("alice"), [12]);
   assert.deepEqual(find("shared"), [12, 34]);
   assert.deepEqual(find("docs"), [56]);
+  assert.deepEqual(find(pulls[0].url), [12]);
+  assert.deepEqual(find("https://github.com/other/tool/pull/12"), []);
+  assert.deepEqual(find("https://github.com/example/tool/pull/1"), []);
   assert.deepEqual(find("absent"), []);
   assert.deepEqual(find(""), [12, 34, 56]);
 });
@@ -489,7 +492,8 @@ test("マージ済みPRの表示を50件ずつ増やし、初期表示外のPR�
     const number = 101 - index;
     return { number, url: `https://github.com/example/repo/pull/${number}`,
       title: `変更 ${number}`, source: "topic", target: "main",
-      commit_hash: null, head_hash: null, merged_at: "2026-12-06T00:00:00Z" };
+      commit_hash: null, head_hash: null,
+      merged_at: index < 20 ? "2026-12-07T00:00:00Z" : "2026-12-06T00:00:00Z" };
   });
   const project = { main_path: "/repo", observed_at: 0, github: { status: "available" },
     branch_rows: [{ pull_requests: records }] };
@@ -512,23 +516,31 @@ test("マージ済みPRの表示を50件ずつ増やし、初期表示外のPR�
   const initial = renderToStaticMarkup(history);
   assert.equal([...initial.matchAll(/class="pr-explorer-card"/g)].length, 50);
   assert.match(initial, /該当101件中50件を表示/);
+  assert.match(initial, /<\/time><span>20件<\/span><\/h5>/);
+  assert.match(initial, /<\/time><span>81件中30件を表示<\/span><\/h5>/);
   assert.doesNotMatch(initial, /PR #51 /);
   nextPage(render()).props.onClick();
-  assert.match(renderToStaticMarkup(render()), /該当101件中100件を表示/);
+  const secondPage = renderToStaticMarkup(render());
+  assert.match(secondPage, /該当101件中100件を表示/);
+  assert.match(secondPage, /<\/time><span>81件中80件を表示<\/span><\/h5>/);
   nextPage(render()).props.onClick();
-  assert.match(renderToStaticMarkup(render()), /該当101件中101件を表示/);
+  const allPages = renderToStaticMarkup(render());
+  assert.match(allPages, /該当101件中101件を表示/);
+  assert.match(allPages, /<\/time><span>81件<\/span><\/h5>/);
   assert.equal(nextPage(render()), undefined);
 
   const search = () => input(render(), "マージ済みPRを検索（提出側・取り込み側SHAに対応）");
   change(search(), "#51");
-  assert.match(renderToStaticMarkup(render()), /該当1件中1件を表示.*PR #51 /);
+  const searched = renderToStaticMarkup(render());
+  assert.match(searched, /該当1件中1件を表示.*PR #51 /);
+  assert.match(searched, /<\/time><span>1件<\/span><\/h5>/);
   change(search(), "");
   assert.match(renderToStaticMarkup(render()), /該当101件中50件を表示/);
 
-  change(input(render(), "マージ日の開始日"), "2026-12-07");
+  change(input(render(), "マージ日の開始日"), "2026-12-08");
   change(input(render(), "マージ日の終了日"), "2026-12-01");
   const invalid = renderToStaticMarkup(render());
-  assert.match(invalid, /value="2026-12-07".*value="2026-12-01".*role="alert">期間を適用できません/);
+  assert.match(invalid, /value="2026-12-08".*value="2026-12-01".*role="alert">期間を適用できません/);
   assert.doesNotMatch(invalid, /件を表示|件の記録|件をコピー対象|class="pr-explorer-empty"|class="pr-explorer-card"|次の50件を表示/);
   change(input(render(), "マージ日の終了日"), "2026-12-08");
   const empty = renderToStaticMarkup(render());

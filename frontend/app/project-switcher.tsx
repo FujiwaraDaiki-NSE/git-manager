@@ -186,6 +186,17 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
   const worktreeMatches = useMemo(() => showResults ? findProjectSwitcherWorktrees(orderedProjects, repos, filters, homeQuery) : [], [showResults, orderedProjects, repos, filters, homeQuery]);
   const reportMatches = useMemo(() => showResults ? findProjectSwitcherAgentReports(orderedProjects, repos, filters, homeQuery) : [], [showResults, orderedProjects, repos, filters, homeQuery]);
 
+  const previousProject = useMemo(() => {
+    if (!showResults || currentPath === null) return null;
+    for (const path of recentPaths) {
+      if (path === currentPath) continue;
+      const project = projects.find((project) => project.main_path === path);
+      if (project !== undefined) return { path, name: project.name };
+    }
+    return null;
+  }, [showResults, currentPath, recentPaths, projects]);
+
+  const projectHref = (path: string) => `/project?path=${encodeURIComponent(path)}&tab=flow&range=7d${homeQuery ? `&home=${encodeURIComponent(homeQuery)}` : ""}`;
   const focusFirstResult = (kind: "project" | "worktree" | "report") => {
     dialog.current?.querySelector<HTMLAnchorElement>(`[data-project-switch-result="${kind}"]`)?.focus();
   };
@@ -283,8 +294,11 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
           {loading && <span aria-hidden="true">更新中</span>}
         </>}
       </div>
+      {previousProject !== null && <Link prefetch={false} href={projectHref(previousProject.path)} onClick={(event) => handleResultClick(event, previousProject.path)}>
+        <strong>最後に見た別のプロジェクト：{previousProject.name} に戻る</strong><span aria-hidden="true">→</span>
+      </Link>}
       {showResults && <div className="project-switch-results">
-        {matches.map((project) => project.main_path === null ? <div className="project-switch-unavailable" key={project.id} aria-disabled="true">{project.name}<span>作業パス未取得</span></div> : <Link prefetch={false} href={`/project?path=${encodeURIComponent(project.main_path)}&tab=flow&range=7d${homeQuery ? `&home=${encodeURIComponent(homeQuery)}` : ""}`} key={project.id} data-project-switch-result="project" aria-current={project.main_path === currentPath ? "page" : undefined} onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}><span><strong>{project.name}</strong><code>{project.main_path}</code></span><span>{project.main_path === currentPath ? "表示中" : "→"}</span></Link>)}
+        {matches.map((project) => project.main_path === null ? <div className="project-switch-unavailable" key={project.id} aria-disabled="true">{project.name}<span>作業パス未取得</span></div> : <Link prefetch={false} href={projectHref(project.main_path)} key={project.id} data-project-switch-result="project" aria-current={project.main_path === currentPath ? "page" : undefined} onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}><span><strong>{project.name}</strong><code>{project.main_path}</code></span><span>{project.main_path === currentPath ? "表示中" : "→"}</span></Link>)}
         {worktreeMatches.map(({ project, path, branch, matchedEntries, matchedHead, href, statusHref }) => (
           <div key={path} className="project-switch-worktree">
             <Link prefetch={false} href={href} className="project-switch-worktree-main" data-project-switch-result="worktree" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>

@@ -786,8 +786,11 @@ export default function RepoDetail({
       controller.signal,
     )
       .then((value) => {
-          if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
         setGraph(value);
+        setSelection((current) =>
+          current !== null && value.rows.some((row) => row.hash === current.hash) ? current : null,
+        );
         setGraphState("ready");
       })
       .catch((reason: unknown) => {

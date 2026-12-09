@@ -201,7 +201,7 @@ test("graph pins the selected endpoint and compares the first two parents in the
   assert.match(renderToStaticMarkup(render(merge.hash, [merge, baseRow], null)), /リポジトリのパス未取得/);
 });
 
-test("graph navigates to each loaded child, including a merge's second-parent link", (t) => {
+test("graph navigates to loaded children and HEAD, and explains when HEAD is outside the loaded rows", (t) => {
   const graphView = componentHarness("graph-view.tsx", { "./branch-relation.mjs": branchRelation });
   const row = (hash, short, subject, parents) => ({
     hash, short, subject, parents, refs: [], lane: 0,
@@ -209,7 +209,7 @@ test("graph navigates to each loaded child, including a merge's second-parent li
   });
   const parent = row("parent-full", "parent", "Root commit", []);
   const first = row("first-full", "first", "Change on first branch", [parent.hash]);
-  const merge = row("merge-full", "merge", "Merge another branch", ["outside", parent.hash]);
+  const merge = { ...row("merge-full", "merge", "Merge another branch", ["outside", parent.hash]), is_head: true };
   const unrelated = row("other-full", "other", "Unrelated commit", ["outside"]);
   const rows = [first, merge, unrelated, parent];
   const selected = [];
@@ -223,7 +223,7 @@ test("graph navigates to each loaded child, including a merge's second-parent li
     else delete globalThis.document;
   });
 
-  const render = (selectedHash) => graphView({ rows, maxLane: 0, selectedHash, onSelect: (selection) => selected.push(selection) });
+  const render = (selectedHash, visible = rows) => graphView({ rows: visible, maxLane: 0, selectedHash, onSelect: (selection) => selected.push(selection) });
   const childGroup = (hash) => findNode(render(hash), (node) => node.props["aria-label"] === "子コミットへ移動");
   const buttons = React.Children.toArray(childGroup(parent.hash).props.children);
   assert.deepEqual(buttons.map((button) => button.props.children.join("")), [
@@ -243,6 +243,21 @@ test("graph navigates to each loaded child, including a merge's second-parent li
   rowElement(merge).props.onKeyDown({ key: "Enter", preventDefault() {} });
   rowElement(merge).props.onKeyDown({ key: " ", preventDefault() {} });
   assert.deepEqual(selected.slice(2), [true, false, false].map((fromArrow) => ({ hash: merge.hash, fromArrow })));
+
+  const button = (tree, label) => findNode(tree, (node) => node.type === "button" && node.props.children === label);
+  const jump = button(render(parent.hash), "HEADへ移動");
+  assert.equal(jump.props.disabled, false);
+  jump.props.onClick();
+  assert.deepEqual(selected.at(-1), { hash: merge.hash, fromArrow: false });
+  assert.equal(focused.at(-1), `graph-row-${merge.hash}`);
+  button(render(merge.hash), "直前の選択へ戻る").props.onClick();
+  assert.deepEqual(selected.at(-1), { hash: parent.hash, fromArrow: false });
+
+  const withoutHead = render(parent.hash, [first, parent]);
+  const disabledJump = button(withoutHead, "HEADへ移動");
+  assert.equal(disabledJump.props.disabled, true);
+  const reason = findNode(withoutHead, (node) => node.props.id === disabledJump.props["aria-describedby"]);
+  assert.equal(reason.props.children, "取得範囲にHEADがありません");
 });
 
 test("graph jumps to a unique SHA prefix and waits for a choice on multiple matches", (t) => {

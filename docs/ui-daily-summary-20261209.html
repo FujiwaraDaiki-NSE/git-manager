@@ -1,0 +1,33 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-09</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>タブ間の保存状態同期、判断待ちの連続確認、PR共通ファイル・worktree重なりの高速化、キーボード操作の修正（2026-12-09）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×2 + 5×9 + 2×2 + 1×13 + 1×4) = 106 → <strong>100点</strong>（上限）。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時の確認: <code>/api/project</code> git-manager 0.11秒、再作成直後のgit-manager 0.17秒・thinkplatform 3.3秒。</p>
+
+<h2>高速化（+5 × 2）</h2>
+<table><tr><th>改善</th><th>実測（本番・同条件）</th></tr>
+<tr><td>worktree間の変更パス重なり：各worktreeの <code>git status</code> を4並列で読む（集計順は不変）</td><td>thinkplatform 195 worktree、同一コンテナで交互5回：中央値 1.85 → 0.48 秒、JSONは完全一致</td></tr>
+<tr><td>2本のオープンPRの共通ファイル：一覧は <code>compare-files</code>、パッチはファイルを開いたときに取得</td><td>thinkplatform #1514 × #1570：中央値 94 → 53 ms、263 KB → 4.9 KB</td></tr></table>
+
+<h2>機能追加（+5 × 9）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>worktree台帳の並び順「agent最終報告が新しい順」</td><td>design_db 81行：日時付き24行が降順、未取得は末尾、URLから復元</td></tr>
+<tr><td>アクティビティの日付「今日」</td><td>開始日・終了日に 2026-12-09、検索語を維持</td></tr>
+<tr><td>保存済み表示条件の「現在の条件で更新」</td><td>並び順 name に置換、再読込後に適用で復元、入力中の名前は保持</td></tr>
+<tr><td>agentタイムライン「確認済みにして次へ」</td><td>design_db：1件だけ確認済みになり次の報告へフォーカス（確認後に元へ戻した）</td></tr>
+<tr><td>Git詳細「表示中のステージ対象をすべて選択」</td><td>git-manager <code>.tsx</code> 絞り込み：5件、dry-run と一致</td></tr>
+<tr><td>worktree台帳「ブランチ名をコピー」</td><td>design_db：名前付き77件に表示、detached 4件は非表示</td></tr>
+<tr><td>オープンPRをURLで検索</td><td>design_db：12 → 1件（#646）、他リポジトリの同番号URLは0件</td></tr>
+<tr><td>コミットグラフ「HEADへ移動」</td><td>git-manager：HEAD 9a1faf5 の行が選択されフォーカス</td></tr>
+<tr><td>Ctrl K「最後に見た別のプロジェクト：… に戻る」</td><td>design_db → git-manager → 戻る → 次は git-manager が戻り先</td></tr></table>
+
+<h2>リッチ化（+2 × 2）</h2>
+<ul><li>ホームカードのagent報告「次の10件を表示」「上位3件に戻す」（3 → 13件、追加通信なし、キーボードでは新しい先頭へフォーカス）</li><li>オープンPR「絞り込みをすべて解除」（27 → 120件、「古い順」を維持）</li></ul>
+
+<h2>バグ修正（+1 × 13）</h2>
+<ul><li>ホームの保存表示条件が別タブの保存で消える</li><li>Ctrl K の最近見たものが別タブの訪問で消える</li><li>台帳の「絞り込みを解除」をキーボードで押すとフォーカス喪失</li><li>アクティビティの「条件をすべて解除」が戻る1回で戻らない</li><li>Git詳細のフォーカス循環で「ステージと状態記号の見方」に届かない</li><li>「2本のオープンPRの共通ファイル」を畳むと選択と結果が消える</li><li>お気に入りのみで星を外すとフォーカス喪失（2 → 1 → 0件で確認）</li><li>タイムライン検索の最後の1文字を消すと絞り込み欄が閉じる</li><li>消えた拡張子の選択が「すべて」に見えて0件（「.tmpx（現在0件）」）</li><li>さらに表示後の <code>--all</code> 切替でグラフ要求が2本（→ limit=200 の1本）</li><li>幅900px以下でTab順がタイムラインを飛び越す</li><li>マージ済みPRの日別件数が追加表示の途中で過少（「27件中24件を表示」→「27件」）</li><li><code>--all</code> を外すと消えたコミットの詳細が残る（e785f0f は解除、HEADは保持）</li></ul>
+
+<h2>文言（+1 × 4）</h2>
+<ul><li>「ローカルブランチ N件」（design_db 393 = branch_counts.local）</li><li>HEAD比較「表示中の異なるHEAD N件・複数worktreeで共有 M組」</li><li>「整理対象のworktree登録（prunable）」</li><li>ホームの並び順「最近の活動順」と説明</li></ul>
+
+<h2>確認</h2>
+<p>frontend 752件・backend 503件（7 skip）のテスト、tsc、Claude 組み込みブラウザでの本番画面（http://localhost:4412）確認。Codex レビュー3回。採用した指摘: 追加表示後のフォーカス、モバイル初回描画の順序、保存名の入力保持、Ctrl K の戻りリンクを結果一覧の外へ出して文言を修正。不採用: 複数タブがミリ秒単位で同時に書き込む競合、容量超過時の一時履歴、backend/uv.lock（ユーザーの未追跡ファイル）、ファイル→ディレクトリ置換時の一括ステージ、ブレークポイントをまたぐリサイズ時のモーダル。</p>

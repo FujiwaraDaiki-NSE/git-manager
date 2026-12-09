@@ -47,14 +47,14 @@ function loadSwitcher({ react, projects, projectsError, window }) {
   return exports.default;
 }
 
-function renderSwitcher({ open, query, projects, projectsError }) {
+function renderSwitcher({ open, query, projects, projectsError, currentPath = null, recentPaths = [] }) {
   const React = require('react');
-  const initialState = [open, query];
+  const initialState = [open, query, new Set(), false, recentPaths];
   const Switcher = loadSwitcher({
     projects, projectsError,
     react: { ...React, useState: (initial) => React.useState(initialState.length > 0 ? initialState.shift() : initial) },
   });
-  return renderToStaticMarkup(React.createElement(Switcher, { currentPath: null, homeQuery: null }));
+  return renderToStaticMarkup(React.createElement(Switcher, { currentPath, homeQuery: null }));
 }
 
 test('a failed project refresh keeps matches and retry visible when projects are already available', () => {
@@ -77,6 +77,24 @@ test('a closed switcher skips search even when the previous query and projects a
   }];
   const closed = renderSwitcher({ open: false, query: 'Alpha', projects, projectsError: null });
   assert.doesNotMatch(closed, /project-switch-results|data-project-switch-result/);
+});
+
+test('the switcher offers the first available visit other than the current project', () => {
+  const render = (currentPath, recentPaths) => renderSwitcher({
+    open: true, query: '', projectsError: null, currentPath, recentPaths,
+    projects: [
+      { id: 'older', name: 'Alpha', main_path: '/older' },
+      { id: 'current', name: 'git-manager', main_path: '/git-manager' },
+      { id: 'previous', name: 'design_db', main_path: '/design_db' },
+    ],
+  });
+  const history = ['/git-manager', '/removed', '/design_db', '/older'];
+  const markup = render('/git-manager', history);
+  assert.match(markup, /<a href="\/project\?path=%2Fdesign_db&amp;tab=flow&amp;range=7d"><strong>最後に見た別のプロジェクト：design_db に戻る<\/strong><span aria-hidden="true">→<\/span><\/a><div class="project-switch-results">/);
+  assert.equal((markup.match(/最後に見た別のプロジェクト：/g) ?? []).length, 1);
+  assert.match(render('/design_db', recordRecentProjectPath(history, '/design_db')), /最後に見た別のプロジェクト：git-manager に戻る/);
+  assert.doesNotMatch(render(null, history), /最後に見た別のプロジェクト：/);
+  assert.doesNotMatch(render('/git-manager', ['/git-manager', '/removed']), /最後に見た別のプロジェクト：/);
 });
 
 test('recent paths distinguish absent from corrupt storage and keep exact unique visit order',()=>{

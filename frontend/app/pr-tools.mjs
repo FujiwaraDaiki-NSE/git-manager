@@ -404,7 +404,8 @@ export function filterOpenPullRequests(pulls, { query, target, excludeDraft, rev
   if ([query, target, excludeDraft, review, ci, source, reviewer, withoutReviewRequests].some((option) => option === undefined)) {
     throw new TypeError("query, target, excludeDraft, review, ci, source, reviewer, and withoutReviewRequests must be provided explicitly");
   }
-  const term = query.trim().toLowerCase();
+  const trimmedQuery = query.trim();
+  const term = trimmedQuery.toLowerCase();
   const reviewerTerm = reviewer.trim().toLowerCase();
   return pulls.filter((pr) => {
     if (target !== "" && pr.baseRefName !== target) return false;
@@ -416,7 +417,8 @@ export function filterOpenPullRequests(pulls, { query, target, excludeDraft, rev
     if (reviewerTerm !== "" && !pr.reviewRequests?.reviewers.some((name) => name.toLowerCase().includes(reviewerTerm))) return false;
     if (term === "") return true;
     const sourceRef = openPullRequestSource(pr);
-    return `#${pr.number}`.includes(term)
+    return pr.url === trimmedQuery
+      || `#${pr.number}`.includes(term)
       || pr.title.toLowerCase().includes(term)
       || pr.headRefName.toLowerCase().includes(term)
       || (sourceRef !== null && sourceRef.toLowerCase().includes(term));

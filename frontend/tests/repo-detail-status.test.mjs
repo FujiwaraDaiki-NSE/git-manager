@@ -149,3 +149,36 @@ test("changing --all after loading more requests the graph once at 200 rows", as
   render();
   assert.deepEqual(requests.slice(2), [["true", "200"]]);
 });
+
+test("refreshing the graph clears the selected commit only when it is missing from the response", async () => {
+  const head = { hash: "head", is_head: true };
+  const side = { hash: "side", is_head: false };
+  const renderDetail = interactiveRender("default", async (request) => {
+    const url = new URL(request, "http://gitdash.test");
+    const rows = url.searchParams.get("all") === "true" ? [side, head] : [head];
+    return { ok: true, json: async () => ({ rows, branch_heads: [], truncated: false }) };
+  });
+  const repo = { path: "/linked", common_dir: "/main" };
+  const render = () => renderDetail({ repo, activeTab: "graph" });
+  const toggleAll = async (checked) => {
+    findElement(render(), (node) => node.props.type === "checkbox").props.onChange({ target: { checked } });
+    render();
+    await setImmediate();
+  };
+  const graph = () => findElement(render(), (node) => node.props.selectedHash !== undefined);
+  const commitPane = () => findElement(render(), (node) => node.type.name === "CommitPane");
+
+  await toggleAll(true);
+  graph().props.onSelect({ hash: side.hash, fromArrow: false });
+  assert.equal(commitPane().props.hash, side.hash);
+  await toggleAll(false);
+  assert.equal(graph().props.selectedHash, null);
+  assert.equal(commitPane(), undefined);
+
+  await toggleAll(true);
+  graph().props.onSelect({ hash: head.hash, fromArrow: true });
+  await toggleAll(false);
+  assert.equal(graph().props.selectedHash, head.hash);
+  assert.equal(commitPane().props.hash, head.hash);
+  assert.equal(commitPane().props.fromArrow, true);
+});
