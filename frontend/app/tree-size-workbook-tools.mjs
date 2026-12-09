@@ -1,5 +1,11 @@
 /** @typedef {{path:string, mode:string, type:string, hash:string, size:number|null}} Entry */
-/** @typedef {{path:string, kind:"追加"|"削除"|"変更", before:Entry|null, after:Entry|null, delta:number|null}} Change */
+/** @typedef {{path:string, kind:"追加"|"削除"|"変更"|"判定不能", before:Entry|null, after:Entry|null, delta:number|null}} Change */
+
+/** @param {unknown} error @param {boolean} hasBaseline */
+export function workbookBaselineError(error, hasBaseline) {
+  const reason = error instanceof Error ? error.message : String(error);
+  return `比較元を取得できませんでした（${reason}）。${hasBaseline ? "前回の比較元は保持しています。" : ""}`;
+}
 /** @param {string} text */
 export function optionalWholeNumber(text) {
   if (text === "") return { value: null, error: null };
@@ -80,11 +86,11 @@ export function workbookCoverage(entries, count) {
     unknown: entries.length - known.length,
   };
 }
-/** Null deltas mean unknown, never zero. Only matching paths are compared; renamed paths appear as removed/added. */
-/** @param {Entry[]} before @param {Entry[]} after @returns {Change[]} */
+/** @typedef {{entries:Entry[], truncated:boolean}} ComparisonInventory */
+/** @param {ComparisonInventory} before @param {ComparisonInventory} after @returns {Change[]} */
 export function workbookDelta(before, after) {
-  const old = new Map(before.map((e) => [e.path, e]));
-  const next = new Map(after.map((e) => [e.path, e]));
+  const old = new Map(before.entries.map((e) => [e.path, e]));
+  const next = new Map(after.entries.map((e) => [e.path, e]));
   return [...new Set([...old.keys(), ...next.keys()])]
     .sort()
     .flatMap((path) => {
@@ -99,14 +105,15 @@ export function workbookDelta(before, after) {
         a.size === b.size
       )
         return [];
+      const undetermined = (!a && before.truncated) || (!b && after.truncated);
       return [
         {
           path,
-          kind: !a ? "追加" : !b ? "削除" : "変更",
+          kind: undetermined ? "判定不能" : !a ? "追加" : !b ? "削除" : "変更",
           before: a ?? null,
           after: b ?? null,
           delta:
-            (a && a.size === null) || (b && b.size === null)
+            undetermined || (a && a.size === null) || (b && b.size === null)
               ? null
               : (b ? /** @type {number} */ (b.size) : 0) -
                 (a ? /** @type {number} */ (a.size) : 0),
@@ -115,16 +122,12 @@ export function workbookDelta(before, after) {
     });
 }
 
-/** @param {Change[]} changes @param {boolean} beforeTruncated @param {boolean} afterTruncated */
-export function workbookDirectoryDeltas(changes, beforeTruncated, afterTruncated) {
+/** @param {Change[]} changes */
+export function workbookDirectoryDeltas(changes) {
   /** @type {Map<string,{directory:string, bytes:number, unknown:number, rows:{path:string, delta:number|null}[]}>} */
   const groups = new Map();
   for (const change of changes) {
-    const delta =
-      (change.before === null && beforeTruncated) ||
-      (change.after === null && afterTruncated)
-        ? null
-        : change.delta;
+    const { delta } = change;
     if (delta === 0) continue;
 
     const slash = change.path.indexOf("/");

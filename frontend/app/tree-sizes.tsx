@@ -14,6 +14,7 @@ import {
   minimumTreeSizeError,
   parseMaximumTreeSize,
   parseMinimumTreeSize,
+  responseError,
   sortTreeSizeEntries,
   treeSizeBreadcrumbs,
   treeSizeKind,
@@ -30,6 +31,7 @@ import {
   TREE_SIZE_FILTER_UNKNOWN,
 } from "./tree-sizes-tools.mjs";
 import "./tree-sizes.css";
+import { TreeSizePager, useTreeSizePage } from "./tree-size-pager";
 import CopyButton from "./copy-button";
 import TreeSizeWorkbook from "./tree-size-workbook";
 
@@ -102,16 +104,6 @@ function isInventory(value: unknown): value is TreeSizesInventory {
     && Number.isSafeInteger(item.byte_limit);
 }
 
-async function responseError(response: Response) {
-  try {
-    const body = await response.json() as { detail?: unknown };
-    if (typeof body.detail === "string" && body.detail) return body.detail;
-  } catch {
-    // The HTTP status remains useful when a proxy responds with non-JSON text.
-  }
-  return `HTTP ${response.status}`;
-}
-
 function shortHash(value: string) {
   return value.slice(0, 12);
 }
@@ -157,6 +149,8 @@ export default function TreeSizes({ path }: { path: string }) {
     setDuplicateOnly(false);
     setOrder("size");
     setDirection("descending");
+    filePage.controls.setPage(0);
+    objectPage.controls.setPage(0);
   };
 
   useEffect(() => {
@@ -254,6 +248,14 @@ export default function TreeSizes({ path }: { path: string }) {
   const directoryAggregates = useMemo(() => aggregateTreeSizeDirectories(scopedEntries, directory), [directory, scopedEntries]);
   const scopedSummary = useMemo(() => aggregateTreeSizeEntries(scopedEntries), [scopedEntries]);
   const objectSummary = useMemo(() => aggregateTreeSizeObjectSummary(visibleEntries), [visibleEntries]);
+  const filePage = useTreeSizePage(visibleEntries);
+  const objectPage = useTreeSizePage(objectSummary.objects);
+  const [previousEntries, setPreviousEntries] = useState(visibleEntries);
+  if (previousEntries !== visibleEntries) {
+    setPreviousEntries(visibleEntries);
+    filePage.controls.setPage(0);
+    objectPage.controls.setPage(0);
+  }
   const largestEntry = useMemo(
     () => sortTreeSizeEntries(visibleEntries, "size", "descending").find((entry) => entry.size !== null) ?? null,
     [visibleEntries],
@@ -379,7 +381,10 @@ export default function TreeSizes({ path }: { path: string }) {
                   <div><span>object数（重複をまとめた単位）</span><strong>{objectSummary.objectCount.toLocaleString()}</strong><small>重複参照 {objectSummary.duplicateReferenceCount.toLocaleString()}件</small></div>
                 </div>
                 <p className="tree-sizes-object-note" role="note">取得済みの表示対象だけの集計です。不明サイズは合計に含みません。Gitのディスク使用量や削減可能な容量を示すものではありません。</p>
-                <div className="tree-sizes-table-wrap" role="region" aria-label="object容量一覧" tabIndex={0}><table className="tree-sizes-table tree-sizes-object-table"><thead><tr><th scope="col">種類 / object</th><th scope="col">容量</th><th scope="col">参照パス数</th></tr></thead><tbody>{objectSummary.objects.map((object) => <tr key={`${object.type}:${object.hash}`}><th scope="row"><span>{object.type}</span> <code title={object.hash}>{shortHash(object.hash)}</code></th><td>{formatTreeSizeBytes(object.size)}</td><td>{object.referenceCount.toLocaleString()}</td></tr>)}</tbody></table></div>
+                <div className="size-workbook-actions" role="group" aria-label="object容量一覧のページ">
+                  <TreeSizePager label="object容量一覧のページ件数" {...objectPage.controls} />
+                </div>
+                <div className="tree-sizes-table-wrap" role="region" aria-label="object容量一覧" tabIndex={0}><table className="tree-sizes-table tree-sizes-object-table"><thead><tr><th scope="col">種類 / object</th><th scope="col">容量</th><th scope="col">参照パス数</th></tr></thead><tbody>{objectPage.rows.map((object) => <tr key={`${object.type}:${object.hash}`}><th scope="row"><span>{object.type}</span> <code title={object.hash}>{shortHash(object.hash)}</code></th><td>{formatTreeSizeBytes(object.size)}</td><td>{object.referenceCount.toLocaleString()}</td></tr>)}</tbody></table></div>
               </>}
             </section>
 
@@ -395,11 +400,14 @@ export default function TreeSizes({ path }: { path: string }) {
 
             <section className="tree-sizes-files" aria-labelledby="tree-sizes-files-title">
               <div className="tree-sizes-subheading"><div><h4 id="tree-sizes-files-title">ファイルインベントリ</h4><p>{visibleEntries.length.toLocaleString()}件の取得済みパスを表示 · サイズ順は不明値を最後に配置</p></div></div>
-              {visibleEntries.length === 0 ? <p className="tree-sizes-empty" role="status">条件に一致する取得済みパスはありません。</p> : (
+              {visibleEntries.length === 0 ? <p className="tree-sizes-empty" role="status">条件に一致する取得済みパスはありません。</p> : <>
+                <div className="size-workbook-actions" role="group" aria-label="ファイル容量一覧のページ">
+                  <TreeSizePager label="ファイル容量一覧のページ件数" {...filePage.controls} />
+                </div>
                 <div className="tree-sizes-table-wrap" role="region" aria-label="ファイル容量一覧" tabIndex={0}>
                   <table className="tree-sizes-table tree-sizes-file-table">
                     <thead><tr><th scope="col">パス</th><th scope="col">種類</th><th scope="col">容量</th><th scope="col">object</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
-                    <tbody>{visibleEntries.map((entry) => (
+                    <tbody>{filePage.rows.map((entry) => (
                       <tr key={`${entry.type}:${entry.path}`}>
                         <th scope="row"><code title={entry.path}>{entry.path}</code></th>
                         <td><span className={`tree-sizes-kind tree-sizes-kind-${treeSizeKind(entry)}`}>{treeSizeKindLabel(treeSizeKind(entry))}</span></td>
@@ -410,7 +418,7 @@ export default function TreeSizes({ path }: { path: string }) {
                     ))}</tbody>
                   </table>
                 </div>
-              )}
+              </>}
             </section>
           </section>
         )}

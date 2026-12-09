@@ -18,6 +18,7 @@ import {
   worktreeAgentReport,
   worktreeAgentReportDate,
   worktreeBranchKey,
+  worktreeBranchLabel,
   worktreeCdCommands,
   sortWorktreeInventory,
   summarizeWorktreeInventory,
@@ -140,12 +141,6 @@ function branchOptionLabel(key: WorktreeBranchFilter) {
   return key.slice("branch:".length);
 }
 
-function branchLabel(row: WorktreeInventoryRow) {
-  if (typeof row.worktree.branch === "string" && row.worktree.branch.length > 0) return row.worktree.branch;
-  if (row.worktree.detached === true) return "detached HEAD";
-  return "ブランチ未取得";
-}
-
 function upstreamOptionLabel(key: WorktreeUpstreamFilter) {
   if (key === "all") return "すべて";
   if (key === "no-upstream") return "追跡先なし";
@@ -175,7 +170,7 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
   }
   const worktreeOptions = options.map((row) => (
     <option key={row.worktree.path} value={row.worktree.path}>
-      {branchLabel(row)} · {worktreeHeadLabel(row)} · {row.worktree.path}
+      {worktreeBranchLabel(row)} · {worktreeHeadLabel(row)} · {row.worktree.path}
     </option>
   ));
 
@@ -370,8 +365,8 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   }, [inventory, inventoryFilters, resultsValid]);
   const duplicateHeads = useMemo(() => duplicateWorktreeHeadKeys(inventory), [inventory]);
   const matchingDuplicateRows = useMemo(
-    () => matchingRows.filter((row: WorktreeInventoryRow) => worktreeHeadMatches(row, "duplicate", duplicateHeads)),
-    [matchingRows, duplicateHeads],
+    () => matchingRows.filter((row: WorktreeInventoryRow) => worktreeHeadMatches(row, "duplicate", duplicateHeads, query)),
+    [matchingRows, duplicateHeads, query],
   );
   const visible = useMemo(
     () => sortWorktreeInventory(headFilter === "duplicate" ? matchingDuplicateRows : matchingRows, order),
@@ -426,7 +421,8 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
     const lastCommitDate = worktreeLastCommitDate(row);
     const reportDate = worktreeAgentReportDate(row);
     const agent = worktreeAgentReport(row);
-    const { branch, detached, path } = row.worktree;
+    const { branch, detached, head, path } = row.worktree;
+    const branchLabel = worktreeBranchLabel(row);
     const canSelectHead = canCompareWorktreeHead(row);
     const isBase = canSelectHead && basePath === path;
     const isTarget = canSelectHead && targetPath === path;
@@ -445,7 +441,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
             </div>
             <span className="worktree-explorer-basename">{basename(row.worktree.path) || "パス未取得"}</span>
           </div>
-          <h3 title={branchLabel(row)}>{branchLabel(row)}</h3>
+          <h3 title={branchLabel}>{branchLabel}</h3>
           <code className="worktree-explorer-path" title={row.worktree.path}>{row.worktree.path || "パス未取得"}</code>
           {row.worktree.prunable_reason && (
             <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.worktree.prunable_reason}</span>
@@ -470,6 +466,12 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           </div>
         </div>
         <div className="worktree-explorer-card-actions">
+          {typeof head === "string" && hasComparableWorktreeHead(head) && duplicateHeads.has(head) && (
+            <button className="worktree-explorer-action" type="button" onClick={() => {
+              resetFilters({ query: head, head: "duplicate" });
+              searchInput.current?.focus();
+            }}>このHEADの作業場所を見る</button>
+          )}
           <button className={isBase ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isBase} onClick={() => setBasePath(path)}>比較元にする</button>
           <button className={isTarget ? "worktree-explorer-action is-primary" : "worktree-explorer-action"} type="button" disabled={!canSelectHead} aria-pressed={isTarget} onClick={() => setTargetPath(path)}>比較先にする</button>
           {row.worktree.path.length > 0 && <CopyButton value={row.worktree.path} label="パスをコピー" />}
@@ -526,7 +528,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       <div className="worktree-explorer-toolbar">
         <label className="worktree-explorer-search">
           <span className="sr-only">作業ツリーを検索</span>
-          <input ref={searchInput} type="search" value={query} placeholder="パス・ブランチ・作業ブランチを検索" onChange={(event) => updateFilters({ query: event.target.value })} />
+          <input ref={searchInput} type="search" value={query} placeholder="パス・ブランチ・HEADを検索" onChange={(event) => updateFilters({ query: event.target.value })} />
         </label>
         <div className="worktree-explorer-toolbar-controls">
           <label className="worktree-explorer-order">
@@ -595,6 +597,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <span className="worktree-explorer-filter-title">agent</span>
           <button type="button" aria-pressed={agentFilter === "all"} onClick={() => updateFilters({ agent: "all" })}>すべて</button>
           <button type="button" aria-pressed={agentFilter === "decision"} onClick={() => updateFilters({ agent: "decision" })}>判断待ちのみ</button>
+          <button type="button" aria-pressed={agentFilter === "waiting_for_user"} onClick={() => updateFilters({ agent: "waiting_for_user" })}>入力待ち</button>
         </div>
         <div className="worktree-explorer-filter-group" role="group" aria-label="agent最終報告とHEADの日時で絞り込み">
           <span className="worktree-explorer-filter-title">報告とHEADの日時</span>

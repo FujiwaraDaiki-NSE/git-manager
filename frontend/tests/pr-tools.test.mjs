@@ -116,6 +116,25 @@ test("merged PR explorer searches by title and keeps number search for cached ro
   assert.deepEqual(byNumber.filtered.map(({ number, title }) => [number, title]), [[138, null]]);
 });
 
+test("完全なPR URLはリポジトリと番号まで一致し、URLコピーも1件になる", () => {
+  const wanted = pr(49, { url: "https://github.com/alice_acme/repo/pull/49", title: "Improve search" });
+  const records = [
+    wanted,
+    pr(490, { url: "https://github.com/alice_acme/repo/pull/490", title: `Improve search for ${wanted.url}` }),
+    pr(497),
+  ];
+  const project = { github: { status: "available" }, observed_at: observedAt, branch_rows: [{ pull_requests: records }] };
+  const search = (query) => buildPullRequestExplorerData(project, { ...filterOptions({ query }), sort: "number" });
+  for (const query of [wanted.url, ` ${wanted.url.toUpperCase()}/ `]) {
+    const model = search(query);
+    assert.deepEqual(model.filtered.map(({ number }) => number), [49]);
+    assert.deepEqual(model.urlDetails.urls, [wanted.url]);
+  }
+  assert.deepEqual(search("https://github.com/other/repo/pull/49").filtered, []);
+  assert.deepEqual(search("improve search").filtered.map(({ number }) => number), [490, 49]);
+  assert.deepEqual(search("feature-49").filtered.map(({ number }) => number), [497, 490, 49]);
+});
+
 test("target filter accepts the full target identity or its branch portion", () => {
   const records = [pr(1), pr(2, { target: "example:release" })];
   assert.equal(targetBranchName("example:release"), "release");
@@ -199,13 +218,22 @@ test("CSV is filtered input, RFC quoted, and protected against spreadsheet formu
     pr(10, { source: "=HYPERLINK(\"https://evil.example\")", target: "+CMD", commit_hash: "@unsafe", title: '=release, "v1"\nnotes' }),
     pr(11, { title: null }),
   ]);
-  assert.match(csv, /^"number","source","target","commit_hash","merged_at","url","title"\r\n/);
+  assert.match(csv, /^"number","source","target","commit_hash","merged_at","url","title","head_hash"\r\n/);
   assert.match(csv, /"'=HYPERLINK\(""https:\/\/evil\.example""\)"/);
   assert.match(csv, /"'\+CMD"/);
   assert.match(csv, /"'@unsafe"/);
-  assert.match(csv, /pull\/10","'=release, ""v1""\nnotes"\r\n/);
-  assert.match(csv, /pull\/11",$/);
+  assert.match(csv, /pull\/10","'=release, ""v1""\nnotes","head-10"\r\n/);
+  assert.match(csv, /pull\/11",,"head-11"$/);
   assert.ok(!csv.includes("HYPERLINK(\"https://evil.example\")"));
+});
+
+test("CSVは取り込みSHAを従来の列に保ち、提出側SHAと未取得時の空欄を末尾に出す", () => {
+  const merge = "a".repeat(40);
+  const head = "b".repeat(40);
+  const records = [pr(1, { title: "変更", commit_hash: merge, head_hash: head }), pr(2, { title: "変更", commit_hash: merge, head_hash: null })];
+  const [, withHead, withoutHead] = pullRequestsToCsv(records).split("\r\n");
+  assert.equal(withHead, `"1","example:feature-1","example:main","${merge}","2026-09-30T00:00:00Z","${records[0].url}","変更","${head}"`);
+  assert.equal(withoutHead, `"2","example:feature-2","example:main","${merge}","2026-09-30T00:00:00Z","${records[1].url}","変更",`);
 });
 
 test("PR URL copying includes only valid http(s) links and reports exclusions", () => {

@@ -410,6 +410,29 @@ test("照会中のオープンPRとマージ済みPRは進行中の表示を使�
   assert.doesNotMatch(unavailable, /GitHubに照会中/);
 });
 
+test("マージ済みPRの件数は照会状況・取得済みの記録・検索結果を区別する", () => {
+  const record = {
+    number: 49, url: "https://github.com/example/repo/pull/49", title: "検索を改善",
+    source: "topic", target: "main", commit_hash: null, head_hash: null, merged_at: null,
+  };
+  const rows = [{ pull_requests: [record] }];
+  function render(status, branchRows, query) {
+    const project = { main_path: "/repo", branch_rows: branchRows, observed_at: 0, github: { status } };
+    const [, history] = exports.default({ project }).props.children;
+    const state = [query, "all", "all", "all", "", "", "newest", "cards", null, { base: null, target: null }, 50];
+    return renderToStaticMarkup(renderWithState(history, state));
+  }
+  for (const [status, branchRows, expected] of [["pending", [], "照会中"], ["unavailable", [], "未取得"], ["available", null, "未取得"]]) {
+    const html = render(status, branchRows, "");
+    assert.match(html, new RegExp(`マージ済みPR件数"><span>${expected}</span>`));
+    assert.match(html, new RegExp(`pr-explorer-result-count" role="status">${expected}</span>`));
+    assert.doesNotMatch(html, /件の記録|該当0件中0件を表示/);
+  }
+  assert.match(render("pending", rows, ""), /<strong>1<\/strong><span>件取得済み<\/span>.*取得済みの記録で該当1件中1件を表示/);
+  assert.match(render("available", rows, ""), /<strong>1<\/strong><span>件の記録<\/span>.*該当1件中1件を表示/);
+  assert.match(render("available", rows, "absent"), /<strong>1<\/strong><span>件の記録<\/span>.*該当0件中0件を表示.*条件に一致するPRはありません/);
+});
+
 test("オープンPRを番号・題名・作成元・完全一致のURLで絞り込み、検索を空にすると全件に戻る", () => {
   const pulls = [
     { number: 12, url: "https://github.com/example/tool/pull/12", title: "Fix timeout", headRepository: "alice/tool", headRefName: "shared" },

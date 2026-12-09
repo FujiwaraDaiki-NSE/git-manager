@@ -1,9 +1,11 @@
 "use client";
 import { useMemo, useState } from "react";
 import CopyButton from "./copy-button";
-import { treeSizesCsv, formatTreeSizeBytes } from "./tree-sizes-tools.mjs";
+import { TreeSizePager, useTreeSizePage } from "./tree-size-pager";
+import { treeSizesCsv, formatTreeSizeBytes, responseError } from "./tree-sizes-tools.mjs";
 import {
   optionalWholeNumber,
+  workbookBaselineError,
   workbookEntries,
   workbookExtensions,
   workbookDuplicates,
@@ -76,15 +78,7 @@ function MatchedSizeTable({
   );
 }
 
-function SizeComparisonDetails({
-  changes,
-  beforeTruncated,
-  afterTruncated,
-}: {
-  changes: ReturnType<typeof workbookDelta>;
-  beforeTruncated: boolean;
-  afterTruncated: boolean;
-}) {
+function SizeComparisonDetails({ changes }: { changes: ReturnType<typeof workbookDelta> }) {
   const [threshold, setThreshold] = useState("");
   const parsed = optionalWholeNumber(threshold);
   const thresholdBytes = parsed.value === null ? null : parsed.value * 1024;
@@ -96,8 +90,8 @@ function SizeComparisonDetails({
     ? null
     : workbookThresholdCrossings(changes, thresholdBytes);
   const directories = useMemo(
-    () => workbookDirectoryDeltas(changes, beforeTruncated, afterTruncated),
-    [changes, beforeTruncated, afterTruncated],
+    () => workbookDirectoryDeltas(changes),
+    [changes],
   );
   const sameSize = useMemo(() => workbookSameSizeContentChanges(changes), [changes]);
 
@@ -193,8 +187,6 @@ export default function TreeSizeWorkbook({
   const [hash, setHash] = useState("");
   const [depth, setDepth] = useState("");
   const [extension, setExtension] = useState<string | null>(null);
-  const [pageSize, setPageSize] = useState(25);
-  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [hideReviewed, setHideReviewed] = useState(false);
@@ -246,12 +238,8 @@ export default function TreeSizeWorkbook({
       invalidHash,
     ],
   );
-  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
-  const currentPage = Math.min(page, totalPages - 1);
-  const paged = visible.slice(
-    currentPage * pageSize,
-    (currentPage + 1) * pageSize,
-  );
+  const { rows: paged, controls: pager } = useTreeSizePage(visible);
+  const { setPage } = pager;
   const selectedEntries = inventory.entries.filter((e) => selected.has(e.path));
   const extensions = useMemo(() => workbookExtensions(entries), [entries]);
   const duplicates = useMemo(() => workbookDuplicates(visible), [visible]);
@@ -266,9 +254,10 @@ export default function TreeSizeWorkbook({
     () =>
       baseline === null
         ? []
-        : workbookDelta(baseline.entries, inventory.entries),
+        : workbookDelta(baseline, inventory),
     [baseline, inventory],
   );
+  const confirmedChanges = delta.filter(({ kind }) => kind !== "判定不能").length;
   const bytes = visible.reduce((n, e) => n + (e.size === null ? 0 : e.size), 0);
   const unknown = visible.filter((e) => e.size === null).length;
   const viewConditions = { parent: conditions, workbook: filters };
@@ -287,7 +276,7 @@ export default function TreeSizeWorkbook({
         `/api/repo/tree-sizes?${new URLSearchParams({ path, revision: baselineRevision })}`,
         { cache: "no-store" },
       );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw new Error(await responseError(response));
       const value = await response.json();
       if (
         value.revision !== baselineRevision ||
@@ -307,9 +296,7 @@ export default function TreeSizeWorkbook({
       setBaseline(value);
       setBaselineState("比較元を取得しました。");
     } catch (error) {
-      setBaselineState(
-        `比較元を取得できませんでした: ${error instanceof Error ? error.message : String(error)}。前回の比較元は保持しています。`,
-      );
+      setBaselineState(workbookBaselineError(error, baseline !== null));
     } finally {
       setBusy(false);
     }
@@ -519,40 +506,7 @@ export default function TreeSizeWorkbook({
           className="size-workbook-actions"
           aria-label="容量ワークシートのページ"
         >
-          <label>
-            1ページ
-            <select
-              aria-label="容量ワークシートのページ件数"
-              value={pageSize}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value));
-                setPage(0);
-              }}
-            >
-              {[25, 50, 100].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            disabled={currentPage === 0}
-            onClick={() => setPage(currentPage - 1)}
-          >
-            前の容量ページ
-          </button>
-          <span role="status">
-            {currentPage + 1} / {totalPages}ページ · {visible.length}件
-          </span>
-          <button
-            type="button"
-            disabled={currentPage === totalPages - 1}
-            onClick={() => setPage(currentPage + 1)}
-          >
-            次の容量ページ
-          </button>
+          <TreeSizePager label="容量ワークシートのページ件数" {...pager} />
           <button
             type="button"
             disabled={paged.length === 0}
@@ -665,11 +619,11 @@ export default function TreeSizeWorkbook({
             <>
               <p>
                 <code>{baseline.pinned_hash}</code> →{" "}
-                <code>{inventory.pinned_hash}</code> · {delta.length}パスに変化
+                <code>{inventory.pinned_hash}</code> · {confirmedChanges}パスに変化
               </p>
               {(baseline.truncated || inventory.truncated) && (
                 <p role="status">
-                  取得上限による部分比較です。パス別一覧では未取得パスが追加・削除と表示される可能性があります。ディレクトリ別集計では差を確定できないパスを「未取得」と表示し、基準到達と内容変更は両版で取得済みのパスを判定します。
+                  取得上限による部分比較です。取得が途中で切れた版にパスが見つからない場合は「判定不能」と表示します。基準到達と内容変更は両版で取得済みのパスを判定します。
                 </p>
               )}
               <CopyButton
@@ -687,11 +641,7 @@ export default function TreeSizeWorkbook({
                   ) + "\n"
                 }
               />
-              <SizeComparisonDetails
-                changes={delta}
-                beforeTruncated={baseline.truncated}
-                afterTruncated={inventory.truncated}
-              />
+              <SizeComparisonDetails changes={delta} />
               <div
                 className="tree-sizes-table-wrap"
                 tabIndex={0}
@@ -717,12 +667,12 @@ export default function TreeSizeWorkbook({
                         <td>{d.kind}</td>
                         <td>
                           {d.before === null
-                            ? "存在なし"
+                            ? baseline.truncated ? "未取得" : "存在なし"
                             : formatTreeSizeBytes(d.before.size)}
                         </td>
                         <td>
                           {d.after === null
-                            ? "存在なし"
+                            ? inventory.truncated ? "未取得" : "存在なし"
                             : formatTreeSizeBytes(d.after.size)}
                         </td>
                         <td>{d.delta === null ? "不明" : d.delta}</td>

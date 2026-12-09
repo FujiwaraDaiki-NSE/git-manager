@@ -14,6 +14,7 @@ import {
   sortTreeSizeEntries,
   treeSizeExtension,
   treeSizeKind,
+  treeSizePage,
   treeSizeRangeError,
   treeSizesJson,
   treeSizesPathLines,
@@ -38,6 +39,19 @@ const entries = [
   { path: "vendor", mode: "160000", type: "commit", hash: "d".repeat(40), size: null },
   { path: "=formula.txt", mode: "100644", type: "blob", hash: "e".repeat(40), size: 3 },
 ];
+
+test("file paths and deduplicated objects page independently and keep the remaining rows", () => {
+  const objects = aggregateTreeSizeObjectSummary(entries).objects;
+  assert.deepEqual(treeSizePage(entries, 0, 3).rows, entries.slice(0, 3));
+  assert.deepEqual(treeSizePage(entries, 3, 3), {
+    currentPage: 3, totalPages: 4, rows: [entries[9]],
+  });
+  assert.deepEqual(treeSizePage(objects, 3, 3), {
+    currentPage: 2, totalPages: 3, rows: objects.slice(6),
+  });
+  assert.equal(entries.length, 10);
+  assert.equal(objects.length, 9);
+});
 
 const noFilters = {
   directory: "",

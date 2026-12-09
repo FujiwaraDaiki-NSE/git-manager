@@ -113,7 +113,7 @@ export const worktreeUrlFilters = [
   ["worktreeBranch", "branch", (value) => /^(all|detached|unknown|branch:\S+)$/u.test(value)],
   ["worktreeUpstream", "upstream", (value) => /^(all|no-upstream|unknown|upstream:\S+)$/u.test(value)],
   ["worktreeHead", "head", (value) => Object.hasOwn(WORKTREE_HEAD_FILTER_LABELS, value)],
-  ["worktreeAgent", "agent", (value) => value === "all" || value === "decision"],
+  ["worktreeAgent", "agent", (value) => value === "all" || value === "decision" || value === "waiting_for_user"],
   ["worktreeReportTime", "reportTime", (value) => value === "all" || value === "head-newer"],
   ["worktreeOperation", "operation", (value) => value === "all" || value === "in-progress"],
   ["worktreeCleanup", "cleanup", (value) => value === "all" || value === "merged-clean" || value === "merged-dirty"],
@@ -463,8 +463,13 @@ export function duplicateWorktreeHeadKeys(rows) {
   return new Set([...counts].filter(([, count]) => count > 1).map(([head]) => head));
 }
 
-export function worktreeHeadMatches(row, filter, duplicateHeads) {
-  return filter === "all" || (filter === "duplicate" && duplicateHeads.has(worktreeHeadKey(row)));
+export function worktreeHeadMatches(row, filter, duplicateHeads, query) {
+  if (filter === "all") return true;
+  const head = worktreeHeadKey(row);
+  if (filter !== "duplicate" || head === null || !duplicateHeads.has(head)) return false;
+  const normalized = normalizedWorktreeQuery(query);
+  // A full SHA selects one group, even if another group's path contains that SHA.
+  return !hasComparableWorktreeHead(normalized) || head.toLowerCase() === normalized;
 }
 
 /** Group known HEADs so operators can compare worktree paths sharing one commit. */
@@ -516,6 +521,13 @@ export function worktreeBranchMatches(row, filter) {
   return filter === "all" || worktreeBranchKey(row) === filter;
 }
 
+export function worktreeBranchLabel(row) {
+  const branch = worktreeBranchKey(row);
+  if (branch === "detached") return "detached HEAD";
+  if (branch === "unknown") return "ブランチ未取得";
+  return row.worktree.branch;
+}
+
 function searchableValues(row) {
   const worktree = row.worktree;
   const lane = row.lane;
@@ -541,6 +553,13 @@ export function worktreeMatchesSearch(row, query) {
   );
 }
 
+function worktreeAgentMatches(row, filter) {
+  if (filter === "all") return true;
+  const status = worktreeAgentReport(row)?.status;
+  if (filter === "decision") return AGENT_DECISION_STATUSES.includes(status);
+  return filter === "waiting_for_user" && status === "waiting_for_user";
+}
+
 export function filterWorktreeInventory(rows, options) {
   const query = normalizedWorktreeQuery(options.query);
   const state = options.state;
@@ -560,8 +579,8 @@ export function filterWorktreeInventory(rows, options) {
     && worktreeSyncMatches(row, sync)
     && worktreeBranchMatches(row, branch)
     && worktreeUpstreamMatches(row, upstream)
-    && worktreeHeadMatches(row, head, duplicateHeads)
-    && (agent === "all" || (agent === "decision" && AGENT_DECISION_STATUSES.includes(worktreeAgentReport(row)?.status)))
+    && worktreeHeadMatches(row, head, duplicateHeads, query)
+    && worktreeAgentMatches(row, agent)
     && (options.reportTime === "all" || (options.reportTime === "head-newer" && worktreeReportBeforeHead(row) !== null))
     && (options.operation === "all" || (options.operation === "in-progress" && row.lane?.operations?.length > 0))
     && (options.cleanup === "all" || (options.cleanup === "merged-clean"
@@ -836,7 +855,7 @@ export function worktreeInventoryMarkdown(rows, context) {
     const upstreamLabel = upstreamGone ? `${upstream} · ${missingLocalTrackingRefLabel}` : upstream;
     const ahead = upstreamGone ? null : row.lane?.upstream_ahead;
     const behind = upstreamGone ? null : row.lane?.upstream_behind;
-    lines.push(`| ${markdownCell(row.worktree.path)} | ${markdownCell(row.worktree.branch)} | ${markdownCell(worktreeHeadLabel(row))} | ${markdownCell(worktreeStateLabel(row.worktree))} | ${markdownCell(worktreeHealth(row))} | ${markdownCell(upstreamLabel)} | ${markdownCell(ahead ?? "未取得")} | ${markdownCell(behind ?? "未取得")} |`);
+    lines.push(`| ${markdownCell(row.worktree.path)} | ${markdownCell(worktreeBranchLabel(row))} | ${markdownCell(worktreeHeadLabel(row))} | ${markdownCell(worktreeStateLabel(row.worktree))} | ${markdownCell(worktreeHealth(row))} | ${markdownCell(upstreamLabel)} | ${markdownCell(ahead ?? "未取得")} | ${markdownCell(behind ?? "未取得")} |`);
   }
   return `${lines.join("\n")}\n`;
 }

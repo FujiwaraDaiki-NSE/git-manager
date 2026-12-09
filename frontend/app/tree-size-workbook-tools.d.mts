@@ -17,7 +17,7 @@ type Filters = {
 
 type Change = {
   path: string;
-  kind: "追加" | "削除" | "変更";
+  kind: "追加" | "削除" | "変更" | "判定不能";
   before: Entry | null;
   after: Entry | null;
   delta: number | null;
@@ -31,7 +31,9 @@ type DirectoryDelta = {
 };
 
 type MatchedChange = { before: Entry; after: Entry };
+type ComparisonInventory = { entries: Entry[]; truncated: boolean };
 
+export function workbookBaselineError(error: unknown, hasBaseline: boolean): string;
 export function optionalWholeNumber(text: string): { value: number | null; error: string | null };
 export function workbookEntries(entries: Entry[], filters: Filters, reviewed: Set<string>): Entry[];
 export function workbookExtension(path: string): string;
@@ -44,8 +46,8 @@ export function workbookCoverage(entries: Entry[], count: number): {
   percent: number | null;
   unknown: number;
 };
-export function workbookDelta(before: Entry[], after: Entry[]): Change[];
-export function workbookDirectoryDeltas(changes: Change[], beforeTruncated: boolean, afterTruncated: boolean): DirectoryDelta[];
+export function workbookDelta(before: ComparisonInventory, after: ComparisonInventory): Change[];
+export function workbookDirectoryDeltas(changes: Change[]): DirectoryDelta[];
 export function workbookThresholdCrossings(changes: Change[], threshold: number): MatchedChange[];
 export function workbookSameSizeContentChanges(changes: Change[]): MatchedChange[];
 export function workbookMarkdown(

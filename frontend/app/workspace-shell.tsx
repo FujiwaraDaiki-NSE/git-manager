@@ -20,10 +20,32 @@ function WorkspaceContent({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");
-    const update = () => setIsNarrow(media.matches);
+    // Reordering moves DOM nodes, which drops an open dialog out of the top layer (:modal lost).
+    let applied = false;
+    let observer: MutationObserver | null = null;
+    const stopObserving = () => {
+      observer?.disconnect();
+      observer = null;
+    };
+    const update = () => {
+      const next = media.matches;
+      if (next === applied) {
+        stopObserving();
+      } else if (!document.querySelector("dialog:modal")) {
+        stopObserving();
+        applied = next;
+        setIsNarrow(next);
+      } else if (observer === null) {
+        observer = new MutationObserver(update);
+        observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ["open"] });
+      }
+    };
     update();
     media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
+    return () => {
+      media.removeEventListener("change", update);
+      stopObserving();
+    };
   }, []);
   const toggle = () => {
     const next = !collapsed;

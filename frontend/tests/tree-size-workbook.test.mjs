@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   optionalWholeNumber,
+  workbookBaselineError,
   workbookEntries,
   workbookExtensions,
   workbookDuplicates,
@@ -12,6 +13,7 @@ import {
   workbookSameSizeContentChanges,
   workbookMarkdown,
 } from "../app/tree-size-workbook-tools.mjs";
+import { responseError } from "../app/tree-sizes-tools.mjs";
 const a = {
   path: "src/a.TXT",
   mode: "100755",
@@ -28,6 +30,7 @@ const c = {
   size: null,
 };
 const all = [a, b, c];
+const complete = (entries) => ({ entries, truncated: false });
 const filters = {
   exclude: "",
   mode: null,
@@ -96,25 +99,40 @@ test("coverage ranks known entries and reports unknown denominator separately", 
 });
 test("comparison detects mode-only changes, additions, removals and unknown deltas", () => {
   const changes = workbookDelta(
-    [a, c],
-    [
+    complete([a, c]),
+    complete([
       { ...a, mode: "100644" },
       { ...b, path: "new" },
-    ],
+    ]),
   );
   assert.equal(changes.find((e) => e.path === a.path).delta, 0);
   assert.equal(changes.find((e) => e.path === c.path).delta, null);
   assert.equal(changes.find((e) => e.path === "new").delta, 10);
-  assert.deepEqual(workbookDelta(all, all), []);
+  assert.deepEqual(workbookDelta(complete(all), complete(all)), []);
+});
+test("a path missing from a truncated side is undetermined, while a complete side proves absence", () => {
+  const changed = { ...a, size: 13 };
+  const added = { ...a, path: "added" };
+  const before = complete([a, b]);
+  const after = complete([changed, added]);
+  const kindsAndDeltas = (changes) => changes.map(({ path, kind, delta }) => [path, kind, delta]);
+  assert.deepEqual(kindsAndDeltas(workbookDelta(before, { ...after, truncated: true })), [
+    [added.path, "追加", 10],
+    [b.path, "判定不能", null],
+    [a.path, "変更", 3],
+  ]);
+  assert.deepEqual(kindsAndDeltas(workbookDelta({ ...before, truncated: true }, after)), [
+    [added.path, "判定不能", null],
+    [b.path, "削除", -10],
+    [a.path, "変更", 3],
+  ]);
 });
 test("directory totals sum descendant changes and preserve unavailable comparisons", () => {
   const nested = { ...a, path: "src/nested/new.txt", size: 4 };
   const unknown = { ...c, path: "src/submodule" };
-  const changes = workbookDelta(
-    [a, b, unknown],
-    [{ ...a, size: 20 }, nested],
-  );
-  const [src, root] = workbookDirectoryDeltas(changes, false, false);
+  const before = complete([a, b, unknown]);
+  const after = complete([{ ...a, size: 20 }, nested]);
+  const [src, root] = workbookDirectoryDeltas(workbookDelta(before, after));
   assert.deepEqual(src, {
     directory: "src",
     bytes: 14,
@@ -131,7 +149,9 @@ test("directory totals sum descendant changes and preserve unavailable compariso
     unknown: 0,
     rows: [{ path: b.path, delta: -10 }],
   });
-  const [partialSrc, partialRoot] = workbookDirectoryDeltas(changes, true, true);
+  const [partialSrc, partialRoot] = workbookDirectoryDeltas(
+    workbookDelta({ ...before, truncated: true }, { ...after, truncated: true }),
+  );
   assert.equal(partialSrc.bytes, 10);
   assert.equal(partialSrc.rows.find((row) => row.path === nested.path).delta, null);
   assert.deepEqual(partialRoot.rows, [{ path: b.path, delta: null }]);
@@ -141,8 +161,8 @@ test("threshold crossings require two known sizes and include the new-size bound
   const atLimit = { ...a, size: threshold };
   const changed = { ...b, size: threshold + 1 };
   const changes = workbookDelta(
-    [a, { ...b, size: threshold }, c],
-    [atLimit, changed, { ...c, size: threshold }, { ...atLimit, path: "added" }],
+    complete([a, { ...b, size: threshold }, c]),
+    complete([atLimit, changed, { ...c, size: threshold }, { ...atLimit, path: "added" }]),
   );
   assert.deepEqual(workbookThresholdCrossings(changes, threshold), [
     { before: a, after: atLimit },
@@ -152,19 +172,28 @@ test("same-size content changes require two blobs with known equal sizes and dif
   const changed = { ...a, hash: "d".repeat(40) };
   const nonBlob = { ...a, path: "other-object", type: "commit" };
   const changes = workbookDelta(
-    [a, b, c, nonBlob, { ...a, path: "resized" }],
-    [
+    complete([a, b, c, nonBlob, { ...a, path: "resized" }]),
+    complete([
       changed,
       { ...b, mode: "100755" },
       { ...c, hash: changed.hash, type: "blob" },
       { ...nonBlob, hash: changed.hash, type: "blob" },
       { ...changed, path: "added" },
       { ...changed, path: "resized", size: 11 },
-    ],
+    ]),
   );
   assert.deepEqual(workbookSameSizeContentChanges(changes), [
     { before: a, after: changed },
   ]);
+});
+test("baseline errors show the API reason and mention retention only after success", async () => {
+  const detail = "単一のコミットハッシュまたはGit refで指定してください";
+  const response = Response.json({ detail }, { status: 422 });
+  const error = new Error(await responseError(response));
+  const message = `比較元を取得できませんでした（${detail}）。`;
+  assert.equal(workbookBaselineError(error, false), message);
+  assert.equal(workbookBaselineError(error, true), message + "前回の比較元は保持しています。");
+  assert.equal(await responseError(new Response("bad gateway", { status: 502 })), "HTTP 502");
 });
 test("Markdown includes immutable identity, conditions, partial coverage and exact paths", () => {
   const s = workbookMarkdown(

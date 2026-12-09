@@ -5,6 +5,28 @@ export const TREE_SIZE_FILTER_ALL = "all";
 export const TREE_SIZE_FILTER_KNOWN = "known";
 export const TREE_SIZE_FILTER_UNKNOWN = "unknown";
 
+/** @template Row @param {Row[]} rows @param {number} page @param {number} pageSize */
+export function treeSizePage(rows, page, pageSize) {
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, totalPages - 1);
+  return {
+    currentPage,
+    totalPages,
+    rows: rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize),
+  };
+}
+
+/** @param {Response} response */
+export async function responseError(response) {
+  try {
+    const body = await response.json();
+    if (typeof body.detail === "string" && body.detail) return body.detail;
+  } catch {
+    // The HTTP status remains useful when a proxy responds with non-JSON text.
+  }
+  return `HTTP ${response.status}`;
+}
+
 function requiredString(value, name) {
   if (typeof value !== "string") throw new TypeError(`${name} must be provided explicitly`);
   return value;

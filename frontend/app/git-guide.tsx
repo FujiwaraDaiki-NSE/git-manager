@@ -41,8 +41,8 @@ export default function GitGuide({ path }: { path: string | null }) {
   const [group, setGroup] = useState("すべて");
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(() => new Set());
-  const [favoritesReady, setFavoritesReady] = useState(false);
   const [favoritesStorageIssue, setFavoritesStorageIssue] = useState<"read" | "write" | null>(null);
+  const favoritesWriteFailed = useRef(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [historyCounts, setHistoryCounts] = useState<HistoryCounts>({ ...GUIDE_DEFAULT_HISTORY_COUNTS });
   const [historyInputs, setHistoryInputs] = useState<HistoryInputs>({ log: "30", reflog: "20" });
@@ -52,24 +52,25 @@ export default function GitGuide({ path }: { path: string | null }) {
   const copyRequest = useRef(0);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(GUIDE_FAVORITES_STORAGE_KEY);
-      setFavorites(parseGuideFavorites(raw));
-    } catch {
-      setFavoritesStorageIssue("read");
-    } finally {
-      setFavoritesReady(true);
-    }
+    const readFavorites = (event: StorageEvent | null) => {
+      try {
+        const storage = window.localStorage;
+        if (event !== null && event.storageArea !== storage) return;
+        setFavorites(parseGuideFavorites(storage.getItem(GUIDE_FAVORITES_STORAGE_KEY)));
+        setFavoritesStorageIssue(null);
+      } catch {
+        setFavoritesStorageIssue("read");
+      }
+    };
+    const syncFavorites = (event: StorageEvent) => {
+      if (favoritesWriteFailed.current) return;
+      if (event.key !== GUIDE_FAVORITES_STORAGE_KEY && event.key !== null) return;
+      readFavorites(event);
+    };
+    readFavorites(null);
+    window.addEventListener("storage", syncFavorites);
+    return () => window.removeEventListener("storage", syncFavorites);
   }, []);
-
-  useEffect(() => {
-    if (!favoritesReady || favoritesStorageIssue) return;
-    try {
-      window.localStorage.setItem(GUIDE_FAVORITES_STORAGE_KEY, JSON.stringify([...favorites].sort()));
-    } catch {
-      setFavoritesStorageIssue("write");
-    }
-  }, [favorites, favoritesReady, favoritesStorageIssue]);
 
   const visible = useMemo(() => gitGuide.filter((item) => guideMatches(item, query, group, historyCounts)).filter((item) => !favoriteOnly || favorites.has(item.id)), [favoriteOnly, favorites, group, historyCounts, query]);
   const favoriteCount = favorites.size;
@@ -84,18 +85,42 @@ export default function GitGuide({ path }: { path: string | null }) {
   useEffect(() => {
     setCopyStatus("idle");
     setDownloadStatus("idle");
+    return () => { copyRequest.current += 1; };
   }, [selectedBatch]);
 
-  const toggleFavorite = (id: string) => {
-    setFavorites((current) => selectedSetWith(current, id, !current.has(id)));
+  const setFavorite = (id: string, active: boolean) => {
+    if (favoritesStorageIssue) {
+      setFavorites((current) => selectedSetWith(current, id, active));
+      return;
+    }
+
+    let stored: Set<string>;
+    try {
+      stored = parseGuideFavorites(window.localStorage.getItem(GUIDE_FAVORITES_STORAGE_KEY));
+    } catch {
+      setFavoritesStorageIssue("read");
+      setFavorites((current) => selectedSetWith(current, id, active));
+      return;
+    }
+
+    const next = selectedSetWith(stored, id, active);
+    setFavorites(next);
+    try {
+      window.localStorage.setItem(GUIDE_FAVORITES_STORAGE_KEY, JSON.stringify([...next].sort()));
+    } catch {
+      favoritesWriteFailed.current = true;
+      setFavoritesStorageIssue("write");
+    }
   };
 
   const resetFavoriteStorage = () => {
     try {
       window.localStorage.removeItem(GUIDE_FAVORITES_STORAGE_KEY);
+      favoritesWriteFailed.current = false;
       setFavorites(new Set());
       setFavoritesStorageIssue(null);
     } catch {
+      favoritesWriteFailed.current = true;
       setFavoritesStorageIssue("write");
     }
   };
@@ -158,7 +183,10 @@ export default function GitGuide({ path }: { path: string | null }) {
     <div className="command-guide-body">
       <p>{path === null ? "対象のリポジトリでターミナルを開いて実行してください。" : "コピーするコマンドには、このプロジェクトのパスを含みます。"} ここにあるコマンドは状態確認用です。</p>
       {path !== null && <code className="command-guide-path">{path}</code>}
-      {favoritesStorageIssue && <div className="command-guide-storage-error" role="alert"><span>お気に入りをブラウザに保存できません。変更はこの画面にのみ保持されます。</span><button type="button" onClick={resetFavoriteStorage}>保存を再設定</button></div>}
+      {favoritesStorageIssue && <div className="command-guide-storage-error" role="alert">
+        <span>{favoritesStorageIssue === "read" ? "ブラウザに保存したガイドのお気に入りを読み込めません。" : "ガイドのお気に入りの変更をブラウザに保存できません。"}変更はこの画面にのみ保持されます。</span>
+        <button type="button" onClick={resetFavoriteStorage}>ガイドのお気に入りを初期化</button>
+      </div>}
       <div className="command-guide-tools">
         <label>目的・コマンドを検索<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="差分、競合、worktree…" /></label>
         <label>分類<select value={group} onChange={(event) => setGroup(event.target.value)}>{GUIDE_GROUPS.map((value) => <option key={value}>{value}</option>)}</select></label>
@@ -189,7 +217,7 @@ export default function GitGuide({ path }: { path: string | null }) {
       <div className="command-guide-grid">{visible.map((item) => {
         const command = guideCommand(path, guideCommandText(item, historyCounts));
         return <article key={item.id} className="command-guide-card">
-          <div className="command-guide-card-tools"><label className="command-guide-check"><input type="checkbox" checked={selected.has(item.id)} onChange={(event) => setSelected((current) => selectedSetWith(current, item.id, event.target.checked))} />選択</label><button className="command-guide-favorite" type="button" aria-label={favorites.has(item.id) ? `${item.title}のお気に入りを解除` : `${item.title}をお気に入りに追加`} aria-pressed={favorites.has(item.id)} onClick={() => toggleFavorite(item.id)} title={favorites.has(item.id) ? "お気に入りを解除" : "お気に入りに追加"}><span aria-hidden="true">{favorites.has(item.id) ? "★" : "☆"}</span><span className="sr-only">{favorites.has(item.id) ? "お気に入りを解除" : "お気に入りに追加"}</span></button></div>
+          <div className="command-guide-card-tools"><label className="command-guide-check"><input type="checkbox" checked={selected.has(item.id)} onChange={(event) => setSelected((current) => selectedSetWith(current, item.id, event.target.checked))} />選択</label><button className="command-guide-favorite" type="button" aria-label={favorites.has(item.id) ? `${item.title}のお気に入りを解除` : `${item.title}をお気に入りに追加`} aria-pressed={favorites.has(item.id)} onClick={() => setFavorite(item.id, !favorites.has(item.id))} title={favorites.has(item.id) ? "お気に入りを解除" : "お気に入りに追加"}><span aria-hidden="true">{favorites.has(item.id) ? "★" : "☆"}</span><span className="sr-only">{favorites.has(item.id) ? "お気に入りを解除" : "お気に入りに追加"}</span></button></div>
           <span className="command-guide-group">{item.group}</span><h3>{item.title}</h3><code>{command}</code><p>{guideDescription(item, historyCounts)}</p><CopyButton value={command} label={`${item.title}のコマンドをコピー`} />
         </article>;
       })}</div>

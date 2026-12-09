@@ -17,6 +17,9 @@ test("workspace reorders one keyed timeline at 900px and keeps it mounted when c
   let nextState;
   let width = 900;
   let mediaChanged;
+  let modalOpen = false;
+  let domChanged;
+  const body = {};
   const modules = {
     react: {
       ...require("react"),
@@ -39,6 +42,21 @@ test("workspace reorders one keyed timeline at 900px and keeps it mounted when c
     exports,
     require: (name) => Object.hasOwn(modules, name) ? modules[name] : require(name),
     localStorage: { getItem: () => null, setItem: () => {} },
+    document: {
+      body,
+      querySelector: (selector) => { assert.equal(selector, "dialog:modal"); return modalOpen ? {} : null; },
+    },
+    MutationObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe(target, options) {
+        assert.equal(target, body);
+        assert.equal(options.subtree, true);
+        assert.equal(options.childList, true);
+        assert.deepEqual(Array.from(options.attributeFilter), ["open"]);
+        domChanged = this.callback;
+      }
+      disconnect() { domChanged = undefined; }
+    },
     window: {
       matchMedia(query) {
         assert.equal(query, "(max-width: 900px)");
@@ -77,4 +95,26 @@ test("workspace reorders one keyed timeline at 900px and keeps it mounted when c
   const [, , resized] = render();
   assert.equal(resized[0].key, primary.key);
   assert.equal(resized[2].key, sidebar.key);
+  assert.equal(domChanged, undefined);
+
+  // An open modal dialog would be detached by the reorder, so wait for its removal.
+  modalOpen = true;
+  width = 850;
+  mediaChanged();
+  assert.equal(render()[2][0].key, primary.key);
+  domChanged([{ type: "childList" }]);
+  assert.equal(render()[2][0].key, primary.key);
+  modalOpen = false;
+  domChanged([{ type: "childList" }]);
+  assert.equal(render()[2][0].key, sidebar.key);
+  assert.equal(domChanged, undefined);
+
+  modalOpen = true;
+  width = 901;
+  mediaChanged();
+  assert.equal(render()[2][0].key, sidebar.key);
+  modalOpen = false;
+  domChanged([{ type: "attributes", attributeName: "open" }]);
+  assert.equal(render()[2][0].key, primary.key);
+  assert.equal(domChanged, undefined);
 });

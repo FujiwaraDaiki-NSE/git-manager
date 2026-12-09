@@ -12,6 +12,7 @@ import {
   worktreeAgentReportDate,
   worktreeBranchFilterValue,
   worktreeBranchKey,
+  worktreeBranchLabel,
   worktreeCdCommands,
   shellQuote,
   sharedWorktreeUpstreams,
@@ -226,6 +227,26 @@ test("the decision filter uses timeline decision statuses only on the reported w
     return { worktree: worktree({ path }), lane: lane(path, { agent }) };
   });
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ agent: "decision" })), rows.slice(0, 4));
+});
+
+test("input waiting filters only explicit reports for the same worktree and survives a shared URL", () => {
+  const rows = [
+    ["/repo/input", "status", "waiting_for_user", "/repo/input"],
+    ["/repo/review", "status", "review_required", "/repo/review"],
+    ["/repo/merge", "status", "merge_ready", "/repo/merge"],
+    ["/repo/blocked", "status", "blocked", "/repo/blocked"],
+    ["/repo/mismatch", "status", "waiting_for_user", "/repo/another-path"],
+    ["/repo/lifecycle", "lifecycle", "waiting_for_user", "/repo/lifecycle"],
+    ["/repo/unreported", null, null, null],
+  ].map(([path, kind, status, reportedPath]) => {
+    const agent = kind === null ? null : { worktree: reportedPath, kind, status, summary: null };
+    return { worktree: worktree({ path }), lane: lane(path, { agent }) };
+  });
+  const filters = { ...WORKTREE_DEFAULT_FILTERS, agent: "waiting_for_user" };
+  const url = new URL(buildWorktreeShareUrl("https://gitdash.example/project", "/repo", filters, "status", "list"));
+  const parsed = parseWorktreeUrl(url.search);
+  assert.deepEqual(parsed, { filters, order: "status", view: "list", invalidParams: [] });
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ agent: parsed.filters.agent })), [rows[0]]);
 });
 
 test("worktree share URLs restore filters, order and view and identify invalid filters", () => {
@@ -553,8 +574,8 @@ test("duplicate HEAD filter and grouping identify shared commits without groupin
   ];
   const duplicates = duplicateWorktreeHeadKeys(rows);
   assert.deepEqual([...duplicates], [shared]);
-  assert.equal(worktreeHeadMatches(rows[0], "duplicate", duplicates), true);
-  assert.equal(worktreeHeadMatches(rows[2], "duplicate", duplicates), false);
+  assert.equal(worktreeHeadMatches(rows[0], "duplicate", duplicates, ""), true);
+  assert.equal(worktreeHeadMatches(rows[2], "duplicate", duplicates, ""), false);
   assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ head: "duplicate" })).map((row) => row.worktree.path), ["/repo/a", "/repo/b"]);
   const oneVisibleMatch = filterWorktreeInventory(rows, filterOptions({ query: "/repo/a", head: "duplicate" }));
   assert.deepEqual(oneVisibleMatch.map((row) => row.worktree.path), ["/repo/a"]);
@@ -566,6 +587,21 @@ test("duplicate HEAD filter and grouping identify shared commits without groupin
     unbornCount: 0,
     groups: [{ head: shared, paths: ["/repo/a", "/repo/b"], count: 2 }],
   });
+});
+
+test("a full SHA search within duplicate HEADs selects only the chosen group", () => {
+  const selectedHead = "a".repeat(40);
+  const otherHead = "b".repeat(40);
+  const rows = [
+    ["/repo/a", selectedHead],
+    ["/repo/b", selectedHead],
+    [`/repo/${selectedHead}`, otherHead],
+    ["/repo/d", otherHead],
+    ["/repo/e", "c".repeat(40)],
+  ].map(([path, head]) => ({ worktree: worktree({ path, head }), lane: null }));
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ head: "duplicate" })), rows.slice(0, 4));
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ query: selectedHead })), rows.slice(0, 3));
+  assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ query: selectedHead, head: "duplicate" })), rows.slice(0, 2));
 });
 
 test("all-zero SHA-1 and SHA-256 heads are labeled before the first commit and excluded from HEAD groups", () => {
@@ -681,6 +717,20 @@ test("JSON and Markdown exports retain filtered context and explicit metadata", 
   assert.match(worktreeInventoryMarkdown(rows, context), /\| Path \| Branch \| HEAD \| State \| Health \| Upstream \| Ahead \| Behind \|/);
   assert.match(worktreeInventoryMarkdown(rows, context), /origin\/feature/);
   assert.deepEqual(JSON.parse(worktreePathHeadJson(rows)), { "/repo/feature": "abcdef1234567890" });
+});
+
+test("Markdown uses the inventory branch labels for named, detached and unknown branches", () => {
+  const rows = [
+    worktree({ path: "/repo/main", branch: "feature/main" }),
+    worktree({ path: "/repo/detached", branch: null, detached: true }),
+    worktree({ path: "/repo/unknown", branch: null }),
+  ].map((entry) => ({ worktree: entry, lane: null }));
+  const labels = ["feature/main", "detached HEAD", "ブランチ未取得"];
+  assert.deepEqual(rows.map(worktreeBranchLabel), labels);
+  const markdown = worktreeInventoryMarkdown(rows, { project: "repo", mainPath: "/repo", order: "status" });
+  const branchCells = markdown.split("\n").filter((line) => line.startsWith("| /repo/"))
+    .map((line) => line.split("|")[2].trim());
+  assert.deepEqual(branchCells, labels);
 });
 
 test("inventory exports preserve a missing Git directory", () => {

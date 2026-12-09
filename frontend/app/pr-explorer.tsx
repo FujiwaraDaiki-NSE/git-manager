@@ -833,6 +833,11 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
   const visibleRecords = model.filtered.slice(0, visibleLimit);
   const branchRowsAvailable = project.branch_rows !== null;
   const githubStatus = project.github.status;
+  const coverageUnavailable = !branchRowsAvailable || githubStatus !== "available";
+  const countStatus = githubStatus === "not_applicable" ? "対象外"
+    : coverageUnavailable && model.all.length === 0
+    ? githubStatus === "pending" ? "照会中" : "未取得"
+    : null;
   const unavailableMessage = githubStatusMessage(githubStatus);
   const limitedCoverage = limitedMergedPullRequestCoverage(project.github);
   const hasActiveFilters = query.trim() !== "" || target !== "all" || source !== "all" || range !== "all" || startDate !== "" || endDate !== "" || sort !== "newest";
@@ -906,7 +911,9 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
           <h4 id="pr-explorer-title">マージ済み PR</h4>
           <p>ブランチの履歴から、重複をまとめて確認できます。</p>
         </div>
-        {!invalidDateWindow && <div className="pr-explorer-total" aria-label="マージ済みPR件数"><strong>{model.all.length}</strong><span>件の記録</span></div>}
+        {!invalidDateWindow && <div className="pr-explorer-total" aria-label="マージ済みPR件数">
+          {countStatus !== null ? <span>{countStatus}</span> : <><strong>{model.all.length}</strong><span>{coverageUnavailable ? "件取得済み" : "件の記録"}</span></>}
+        </div>}
       </div>
 
       <div className="pr-explorer-provenance" role="note">
@@ -973,7 +980,9 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
         </div>
         <label className="pr-explorer-date-input"><span>開始日</span><input type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); chooseRange("custom"); }} aria-label="マージ日の開始日" /></label>
         <label className="pr-explorer-date-input"><span>終了日</span><input type="date" value={endDate} onChange={(event) => { setEndDate(event.target.value); chooseRange("custom"); }} aria-label="マージ日の終了日" /></label>
-        {!invalidDateWindow && <span className="pr-explorer-result-count" role="status">{`該当${model.filtered.length}件中${visibleRecords.length}件を表示`}</span>}
+        {!invalidDateWindow && <span className="pr-explorer-result-count" role="status">
+          {countStatus !== null ? countStatus : `${coverageUnavailable ? "取得済みの記録で" : ""}該当${model.filtered.length}件中${visibleRecords.length}件を表示`}
+        </span>}
       </div>
 
       {model.dateWindow.state === "invalid" && <p className="pr-explorer-inline-note pr-explorer-inline-error" role="alert">期間を適用できません。{model.dateWindow.error}</p>}

@@ -192,11 +192,12 @@ function pullRequestDateWindow(range, observedAt, startDate, endDate) {
 export function filterPullRequests(records, options) {
   assertExplicitFilterOptions(options);
   const query = isEmptyFilter(options.query) ? "" : options.query.trim().toLocaleLowerCase();
+  const urlQuery = /^https?:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d*\/?$/u.test(query) ? canonicalUrl(query) : null;
   const dateWindow = pullRequestDateWindow(options.range, options.observedAt, options.startDate, options.endDate);
   const target = isEmptyFilter(options.target) ? "all" : options.target;
   const source = isEmptyFilter(options.source) ? "all" : options.source;
   return records.filter((record) => {
-    if (query && !queryText(record).includes(query)) return false;
+    if (urlQuery !== null ? canonicalUrl(record.url) !== urlQuery : query && !queryText(record).includes(query)) return false;
     if (target !== "all" && record.target !== target && targetBranchName(record.target) !== target) return false;
     if (source !== "all" && record.source !== source) return false;
     if (dateWindow.state === "invalid") return false;
@@ -294,7 +295,7 @@ function csvValue(value) {
   return `"${protectedText.replaceAll('"', '""')}"`;
 }
 
-const CSV_COLUMNS = ["number", "source", "target", "commit_hash", "merged_at", "url", "title"];
+const CSV_COLUMNS = ["number", "source", "target", "commit_hash", "merged_at", "url", "title", "head_hash"];
 
 /** Convert the supplied, already-filtered PR list to a safe CSV payload. */
 export function pullRequestsToCsv(records) {
