@@ -7,6 +7,9 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { blameQuery } from '../app/blame-explorer-tools.mjs';
+import * as contentSearchTools from '../app/content-search-tools.mjs';
+import * as investigationTools from '../app/content-search-investigation-tools.mjs';
+import { findRepositoryTextMatches } from '../app/repository-text-tools.mjs';
 import {
   CONTENT_SEARCH_SORTS,
   adjacentContentSearchMatches,
@@ -29,6 +32,26 @@ import {
 
 const HASH = '0123456789abcdef0123456789abcdef01234567';
 
+const source = readFileSync(new URL('../app/content-search.tsx', import.meta.url), 'utf8').replace(/^import .*\.css";$/gm, '');
+const { outputText } = ts.transpileModule(source + '\nexport { MatchLineOrigin, MatchText };', {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+
+function loadContentSearch(react, fetch) {
+  const exports = {};
+  const require = createRequire(import.meta.url);
+  const imports = {
+    react,
+    './blame-explorer-tools.mjs': { blameQuery },
+    './content-search-tools.mjs': contentSearchTools,
+    './content-search-investigation-tools.mjs': investigationTools,
+    './repository-text-tools.mjs': { findRepositoryTextMatches },
+    './copy-button': {},
+  };
+  runInNewContext(outputText, { exports, URLSearchParams, AbortController, Set, fetch, require: id => id in imports ? imports[id] : require(id) });
+  return exports;
+}
+
 test('git grep command quotes literal inputs and uses the resolved hash and case setting', () => {
   const response = { revision: 'main', pinned_hash: HASH, query: "-a'b.*", case_sensitive: false, directory: "src/a'b[1]" };
   assert.equal(
@@ -41,33 +64,22 @@ test('git grep command quotes literal inputs and uses the resolved hash and case
 });
 
 test('selected match requests blame only on click for the pinned file and exactly one line', async () => {
-  const source = readFileSync(new URL('../app/content-search.tsx', import.meta.url), 'utf8').replace(/^import .*\.css";$/gm, '');
-  const { outputText } = ts.transpileModule(source + '\nexport { MatchLineOrigin };', {
-    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
-  });
-  const exports = {};
-  const require = createRequire(import.meta.url);
   const controllerRef = { current: null };
   const file = 'backend/app/detail.py';
   const calls = [];
   let state;
   let cleanup;
-  runInNewContext(outputText, {
-    exports, URLSearchParams, AbortController,
-    fetch: async (url, options) => {
-      calls.push({ url, options });
-      return { ok: true, json: async () => ({
-        pinned_hash: HASH, source_file: file,
-        lines: [{ final_line: 10, commit: '909e06bbf87a6b88eb734b76efb6439354e65841', summary: 'APIを追加', author: 'fujiwara.daiki' }],
-      }) };
-    },
-    require: id => id === 'react' ? {
-      ...React, useState: initial => [state ?? initial, next => { state = next; }],
-      useRef: () => controllerRef, useEffect: effect => { cleanup = effect(); },
-    } : id === './blame-explorer-tools.mjs' ? { blameQuery }
-      : id.startsWith('./') ? {} : require(id),
+  const { MatchLineOrigin } = loadContentSearch({
+    ...React, useState: initial => [state ?? initial, next => { state = next; }],
+    useRef: () => controllerRef, useEffect: effect => { cleanup = effect(); },
+  }, async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, json: async () => ({
+      pinned_hash: HASH, source_file: file,
+      lines: [{ final_line: 10, commit: '909e06bbf87a6b88eb734b76efb6439354e65841', summary: 'APIを追加', author: 'fujiwara.daiki' }],
+    }) };
   });
-  const render = () => exports.MatchLineOrigin({ path: '/repo', pinnedHash: HASH, match: { path: file, line: 10, text: 'PATCH_MAX_BYTES' } });
+  const render = () => MatchLineOrigin({ path: '/repo', pinnedHash: HASH, match: { path: file, line: 10, text: 'PATCH_MAX_BYTES' } });
   const button = render().props.children[0];
   assert.equal(calls.length, 0);
   const request = button.props.onClick();
@@ -84,6 +96,79 @@ test('selected match requests blame only on click for the pinned file and exactl
   await abandonedRequest;
   assert.equal(calls[1].options.signal.aborted, true);
   assert.equal(state.status, 'loading');
+});
+
+test('opening a result row focuses the preview heading after it renders, while next keeps focus in the controls', async () => {
+  const state = [];
+  const refs = [];
+  const effects = [];
+  const queuedEffects = [];
+  let stateIndex, refIndex, effectIndex;
+  let focused = 0;
+  const response = {
+    revision: 'HEAD', pinned_hash: HASH, query: 'Needle', case_sensitive: false, directory: '',
+    matches: [{ path: 'README.md', line: 1, text: 'Needle' }, { path: 'README.md', line: 2, text: 'Needle again' }],
+    truncated: false, limit: 1000, byte_limit: 4096,
+  };
+  const { default: ContentSearch } = loadContentSearch({
+    ...React,
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], value => { state[index] = value; }];
+    },
+    useRef: initial => (refs[refIndex++] ??= { current: initial }),
+    useMemo: calculate => calculate(),
+    useEffect(effect, deps) {
+      const previous = effects[effectIndex];
+      effects[effectIndex++] = deps;
+      if (!previous || deps.some((value, index) => !Object.is(value, previous[index]))) queuedEffects.push(effect);
+    },
+  }, async url => url.startsWith('/api/repo/content-search?')
+    ? { ok: true, json: async () => response }
+    : new Promise(() => {}));
+  function find(node, prop, value) {
+    if (Array.isArray(node)) return node.map(child => find(child, prop, value)).find(Boolean);
+    if (!React.isValidElement(node)) return undefined;
+    return node.props[prop] === value ? node : find(node.props.children, prop, value);
+  }
+  function render() {
+    stateIndex = refIndex = effectIndex = 0;
+    const tree = ContentSearch({ path: '/repo' });
+    const heading = find(tree, 'id', 'content-search-preview-title');
+    if (heading) {
+      assert.equal(heading.props.tabIndex, -1);
+      heading.ref.current = { focus: () => { focused += 1; } };
+    }
+    queuedEffects.splice(0).forEach(effect => effect());
+    return tree;
+  }
+
+  const form = render();
+  find(form, 'aria-label', '内容検索のリビジョン').props.onChange({ target: { value: 'HEAD' } });
+  find(form, 'aria-label', '内容検索の検索語').props.onChange({ target: { value: 'Needle' } });
+  render();
+  find(render(), 'children', '内容を検索').props.onClick();
+  await new Promise(setImmediate);
+  find(render(), 'aria-label', 'README.md 1行の前後を表示').props.onClick();
+  assert.equal(focused, 0);
+  const preview = render();
+  assert.equal(focused, 1);
+  render();
+  find(preview, 'aria-label', '次の表示中の一致行へ').props.onClick();
+  assert.ok(find(render(), 'children', '選択 2 / 2 件'));
+  assert.equal(focused, 1);
+});
+
+test('result rows show the highlight count only above the existing 100-match limit', () => {
+  const { MatchText } = loadContentSearch(React, null);
+  const render = count => renderToStaticMarkup(React.createElement(MatchText, {
+    text: 'class '.repeat(count), query: 'class', caseSensitive: true,
+  }));
+  const over = render(240);
+  assert.equal([...over.matchAll(/<mark>/g)].length, 100);
+  assert.match(over, /<\/mark> (?:class ){140}<\/code><small>240箇所中100箇所を強調<\/small>/u);
+  assert.doesNotMatch(render(100), /箇所を強調/u);
 });
 
 test('content search query carries explicit empty directory and case option', () => {
@@ -232,10 +317,22 @@ test('Markdown investigation report names server query and exact fetched context
     ],
   }, { binary: false, text_available: true, truncated: true });
   assert.match(report, /固定ハッシュ:/u);
-  assert.match(report, new RegExp(`サーバー検索語: Needle`));
+  assert.match(report, /サーバー検索語: ` Needle `/u);
   assert.match(report, /path: src\/a\.ts/u);
   assert.match(report, /行: 4/u);
   assert.match(report, /取得済み本文の切詰め: true/u);
   assert.match(report, /needle `value`/u);
   assert.match(report, /4 \* \| needle `value`/u);
+});
+
+test('Markdown report renders the query and line as literal code, including Markdown punctuation', () => {
+  const query = '**登録作業なし**';
+  const report = contentSearchInvestigationMarkdown(
+    { path: 'README.md', line: 5, text: `${query} [link](url) \`code\` <tag>` },
+    { ...exportMetadata, input: { ...exportMetadata.input, query } },
+    null,
+    { binary: false, text_available: true, truncated: false },
+  );
+  assert.ok(report.includes(`- サーバー検索語: \` ${query} \`\n`));
+  assert.ok(report.includes(`- 内容: \`\` ${query} [link](url) \`code\` <tag> \`\`\n`));
 });

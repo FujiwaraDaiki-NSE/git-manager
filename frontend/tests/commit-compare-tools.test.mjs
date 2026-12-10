@@ -102,6 +102,7 @@ test("fixed comparison links preserve the resolved endpoints and mode", () => {
   const target = "b".repeat(40);
   const url = new URL(pinnedComparisonUrl("https://gitdash.example", "/work/repo & links", { base, target, mode: "merge-base" }));
   assert.equal(url.pathname, "/project");
+  assert.equal(url.hash, "#commit-compare");
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     path: "/work/repo & links", tab: "info", investigation: "compare",
     investigationBase: base, investigationTarget: target, investigationMode: "merge-base",

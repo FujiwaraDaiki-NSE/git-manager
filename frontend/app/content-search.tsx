@@ -76,13 +76,23 @@ type ContentSearchContext = {
 };
 
 function highlightSearchText(text: string, query: string, caseSensitive: boolean) {
+  const matches = findRepositoryTextMatches(text, query, caseSensitive);
+  const highlighted = matches.slice(0, 100);
   const pieces: ReactNode[] = [];
   let cursor = 0;
-  for (const { offset, end } of findRepositoryTextMatches(text, query, caseSensitive).slice(0, 100)) {
+  for (const { offset, end } of highlighted) {
     pieces.push(text.slice(cursor, offset), <mark key={offset}>{text.slice(offset, end)}</mark>);
     cursor = end;
   }
-  return [...pieces, text.slice(cursor)];
+  return { pieces: [...pieces, text.slice(cursor)], total: matches.length, highlighted: highlighted.length };
+}
+
+function MatchText({ text, query, caseSensitive }: { text: string; query: string; caseSensitive: boolean }) {
+  const { pieces, total, highlighted } = highlightSearchText(text, query, caseSensitive);
+  return <>
+    <code>{pieces}</code>
+    {total > highlighted && <small>{total.toLocaleString()}箇所中{highlighted}箇所を強調</small>}
+  </>;
 }
 
 function FileMatchContext({ blocks, selectedLine, search }: {
@@ -111,7 +121,7 @@ function FileMatchContext({ blocks, selectedLine, search }: {
         return <div key={line.line} ref={selected ? selectedRef : null} aria-current={selected ? "true" : undefined}
           className={`content-search-context-line${line.highlight ? " is-match" : ""}`} data-line={line.line} data-highlighted={line.highlight ? "true" : "false"}>
           <span className="content-search-context-number" aria-hidden="true">{line.line}</span>
-          <code>{line.highlight ? highlightSearchText(line.text, search.query, search.case_sensitive) : line.text}</code>
+          <code>{line.highlight ? highlightSearchText(line.text, search.query, search.case_sensitive).pieces : line.text}</code>
           {line.highlight && <span className="content-search-highlight-label">{selected ? "選択した一致" : "一致"}</span>}
         </div>;
       })}
@@ -269,12 +279,18 @@ function ContentSearchComparison({ path, base }: { path: string; base: ContentSe
         比較元 <code title={base.pinned_hash}>{shortHash(base.pinned_hash)}</code> → 比較先 <code title={target.pinned_hash}>{shortHash(target.pinned_hash)}</code>
       </p>
       {changes === null ? <p className="content-search-truncated" role="status">
-        {base.truncated && target.truncated ? "両方の版" : base.truncated ? "比較元" : "比較先"}の検索結果が上限に達したため、一致ファイルの増減は未確定です。
+        {base.truncated && target.truncated ? "両方の版" : base.truncated ? "比較元" : "比較先"}の検索結果が上限に達したため、一致ファイルの増減と一致行数の変化は未確定です。
       </p> : <div className="content-search-path-changes">
         {([["比較先だけで一致", changes.added], ["比較元だけで一致", changes.removed]] as const).map(([label, paths]) => <div key={label}>
           <h4>{label} · {paths.length.toLocaleString()} ファイル</h4>
           {paths.length > 0 && <ul>{paths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>}
         </div>)}
+        {changes.changed.length > 0 && <div>
+          <h4>共通ファイルで一致行数が変化 · {changes.changed.length.toLocaleString()} ファイル</h4>
+          <ul>{changes.changed.map(({ path: file, baseCount, targetCount }) => <li key={file}>
+            <code>{file}</code> · {baseCount.toLocaleString()} → {targetCount.toLocaleString()} 行
+          </li>)}</ul>
+        </div>}
       </div>}
     </>}
   </section>;
@@ -388,11 +404,19 @@ export default function ContentSearch({ path }: { path: string }) {
   const [preview, setPreview] = useState<RepositoryFilePayload | null>(null);
   const [previewState, setPreviewState] = useState<LoadState>("idle");
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewFocusRequested, setPreviewFocusRequested] = useState(false);
+  const previewHeadingRef = useRef<HTMLHeadingElement>(null);
   const searchControllerRef = useRef<AbortController | null>(null);
   const previewControllerRef = useRef<AbortController | null>(null);
   const searchKeyRef = useRef<string | null>(null);
   const previewKeyRef = useRef<string | null>(null);
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!previewFocusRequested) return;
+    previewHeadingRef.current?.focus();
+    setPreviewFocusRequested(false);
+  }, [previewFocusRequested]);
 
   // A repository change starts a new investigation context.  Nothing from a
   // previous repository, including its pinned hash, is retained.
@@ -735,13 +759,13 @@ export default function ContentSearch({ path }: { path: string }) {
           return <tr key={key} className={selected ? "is-selected" : undefined} aria-selected={selected}>
             <td className="content-search-path"><code title={match.path}>{match.path}</code></td>
             <td className="content-search-line"><strong>{match.line}</strong></td>
-            <td className="content-search-text"><code>{highlightSearchText(match.text, result.query, result.case_sensitive)}</code></td>
-            <td className="content-search-row-actions"><div className="content-search-match-actions"><button type="button" className="table-action" onClick={() => selectMatch(match)} aria-label={`${match.path} ${match.line}行の前後を表示`}>前後を表示</button><button type="button" className="table-action" aria-pressed={reviewed} onClick={() => toggleReviewed(match)} aria-label={`${match.path} ${match.line}行を${reviewed ? "未確認に戻す" : "確認済みにする"}`}>{reviewed ? "✓ 確認済み" : "確認済みにする"}</button></div></td>
+            <td className="content-search-text"><MatchText text={match.text} query={result.query} caseSensitive={result.case_sensitive} /></td>
+            <td className="content-search-row-actions"><div className="content-search-match-actions"><button type="button" className="table-action" onClick={() => { setPreviewFocusRequested(true); selectMatch(match); }} aria-label={`${match.path} ${match.line}行の前後を表示`}>前後を表示</button><button type="button" className="table-action" aria-pressed={reviewed} onClick={() => toggleReviewed(match)} aria-label={`${match.path} ${match.line}行を${reviewed ? "未確認に戻す" : "確認済みにする"}`}>{reviewed ? "✓ 確認済み" : "確認済みにする"}</button></div></td>
           </tr>;
         })}</tbody></table></div>}
         {selectedMatch && <section className="content-search-preview" aria-labelledby="content-search-preview-title">
           <div className="content-search-preview-heading">
-            <div><h4 id="content-search-preview-title">一致行の前後を表示</h4><p><code>{selectedMatch.path}</code> · 行 {selectedMatch.line} · 固定版 <code>{pinnedHash ? shortHash(pinnedHash) : "未取得"}</code></p></div>
+            <div><h4 id="content-search-preview-title" ref={previewHeadingRef} tabIndex={-1}>一致行の前後を表示</h4><p><code>{selectedMatch.path}</code> · 行 {selectedMatch.line} · 固定版 <code>{pinnedHash ? shortHash(pinnedHash) : "未取得"}</code></p></div>
             <div className="content-search-preview-actions">{historyHref && <a className="subtle-button" href={historyHref} aria-label="固定した版でファイル履歴を調べる（自動取得しない）">ファイル履歴を調べる</a>}{investigationReport && <CopyButton value={investigationReport} label="選択した一致行のMarkdown調査レポートをコピー" />}</div>
           </div>
           {pinnedHash && <MatchLineOrigin key={JSON.stringify([path, pinnedHash, selectedMatch.path, selectedMatch.line])} path={path} pinnedHash={pinnedHash} match={selectedMatch} />}

@@ -72,6 +72,7 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k" && !event.isComposing) {
         event.preventDefault();
+        if (event.repeat) return;
         if (!open) previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         setOpen(!open);
       }

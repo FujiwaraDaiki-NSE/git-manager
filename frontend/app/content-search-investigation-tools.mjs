@@ -1,14 +1,30 @@
-import { contentSearchPaths, contentSearchPreviewLines } from "./content-search-tools.mjs";
+import { contentSearchPreviewLines } from "./content-search-tools.mjs";
 
-/** A partial match list cannot establish which paths are absent. */
+/** Path presence and line counts require complete results on both sides. */
 export function compareContentSearchPaths(base, target) {
   if (base.truncated !== false || target.truncated !== false) return null;
-  const basePaths = new Set(contentSearchPaths(base.matches));
-  const targetPaths = new Set(contentSearchPaths(target.matches));
+  const basePaths = countContentSearchPaths(base.matches);
+  const targetPaths = countContentSearchPaths(target.matches);
+  const changed = [];
+  for (const [path, baseCount] of basePaths) {
+    const targetCount = targetPaths.get(path);
+    if (targetCount !== undefined && targetCount !== baseCount) changed.push({ path, baseCount, targetCount });
+  }
   return {
-    added: [...targetPaths].filter((path) => !basePaths.has(path)),
-    removed: [...basePaths].filter((path) => !targetPaths.has(path)),
+    added: [...targetPaths.keys()].filter((path) => !basePaths.has(path)),
+    removed: [...basePaths.keys()].filter((path) => !targetPaths.has(path)),
+    changed,
   };
+}
+
+function countContentSearchPaths(matches) {
+  requiredMatches(matches);
+  const counts = new Map();
+  for (const { path } of matches) {
+    const count = counts.get(path);
+    counts.set(path, count === undefined ? 1 : count + 1);
+  }
+  return counts;
 }
 
 function requiredString(value, name) {

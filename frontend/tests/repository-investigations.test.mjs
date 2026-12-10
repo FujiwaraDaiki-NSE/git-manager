@@ -83,8 +83,9 @@ async function investigationHarness(kind, initial, fetchResult, props = {}) {
   const { fileStatusDescription } = await import("../app/file-status.mjs");
   const agentOverview = await import("../app/agent-overview.mjs");
   const worktreeOverlapTools = await import("../app/worktree-overlap-tools.mjs");
+  const { shellQuote } = await import("../app/status-file-tools.mjs");
   const source = readFileSync(new URL("../app/repository-investigations.tsx", import.meta.url), "utf8").replace(/^import .*\.css";$/gm, "");
-  const compiled = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+  const compiled = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const module = { exports: {} };
   const baseRequire = createRequire(import.meta.url);
   const states = [...initial];
@@ -98,6 +99,7 @@ async function investigationHarness(kind, initial, fetchResult, props = {}) {
       : id === "./file-status.mjs" ? { fileStatusDescription }
       : id === "./agent-overview.mjs" ? agentOverview
       : id === "./worktree-overlap-tools.mjs" ? worktreeOverlapTools
+      : id === "./status-file-tools.mjs" ? { shellQuote }
       : id.startsWith("./") ? { __esModule: true, default: () => null } : baseRequire(id),
   });
   function render() {
@@ -256,15 +258,52 @@ test("overlaps retain XY codes and caution alongside shared Japanese status desc
 test("overlaps display the partial aggregation scope and shared paths in each pair", async () => {
   const a = { worktree: "/repo/a", branch: "refs/heads/topic-a", xy: ["??"] };
   const b = { worktree: "/repo/b", branch: "refs/heads/topic-b", xy: ["??"] };
+  const c = { worktree: "/repo/c", branch: "refs/heads/topic-c", xy: ["??"] };
   const h = await investigationHarness("WorktreeOverlaps", [searchFields, {
     complete: false, unavailable: ["/repo/unavailable"],
-    overlaps: [{ path: "src/one.ts", worktrees: [a, b] }, { path: "src/two.ts", worktrees: [b, a] }],
+    overlaps: [{ path: "src/one.ts", worktrees: [a, b, c] }, { path: "src/two.ts", worktrees: [b, a] }],
   }], undefined, { agentTasks: null, onOpenWorktree() {} });
   const html = h.html();
-  assert.match(html, /取得できたworktreeのみを集計しました。未取得のworktree \/repo\/unavailable/);
+  assert.match(html, /2ファイル・3 worktree・3組（取得できたworktreeのみを集計）.*worktreeの組別/);
   assert.match(html, /topic-a ／ topic-b<\/strong>（2件）/);
   assert.match(html, /aria-pressed="false"><code>src\/one.ts<\/code>/);
   assert.match(html, /aria-pressed="false"><code>src\/two.ts<\/code>/);
+  h.nodes(h.render(), "select")[0].props.onChange({ target: { value: "/repo/c" } });
+  assert.match(h.html(), /1ファイル・3 worktree・2組（取得できたworktreeのみを集計）/);
+});
+
+test("unavailable worktrees each offer a status command for their own shell-quoted path", async () => {
+  const h = await investigationHarness("WorktreeOverlaps", [searchFields, {
+    complete: false, unavailable: ["/repo/bva", "/repo/it's missing"], overlaps: [],
+  }], undefined, { agentTasks: null, onOpenWorktree() {} });
+  const rows = h.nodes(h.render(), "li");
+  assert.deepEqual(rows.map(row => [
+    h.nodes(row, "code")[0].props.children,
+    React.Children.toArray(row.props.children).find(node => node.props?.label === "状態確認コマンドをコピー").props.value,
+  ]), [
+    ["/repo/bva", "git -C '/repo/bva' status --short"],
+    ["/repo/it's missing", "git -C '/repo/it'\\''s missing' status --short"],
+  ]);
+});
+
+test("selecting a shared path shows a comparison command and its exit code guidance", async () => {
+  const h = await investigationHarness("WorktreeOverlaps", [searchFields, {
+    complete: true, unavailable: [], overlaps: [{ path: "src/file", worktrees: [
+      { worktree: "/repo/a", xy: [" M"] }, { worktree: "/repo/b", xy: [" M"] },
+    ] }],
+  }], undefined, { agentTasks: null, onOpenWorktree() {} });
+  const pairDetails = () => {
+    const [section] = h.nodes(h.render(), "section");
+    const [detail] = section.props.children[1];
+    return detail.type(detail.props);
+  };
+  const guidance = "出力なし・終了0なら同じ内容です。差分が表示されて終了1なら、Gitが内容またはファイルモード（実行権限など）の違いを検出しています。";
+  const details = pairDetails();
+  assert.ok(!renderToStaticMarkup(details).includes(guidance));
+  h.nodes(details, "button")[0].props.onClick();
+  const html = renderToStaticMarkup(pairDetails());
+  assert.match(html, /git diff --no-index -- &#x27;\/repo\/a\/src\/file&#x27; &#x27;\/repo\/b\/src\/file&#x27;/);
+  assert.ok(html.includes(guidance));
 });
 
 test("overlaps show each explicit report by exact branch name, including its own question and time", async () => {

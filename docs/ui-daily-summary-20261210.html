@@ -1,0 +1,62 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-10</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>誤った対象を指す表示の修正、容量表のページ化、worktree・タグ・内容検索の調査機能（2026-12-10）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×1 + 5×9 + 2×1 + 1×16 + 1×8) = 106 → <strong>100点</strong>（上限）。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時の確認: <code>/api/project</code> git-manager 0.10秒・design_db 0.36秒・thinkplatform 0.90秒。コミット b98b9a3（第1回）、3ee4b4c（第2回）、第3回。</p>
+
+<h2>高速化（+5 × 1）</h2>
+<table><tr><th>改善</th><th>実測（本番・同条件）</th></tr>
+<tr><td>容量画面のファイル表・object表をページ表示（合計・CSV・JSONは全件）</td><td>thinkplatform HEAD：描画行 5,395 → 50、応答受信後から表示まで中央値 157 → 11 ms（各5回）</td></tr></table>
+<p>加点しなかった計測: stashのパス突合を <code>compare-files</code> へ（design_db stash@{0}: 211,794 → 6,545 B、ローカルの応答時間はほぼ同じ）、blameの「当時の原文」を <code>/file-text</code> へ（1,422,371 → 650,067 B）。転送量は減ったが体感速度の差を確認できなかったため。</p>
+
+<h2>機能追加（+5 × 9）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>worktree台帳「このHEADの作業場所を見る」</td><td>thinkplatform 7ef933d0 → 12 / 197 件（git worktree list と一致、ボタン数23 = 12+5+2+2+2）</td></tr>
+<tr><td>worktree台帳のagentフィルター「入力待ち」</td><td>design_db 0件（入力待ちの報告8件はすべて削除済みworktree宛てで正しい）。陽性は単体テスト</td></tr>
+<tr><td>グラフの検索を「件名・参照名」に</td><td>design_db origin/fix/scm-graph-badge-overflow → db145ca3（git と一致）</td></tr>
+<tr><td>ホームの「stashがあるプロジェクト」から一覧を直接開く</td><td>thinkplatform 49件の一覧が開いた状態で表示</td></tr>
+<tr><td>blame「行の導入差分」が省略されたとき、対象パスだけの比較コマンドをコピー</td><td>git-manager 5cd944291a・worktree-tools.test.mjs 29行：コピーしたコマンドが 5,255 B の差分を出力</td></tr>
+<tr><td>内容検索の2版比較で「共通ファイルで一致行数が変化」</td><td>git-manager <code>get_reflog</code> HEAD → b98b9a3：test_reflog.py 11 → 9 行（git grep と一致）</td></tr>
+<tr><td>タグ一覧の先頭に「メインworktreeのHEADに付いたタグ」</td><td>thinkplatform v0.2.102 / v0.2.102-rc.3（git tag --points-at HEAD と一致）</td></tr>
+<tr><td>worktree重なりの先頭に「Nファイル・N worktree・N組」</td><td>git-manager 1・8・28、thinkplatform 3・5・10（取得できた範囲）</td></tr>
+<tr><td>集計できなかったworktreeを1件ずつ表示し状態確認コマンドをコピー</td><td>thinkplatform 19件、bva → <code>git -C '…/bva' status --short</code></td></tr>
+</table>
+
+<h2>リッチ化（+2 × 1）</h2>
+<ul><li>マージ済みPRのCSV末尾に <code>head_hash</code>（design_db 454件のCSVで確認）</li></ul>
+
+<h2>バグ修正（+1 × 16）</h2>
+<ul>
+<li>モーダル表示中に900pxを跨ぐと <code>:modal</code> が外れる（Ctrl K で再現→修正、Back遷移でも並び順を適用）</li>
+<li>マージ済みPRの完全URL検索が #49 で #490〜#497 まで一致 → 1件</li>
+<li>GitHub未対象/照会中のPR件数が「0件」 → 対象外/照会中/未取得</li>
+<li>worktree台帳のMarkdownで detached HEAD の Branch 欄が空</li>
+<li>Gitガイドのお気に入りが別タブの保存で消える</li>
+<li>コピー完了前に選択を変えると古い成功表示が出る</li>
+<li>reflogの日時形式selectorが同じ秒の別操作を指す → Gitの序数 <code>HEAD@{n}</code>（ブランチ名変更時の欠番も対応）</li>
+<li>グラフ：経路を強調しながら「取得範囲では確認できず」</li>
+<li>stash：パス検索から開いた詳細の戻り先が以前のstash</li>
+<li>ステータス：空表示の「絞り込みを解除」でフォーカス喪失</li>
+<li>blame：取得範囲を変えると候補にないコミット絞り込みで0行</li>
+<li>内容検索：Markdownレポートで <code>**</code> が太字になり検索語が変わる</li>
+<li>内容検索：「前後を表示」後もフォーカスが表に残る</li>
+<li>タグ一覧の更新で、変わっていない比較元・選択が消える（再取得ボタンも追加）</li>
+<li>ハッシュ固定の比較URLに <code>#commit-compare</code> がなく比較欄へ移動しない</li>
+<li>Ctrl K の長押しで開閉を繰り返す</li>
+<li>容量比較で取得上限の側にないパスを「削除」と表示 → 判定不能（単体テストのみ、実データは上限未到達のため<strong>加点なし</strong>）</li>
+</ul>
+
+<h2>文言修正（+1 × 8）</h2>
+<ul>
+<li>容量の比較元エラーに理由を表示（HEAD~10 → 「単一のコミットハッシュまたはGit refで…」）</li>
+<li>「保存を再設定」→「ガイドのお気に入りを初期化」、読込/書込失敗を区別</li>
+<li>「直前の選択へ戻る」→「直前のジャンプ元へ戻る」</li>
+<li>ブランチ履歴：次ページに一致があり得るときの案内</li>
+<li>ステータス：「未ステージの差分はありません」→ 現在の絞り込みが対象外である旨</li>
+<li>内容検索：1行100箇所超の一致に「240箇所中100箇所を強調」</li>
+<li>同じコミットを指す別名タグの比較に「コミット差分は0件」</li>
+<li>worktree比較コマンドに終了コードの読み方（内容またはファイルモード）</li>
+</ul>
+
+<h2>確認</h2>
+<p>frontend 781/781、tsc OK、backend 513 passed。全項目を Claude_Browser で本番 http://localhost:4412 の実データ（git-manager / design_db / thinkplatform）で確認。Codexレビュー3回（採用9件・不採用は未追跡の backend/uv.lock 3件）。</p>
+</html>

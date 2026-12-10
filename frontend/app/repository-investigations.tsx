@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { agentStateLabel, agentTaskState } from "./agent-overview.mjs";
 import { fileStatusDescription } from "./file-status.mjs";
+import { shellQuote } from "./status-file-tools.mjs";
 import { buildWorktreeOverlapDiffCommand, groupWorktreeOverlapPairs } from "./worktree-overlap-tools.mjs";
 import type { WorktreeOverlap, WorktreeOverlapPair } from "./worktree-overlap-tools.mjs";
 import CopyButton from "./copy-button";
@@ -94,6 +95,7 @@ function WorktreePairDetails({ pair }: { pair: WorktreeOverlapPair }) {
         ? <p className="tag-explorer-note">比較コマンドを作れません。絶対パスが未取得です。</p>
         : <>
           <div className="tag-explorer-commit-meta"><code>{command}</code><CopyButton value={command} label="ファイル比較コマンドをコピー" /></div>
+          <p className="tag-explorer-note">出力なし・終了0なら同じ内容です。差分が表示されて終了1なら、Gitが内容またはファイルモード（実行権限など）の違いを検出しています。</p>
           <p className="tag-explorer-note">片方で削除されたパスや改名元のパスは、実ファイルがない場合に比較できません。</p>
         </>)}
   </details>;
@@ -115,6 +117,8 @@ function Investigation(props: InvestigationProps) {
   const overlaps = data?.overlaps?.filter(item => overlapWorktree === "" || item.worktrees.some(w => w.worktree === overlapWorktree));
   const overlapPairs = data?.overlaps && groupWorktreeOverlapPairs(data.overlaps)
     .filter(pair => overlapWorktree === "" || pair.worktrees.some(w => w.worktree === overlapWorktree));
+  const overlappingPaths = overlaps && new Set(overlaps.map(item => item.path).filter(Boolean));
+  const overlappingWorktrees = overlaps && new Set(overlaps.flatMap(item => item.worktrees.map(w => w.worktree)).filter(Boolean));
   const commits = tipsOnly ? data?.commits?.filter(c => c.is_tip === true) : data?.commits;
   const invalidDates = kind === "search" && fields.since !== "" && fields.until !== "" && fields.since > fields.until;
   const dateErrorId = `${inputId}-date-error`;
@@ -181,7 +185,18 @@ function Investigation(props: InvestigationProps) {
           {kind === "search" && data.commits && data.commits.length > 0 && <p className="tag-explorer-note">{data.offset! + 1}〜{data.offset! + data.commits.length}件目を表示</p>}
           {data.left && <p className="tag-explorer-note">A: {data.left} @ {data.left_sha?.slice(0, 12)} ／ B: {data.right} @ {data.right_sha?.slice(0, 12)}</p>}
           {data.command && <p className="tag-explorer-note">{kind === "search" && "再現用コマンド（対象リポジトリで実行） "}<code>{data.command}</code>{kind === "search" && <> <CopyButton value={data.command} label="再現用コマンドをコピー" /></>}</p>}
-          {kind === "overlaps" && data.complete === false && <p className="tag-explorer-error" role="alert">取得できたworktreeのみを集計しました。未取得のworktree {data.unavailable?.length ? data.unavailable.join("、") : "未取得"}</p>}
+          {kind === "overlaps" && overlappingPaths && overlappingWorktrees && overlapPairs && <p className="tag-explorer-note">
+            {overlappingPaths.size}ファイル・{overlappingWorktrees.size} worktree・{overlapPairs.length}組{data.complete === false && "（取得できたworktreeのみを集計）"}
+          </p>}
+          {kind === "overlaps" && data.complete === false && (data.unavailable?.length ? <details className="tag-explorer-commit">
+            <summary className="tag-explorer-collapse-label">未取得のworktree（{data.unavailable.length}件）</summary>
+            <ul className="repository-investigation-list">
+              {data.unavailable.map(worktree => <li key={worktree} className="tag-explorer-commit-meta">
+                <code>{worktree}</code>
+                <CopyButton value={`git -C ${shellQuote(worktree)} status --short`} label="状態確認コマンドをコピー" />
+              </li>)}
+            </ul>
+          </details> : <p className="tag-explorer-error" role="alert">未取得のworktreeのパスは取得できませんでした。</p>)}
           {kind === "overlaps" && data.complete == null && <p className="tag-explorer-note">集計範囲は未取得です。</p>}
           {kind === "overlaps" && overlapWorktrees && overlapWorktrees.length > 0 && <div className="tag-explorer-tools">
             <label>

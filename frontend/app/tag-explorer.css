@@ -39,12 +39,28 @@
 }
 
 .tag-explorer-heading h3,
+.tag-explorer-head h4,
 .tag-explorer-detail-heading h3,
 .tag-explorer-annotation h4,
 .tag-explorer-target h4 {
   margin: 0;
   color: var(--control-ink);
   font: 700 14px/1.4 var(--control-sans);
+}
+
+.tag-explorer-head { margin-top: 14px; }
+
+.tag-explorer-head-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.tag-explorer-head-tags button[aria-pressed="true"] {
+  border-color: var(--control-blue);
+  background: var(--control-blue-soft);
 }
 
 .tag-explorer-heading p,

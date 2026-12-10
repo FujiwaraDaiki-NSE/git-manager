@@ -119,6 +119,7 @@ export function comparisonModeLabel(mode) {
 export function pinnedComparisonUrl(origin, path, result) {
   const url = new URL("/project", origin);
   url.search = new URLSearchParams({ path, tab: "info" }).toString();
+  url.hash = "#commit-compare";
   return buildInvestigationShareUrl(url.href, "compare", {
     base: result.base, target: result.target, mode: result.mode,
   });

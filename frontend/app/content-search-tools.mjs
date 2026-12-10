@@ -177,6 +177,17 @@ function markdownBoolean(value) {
   return value ? "true" : "false";
 }
 
+function markdownLiteral(value) {
+  return value.split(/\r\n|\r|\n/u).map((line) => {
+    if (line === "") return "";
+    let longestRun = 0;
+    for (const run of line.matchAll(/`+/gu)) longestRun = Math.max(longestRun, run[0].length);
+    const fence = "`".repeat(longestRun + 1);
+    const padding = /^ +$/u.test(line) ? "" : " ";
+    return `${fence}${padding}${line}${padding}${fence}`;
+  }).join("<br>");
+}
+
 function requiredContext(context) {
   if (context === null) return null;
   if (!context || typeof context !== "object") throw new TypeError("context must be a context object or null");
@@ -206,7 +217,7 @@ export function contentSearchInvestigationMarkdown(match, metadata, context, pre
     `- リポジトリ: ${markdownValue(validated.repository_path)}`,
     `- 固定ハッシュ: ${markdownValue(validated.pinned_hash)}`,
     `- サーバー検索リビジョン: ${markdownValue(validated.input.revision)}`,
-    `- サーバー検索語: ${markdownValue(validated.input.query)}`,
+    `- サーバー検索語: ${markdownLiteral(validated.input.query)}`,
     `- 大文字・小文字を区別: ${markdownBoolean(validated.input.case_sensitive)}`,
     `- サーバー検索ディレクトリ: ${validated.input.directory === "" ? "ルート全体" : markdownValue(validated.input.directory)}`,
     `- サーバー取得行数: ${validated.coverage.server_matches}`,
@@ -221,7 +232,7 @@ export function contentSearchInvestigationMarkdown(match, metadata, context, pre
     "",
     `- path: ${markdownValue(match.path)}`,
     `- 行: ${match.line}`,
-    `- 内容: ${markdownValue(match.text)}`,
+    `- 内容: ${markdownLiteral(match.text)}`,
     "",
     "## 取得済みコンテキスト",
     "",

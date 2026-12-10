@@ -375,20 +375,21 @@ test("reflog comparison uses the explicitly chosen rows across filters and clear
   assert.equal(olderLink(), undefined);
 });
 
-test("tag comparison preserves explicit order across searches and uses only commit target hashes", async () => {
+test("tag comparison preserves explicit order across searches and retains unchanged tags independently on refresh", async () => {
   const Compare = () => null;
   const Copy = () => null;
   const old = { name: "v0.6.130", type: "annotated", hash: "a".repeat(40), peeled_hash: "b".repeat(40), peeled_type: "commit" };
   const next = { name: "v0.6.131", type: "lightweight", hash: "c".repeat(40), peeled_hash: "c".repeat(40), peeled_type: "commit" };
   const blob = { ...old, name: "blob", peeled_type: "blob" };
+  let tags = [old, next, blob];
   const tagExplorer = componentHarness("tag-explorer.tsx", {
     "./commit-compare": { default: Compare },
     "./copy-button": { default: Copy },
     "./tag-explorer-tools.mjs": tagTools,
     "./tag-investigation-tools.mjs": tagInvestigation,
-  }, async () => ({ ok: true, json: async () => ({ tags: [old, next, blob] }) }));
+  }, async () => ({ ok: true, json: async () => ({ tags }) }));
   const path = "/repos/thinkplatform lib";
-  const render = () => tagExplorer({ path });
+  const render = () => tagExplorer({ path, projectWorktrees: [] });
   const refresh = () => findNode(render(), (node) => node.props.className === "tag-explorer-refresh").props.onClick();
   const select = (tag) => findNode(render(), (node) => node.props["aria-label"] === `${tag.name}の詳細を表示`).props.onClick();
   const compare = () => findNode(render(), (node) => node.type === Compare);
@@ -415,11 +416,61 @@ test("tag comparison preserves explicit order across searches and uses only comm
   assert.equal(copyRangeLog().props.value, command);
   assert.ok(findNode(render(), (node) => node.type === "code" && node.props.children === command));
 
+  tags = tags.map((tag) => ({ ...tag }));
   refresh();
   await setImmediate();
-  select(next);
+  assert.equal(copyRangeLog().props.value, command);
+
+  tags = [old, { ...next, peeled_hash: "d".repeat(40) }, blob];
+  refresh();
+  await setImmediate();
   assert.equal(compare(), undefined);
   assert.equal(copyRangeLog(), undefined);
+  assert.ok(findNode(render(), (node) => node.props.children === "比較元を解除"));
+  select(next);
+  assert.equal(compare().props.laneComparison.target, tags[1].peeled_hash);
+
+  tags = [{ ...old, hash: "e".repeat(40) }, tags[1], blob];
+  refresh();
+  await setImmediate();
+  assert.equal(compare(), undefined);
+  assert.equal(findNode(render(), (node) => node.props.children === "比較元を解除"), undefined);
+  assert.ok(setBase(next));
+});
+
+test("main worktree HEAD lists all matching commit tags and their selection shows a zero-commit comparison for aliases", async () => {
+  const release = { name: "v2", type: "lightweight", hash: "commit-2", peeled_hash: "commit-2", peeled_type: "commit" };
+  const alias = { ...release, name: "v2-rc.3", type: "annotated", hash: "tag-object" };
+  const previous = { ...release, name: "v1", hash: "commit-1", peeled_hash: "commit-1" };
+  const nonCommit = { ...alias, name: "tree", peeled_type: "tree" };
+  const tagExplorer = componentHarness("tag-explorer.tsx", {
+    "./commit-compare": { default: () => null },
+    "./copy-button": { default: () => null },
+    "./tag-explorer-tools.mjs": tagTools,
+    "./tag-investigation-tools.mjs": tagInvestigation,
+  }, async () => ({ ok: true, json: async () => ({ tags: [release, alias, previous, nonCommit] }) }));
+  const render = () => tagExplorer({ path: "/repo", projectWorktrees: [
+    { is_main: false, head: previous.peeled_hash },
+    { is_main: true, head: release.peeled_hash },
+  ] });
+  const find = (predicate) => findNode(render(), predicate);
+  const headButton = (name) => findNode(find((node) => node.props.className === "tag-explorer-head"),
+    (node) => node.type === "button" && node.props.children === name);
+
+  find((node) => node.props.className === "tag-explorer-refresh").props.onClick();
+  await setImmediate();
+  assert.equal(headButton(previous.name), undefined);
+  assert.equal(headButton(nonCommit.name), undefined);
+  headButton(release.name).props.onClick();
+  assert.equal(headButton(release.name).props["aria-pressed"], true);
+  find((node) => node.props["aria-label"] === `${release.name} を比較元にする`).props.onClick();
+  headButton(alias.name).props.onClick();
+  assert.equal(headButton(alias.name).props["aria-pressed"], true);
+  const zeroMessage = "両タグは同じコミットを指しています。コミット差分は0件です";
+  assert.ok(find((node) => node.props.children === zeroMessage));
+  find((node) => node.props["aria-label"] === `${previous.name}の詳細を表示`).props.onClick();
+  assert.equal(find((node) => node.props.children === zeroMessage), undefined);
+  assert.ok(find((node) => node.props.children === "タグ間のコミット一覧"));
 });
 
 test("tag representatives expose selectable aliases and timestamps identify their source", async () => {
@@ -439,7 +490,7 @@ test("tag representatives expose selectable aliases and timestamps identify thei
     "./tag-explorer-tools.mjs": tagTools,
     "./tag-investigation-tools.mjs": tagInvestigation,
   }, async () => ({ ok: true, json: async () => ({ tags: [lightweight, annotated, previous, next] }) }));
-  const render = () => tagExplorer({ path: "/repos/example" });
+  const render = () => tagExplorer({ path: "/repos/example", projectWorktrees: [] });
   const aliasDetails = () => findNode(render(), (node) => node.type === "details" && node.props.className === "tag-explorer-aliases");
   const aliasButton = (tree) => findNode(tree, (node) => node.props["aria-label"] === "release-bの詳細を表示");
 

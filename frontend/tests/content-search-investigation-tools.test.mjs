@@ -23,13 +23,15 @@ const matches = [
 ];
 const conditions = (overrides) => ({ extension: null, lineFrom: '', lineTo: '', excludedQuery: '', hideReviewed: false, reviewedKeys: new Set(), ...overrides });
 
-test('content comparison uses distinct paths and ignores line changes within a shared file', () => {
+test('content comparison reports exclusive paths and changed line counts in comparison order', () => {
   const base = { truncated: false, matches: matches.slice(0, 3) };
-  const target = { truncated: false, matches: [{ ...matches[0], line: 42 }, ...matches.slice(3)] };
+  const target = { truncated: false, matches: [{ ...matches[0], line: 42 }, ...matches.slice(2, 4)] };
   assert.deepEqual(compareContentSearchPaths(base, target), {
-    added: ['.gitignore', 'scripts/check'],
-    removed: ['docs/guide.md'],
+    added: ['.gitignore'],
+    removed: [],
+    changed: [{ path: 'src/a.TS', baseCount: 2, targetCount: 1 }],
   });
+  assert.deepEqual(compareContentSearchPaths(target, base).changed, [{ path: 'src/a.TS', baseCount: 1, targetCount: 2 }]);
 });
 
 test('content comparison leaves the path differences unknown if either result is truncated', () => {

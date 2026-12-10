@@ -33,6 +33,8 @@ function loadSwitcher({ react, projects, projectsError, window }) {
   runInNewContext(outputText, {
     exports,
     window,
+    document: { activeElement: null },
+    HTMLElement: class {},
     require(name) {
       if (name.endsWith('.css')) return {};
       if (name === 'react') return react;
@@ -56,6 +58,46 @@ function renderSwitcher({ open, query, projects, projectsError, currentPath = nu
   });
   return renderToStaticMarkup(React.createElement(Switcher, { currentPath, homeQuery: null }));
 }
+
+test('Ctrl+K and Meta+K suppress repeated presses without toggling the switcher', () => {
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    let open = false;
+    let shortcut;
+    let effect;
+    let hook = 0;
+    const React = require('react');
+    const Switcher = loadSwitcher({
+      projects: [], projectsError: null,
+      window: { addEventListener: (type, handler) => { if (type === 'keydown') shortcut = handler; } },
+      react: {
+        ...React,
+        useState: initial => hook++ === 0 ? [open, value => { open = value; }] : React.useState(initial),
+        useEffect: callback => { if (!effect) effect = callback; },
+      },
+    });
+    const render = () => {
+      hook = 0;
+      effect = null;
+      renderToStaticMarkup(React.createElement(Switcher, { currentPath: null, homeQuery: null }));
+      effect();
+    };
+    const press = repeat => {
+      let prevented = false;
+      shortcut({ [modifier]: true, key: 'k', repeat, preventDefault() { prevented = true; } });
+      assert.equal(prevented, true);
+    };
+
+    render();
+    press(false);
+    assert.equal(open, true);
+    render();
+    press(true);
+    press(true);
+    assert.equal(open, true);
+    press(false);
+    assert.equal(open, false);
+  }
+});
 
 test('a failed project refresh keeps matches and retry visible when projects are already available', () => {
   const retained = renderSwitcher({ open: true, query: '', projectsError: 'offline', projects: [

@@ -62,8 +62,14 @@ type TagDetail = TagSummary & {
 type LoadState = "idle" | "loading" | "ready" | "error";
 type TagCreatorDatePresence = "all" | "known" | "unknown";
 
-function isCommitTag(tag: TagSummary | undefined): tag is TagSummary & { peeled_hash: string } {
+function isCommitTag(tag: TagSummary | null): tag is TagSummary & { peeled_hash: string } {
   return tag?.peeled_type === "commit" && Boolean(tag.peeled_hash);
+}
+
+function retainTag(tags: TagSummary[], previous: TagSummary | null) {
+  if (previous === null) return null;
+  return tags.find((tag) => tag.name === previous.name && tag.hash === previous.hash
+    && tag.peeled_hash === previous.peeled_hash) ?? null;
 }
 
 function exactDate(value: string | null) {
@@ -183,13 +189,16 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
   const [sort, setSort] = useState("name");
   const [collapseTargets, setCollapseTargets] = useState(false);
   const [inventory, setInventory] = useState<TagInventory | null>(null);
-  const [selectedName, setSelectedName] = useState<string | null>(null);
-  const [comparisonBaseName, setComparisonBaseName] = useState<string | null>(null);
+  const [selectedTag, setSelectedTag] = useState<TagSummary | null>(null);
+  const [comparisonBase, setComparisonBase] = useState<TagSummary | null>(null);
+  const selectedName = selectedTag?.name ?? null;
   const [inventoryState, setInventoryState] = useState<LoadState>("idle");
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [detail, setDetail] = useState<TagDetail | null>(null);
   const [detailState, setDetailState] = useState<LoadState>("idle");
   const [detailError, setDetailError] = useState<string | null>(null);
+  // Bumped by the retry button: a kept selection does not restart the request.
+  const [detailAttempt, setDetailAttempt] = useState(0);
   const [commit, setCommit] = useState<CommitDetail | null>(null);
   const [commitState, setCommitState] = useState<LoadState>("idle");
   const [commitError, setCommitError] = useState<string | null>(null);
@@ -213,21 +222,9 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
       const result = await response.json() as TagInventory;
       if (controller.signal.aborted) return;
       if (!Array.isArray(result.tags)) throw new Error("タグ一覧の形式が不正です。");
-      // A refresh can replace a tag object while keeping its exact name.  Do
-      // not leave the old annotation or target commit attached to that name;
-      // abort the detail request before clearing the selection so its late
-      // response cannot repopulate stale data.
-      detailControllerRef.current?.abort();
-      detailControllerRef.current = null;
       setInventory(result);
-      setSelectedName(null);
-      setComparisonBaseName(null);
-      setDetail(null);
-      setDetailState("idle");
-      setDetailError(null);
-      setCommit(null);
-      setCommitState("idle");
-      setCommitError(null);
+      setSelectedTag((tag) => retainTag(result.tags, tag));
+      setComparisonBase((tag) => retainTag(result.tags, tag));
       setInventoryState("ready");
     } catch (caught) {
       if (controller.signal.aborted) return;
@@ -243,8 +240,8 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
     detailControllerRef.current?.abort();
     inventoryAttemptRef.current = null;
     setInventory(null);
-    setSelectedName(null);
-    setComparisonBaseName(null);
+    setSelectedTag(null);
+    setComparisonBase(null);
     setInventoryState("idle");
     setInventoryError(null);
     setDetail(null);
@@ -295,7 +292,9 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
         const commitParams = new URLSearchParams({ path, hash: result.peeled_hash });
         const commitResponse = await fetch(`/api/repo/commit?${commitParams.toString()}`, { cache: "no-store", signal: controller.signal });
         if (!commitResponse.ok) throw new Error(await responseError(commitResponse));
-        setCommit(await commitResponse.json() as CommitDetail);
+        const commitResult = await commitResponse.json() as CommitDetail;
+        if (controller.signal.aborted) return;
+        setCommit(commitResult);
         setCommitState("ready");
       } catch (caught) {
         if (controller.signal.aborted) return;
@@ -314,7 +313,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
   // The detail state is intentionally not a dependency: this effect owns the
   // request and should not restart when its response arrives.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, selectedName]);
+  }, [path, selectedName, detailAttempt]);
 
   const filterOptions = useMemo(() => ({
     query,
@@ -346,10 +345,11 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
   }, [groups, selectedName, visible]);
   const selectionVisibility = useMemo(() => tagSelectionVisibility(filtered, visible, selectedName), [filtered, selectedName, visible]);
   const tagReport = useMemo(() => detail ? tagInvestigationMarkdown(detail, path, commit) : null, [commit, detail, path]);
-  const selectedTag = inventory?.tags.find((tag) => tag.name === selectedName);
-  const comparisonBase = inventory?.tags.find((tag) => tag.name === comparisonBaseName);
-  const canSetBase = isCommitTag(selectedTag) && selectedTag.name !== comparisonBaseName;
+  const mainWorktree = projectWorktrees.find((worktree) => worktree.is_main);
+  const headTags = inventory?.tags.filter((tag) => isCommitTag(tag) && tag.peeled_hash === mainWorktree?.head);
+  const canSetBase = isCommitTag(selectedTag) && selectedTag.name !== comparisonBase?.name;
   const canCompare = canSetBase && isCommitTag(comparisonBase);
+  const sameCommit = canCompare && comparisonBase.peeled_hash === selectedTag.peeled_hash;
   const rangeLogCommand = canCompare
     ? comparisonReproductionCommand(path, `git log --oneline ${comparisonBase.peeled_hash}..${selectedTag.peeled_hash}`)
     : null;
@@ -407,7 +407,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
     || datePresence !== TAG_CREATOR_DATE_ALL
     || sort !== "name"
     || collapseTargets;
-  const clearSelection = () => setSelectedName(null);
+  const clearSelection = () => setSelectedTag(null);
 
   return (
     <details className="tag-explorer" onToggle={onToggle}>
@@ -422,6 +422,14 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
         {inventoryError && <div className="tag-explorer-error" role="alert"><span>{inventoryError}</span><button type="button" onClick={() => void loadInventory(true)}>再試行</button></div>}
 
         {inventory && <>
+          {headTags && headTags.length > 0 && <section className="tag-explorer-head" aria-label="メインworktreeのHEADに付いたタグ">
+            <h4>メインworktreeのHEADに付いたタグ</h4>
+            <div className="tag-explorer-head-tags">
+              {headTags.map((tag) => (
+                <button key={tag.name} className="tag-explorer-detail-button" type="button" onClick={() => setSelectedTag(tag)} aria-pressed={tag.name === selectedName}>{tag.name}</button>
+              ))}
+            </div>
+          </section>}
           <div className="tag-explorer-tools" role="group" aria-label="タグ一覧の絞り込みと操作">
             <label><span>タグ名を検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="例: v2.0" /></label>
             <label>
@@ -461,13 +469,13 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
                   {groups.map(([tag, ...aliases]) => (
                     <tr key={tag.name} className={tag.name === selectedName ? "is-selected" : undefined}>
                       <td>
-                        <button className="tag-explorer-select" type="button" onClick={() => setSelectedName(tag.name)} aria-pressed={tag.name === selectedName}><strong>{tag.name}</strong></button>
+                        <button className="tag-explorer-select" type="button" onClick={() => setSelectedTag(tag)} aria-pressed={tag.name === selectedName}><strong>{tag.name}</strong></button>
                         {aliases.length > 0 && <details className="tag-explorer-aliases">
                           <summary className="tag-explorer-collapse-label">同一対象 {aliases.length + 1}件</summary>
                           <ul>
                             {aliases.map((alias) => (
                               <li key={alias.name}>
-                                <button className="tag-explorer-select" type="button" onClick={() => setSelectedName(alias.name)} aria-pressed={alias.name === selectedName} aria-label={`${alias.name}の詳細を表示`}>{alias.name}</button>
+                                <button className="tag-explorer-select" type="button" onClick={() => setSelectedTag(alias)} aria-pressed={alias.name === selectedName} aria-label={`${alias.name}の詳細を表示`}>{alias.name}</button>
                               </li>
                             ))}
                           </ul>
@@ -477,7 +485,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
                       <td><code title={tag.hash}>{shortHash(tag.hash)}</code><CopyButton value={tag.hash} label={`${tag.name} の${tagRefHashLabel(tag)}をコピー`} /></td>
                       <td><code title={tag.peeled_hash || undefined}>{shortHash(tag.peeled_hash)}</code><span className="tag-explorer-target-type">{tag.peeled_type || "対象不明"}</span></td>
                       <td><TagCreator tag={tag} /></td>
-                      <td><button className="tag-explorer-detail-button" type="button" onClick={() => setSelectedName(tag.name)} aria-label={`${tag.name}の詳細を表示`}>詳細</button></td>
+                      <td><button className="tag-explorer-detail-button" type="button" onClick={() => setSelectedTag(tag)} aria-label={`${tag.name}の詳細を表示`}>詳細</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -485,20 +493,20 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
             </div>
           )}
           <div className="tag-explorer-navigation" role="group" aria-label="表示中タグの移動">
-            <button type="button" className="tag-explorer-export" onClick={() => navigation.previous && setSelectedName(navigation.previous.name)} disabled={navigation.previous === null} aria-label="前の表示中タグを選択">← 前のタグ</button>
+            <button type="button" className="tag-explorer-export" onClick={() => navigation.previous && setSelectedTag(navigation.previous)} disabled={navigation.previous === null} aria-label="前の表示中タグを選択">← 前のタグ</button>
             <span role="status">{navigation.index >= 0 ? `選択 ${navigation.index + 1} / ${navigation.count}` : selectedName ? selectionVisibility === "collapsed" ? "選択中タグは同一対象に集約されています" : "選択中タグは現在の条件外です" : "タグを選択してください"}</span>
-            <button type="button" className="tag-explorer-export" onClick={() => navigation.next && setSelectedName(navigation.next.name)} disabled={navigation.next === null} aria-label="次の表示中タグを選択">次のタグ →</button>
+            <button type="button" className="tag-explorer-export" onClick={() => navigation.next && setSelectedTag(navigation.next)} disabled={navigation.next === null} aria-label="次の表示中タグを選択">次のタグ →</button>
           </div>
           {(canSetBase || comparisonBase) && <section className="tag-explorer-comparison" aria-label="タグ間の比較">
             <div className="tag-explorer-comparison-controls">
               {comparisonBase && <>
                 <span role="status">比較元 <code>{comparisonBase.name}</code></span>
-                <button type="button" className="tag-explorer-export" onClick={() => setComparisonBaseName(null)}>比較元を解除</button>
+                <button type="button" className="tag-explorer-export" onClick={() => setComparisonBase(null)}>比較元を解除</button>
               </>}
-              {canSetBase && <button type="button" className="tag-explorer-export" onClick={() => setComparisonBaseName(selectedTag.name)} aria-label={`${selectedTag.name} を比較元にする`}>比較元にする</button>}
+              {canSetBase && <button type="button" className="tag-explorer-export" onClick={() => setComparisonBase(selectedTag)} aria-label={`${selectedTag.name} を比較元にする`}>比較元にする</button>}
             </div>
             {rangeLogCommand !== null && <div className="commit-compare-command">
-              <div><span>タグ間のコミット一覧</span><code>{rangeLogCommand}</code></div>
+              <div><span>{sameCommit ? "両タグは同じコミットを指しています。コミット差分は0件です" : "タグ間のコミット一覧"}</span><code>{rangeLogCommand}</code></div>
               <CopyButton value={rangeLogCommand} label="タグ間のコミット一覧コマンドをコピー" />
             </div>}
             {canCompare && <CommitCompare
@@ -515,8 +523,9 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
           </section>}
         </>}
 
-        {detailState === "loading" && <p className="tag-explorer-state" role="status">選択したタグを読み込んでいます…</p>}
-        {detailError && <p className="tag-explorer-error" role="alert">{detailError}</p>}
+        {selectedTag && detailState === "loading" && <p className="tag-explorer-state" role="status">選択したタグを読み込んでいます…</p>}
+        {selectedTag && detailError && <p className="tag-explorer-error" role="alert">{detailError}</p>}
+        {selectedTag && (detailState === "error" || commitState === "error") && <button type="button" className="tag-explorer-export" onClick={() => setDetailAttempt((attempt) => attempt + 1)}>タグの詳細を再取得</button>}
         {detail && detail.name === selectedName && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><span>{tagRefHashLabel(detail)}<br /><code>{detail.hash}</code></span><CopyButton value={detail.hash} label={`${detail.name} の${tagRefHashLabel(detail)}をコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div>
           <TagWorktreeMatches detail={detail} worktrees={projectWorktrees} lanes={projectLanes} />
         </section>}
