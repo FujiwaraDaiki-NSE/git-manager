@@ -239,3 +239,11 @@ test("refreshing the graph clears the selected commit only when it is missing fr
   assert.equal(commitPane().props.hash, head.hash);
   assert.equal(commitPane().props.fromArrow, true);
 });
+
+test("絞り込みなしで対象がない差分コマンドは絞り込みを理由にしない", () => {
+  const renderPane = interactiveRender("StatusPane");
+  const repo = { path: "/linked", entries: [{ xy: ".M", path: "unstaged.txt", original_path: null }] };
+  const markup = renderToStaticMarkup(renderPane({ repo }));
+  assert.match(markup, /ステージ済みの差分はありません。/);
+  assert.doesNotMatch(markup, /現在の絞り込みに、ステージ済み/);
+});
