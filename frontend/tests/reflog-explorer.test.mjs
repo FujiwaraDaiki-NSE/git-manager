@@ -109,6 +109,22 @@ test("同じコミットの操作を切り替えても詳細欄を維持し、�
   assert.equal(pane().props.hash, records[2].hash);
 });
 
+test("同じ日時の操作を切り替えると各行のselectorと完全SHAを表示する", async () => {
+  const sameSecond = [records[0], { ...records[2], selector: "HEAD@{1}", date: records[0].date }];
+  const { get, input, button } = explorer({ ...availableInventory, records: sameSecond });
+  input().onChange({ target: { value: "HEAD" } });
+  button("このrefを調査").onClick();
+  await setImmediate();
+
+  const detail = () => get((node) => node.props["aria-labelledby"] === "reflog-explorer-operation-title");
+  button("操作を表示").onClick();
+  for (const [index, { selector, hash }] of sameSecond.entries()) {
+    if (index > 0) button("次の操作 →").onClick();
+    assert.ok(find(detail(), (node) => node.type === "code" && node.props.children === selector));
+    assert.equal(get((node) => node.type.name === "CommitDetailPane").props.hash, hash);
+  }
+});
+
 test("無効なrefには修正方法を関連付け、有効なEnter操作で入力どおりに取得する", async () => {
   const { get, input, button, requests } = explorer(availableInventory);
   const enter = (isComposing = false) => input().onKeyDown({

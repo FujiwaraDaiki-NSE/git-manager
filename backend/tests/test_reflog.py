@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -34,7 +35,8 @@ def test_reads_actual_reflog_time_and_checkout_reset_actions(tmp_path: Path):
     first = git(repo, "rev-parse", "HEAD").strip()
     git(repo, "commit", "--allow-empty", "-qm", "second")
     second = git(repo, "rev-parse", "HEAD").strip()
-    git(repo, "reset", "--hard", first)
+    reset_date = "2026-12-03T08:48:28+09:00"
+    git(repo, "reset", "--hard", first, env={**os.environ, "GIT_COMMITTER_DATE": reset_date})
     git(repo, "checkout", "-qb", "topic")
     git(repo, "checkout", "-q", "main")
 
@@ -52,7 +54,42 @@ def test_reads_actual_reflog_time_and_checkout_reset_actions(tmp_path: Path):
     assert all(row["date"] and "T" in row["date"] for row in result["records"])
     # The timestamp comes from the reflog selector, not from the pointed
     # commit's committer date.
-    assert all(row["date"] == row["selector"].split("@{", 1)[1][:-1] for row in result["records"])
+    assert next(row for row in result["records"] if "reset:" in row["message"])["date"] == reset_date
+
+
+@pytest.mark.parametrize("ref", ["HEAD", "refs/heads/main"])
+def test_same_second_selectors_resolve_to_each_record_hash(tmp_path: Path, ref: str):
+    repo = make_repo(tmp_path)
+    date = "2026-12-03T08:48:28+09:00"
+    env = {**os.environ, "GIT_COMMITTER_DATE": date}
+    git(repo, "commit", "--allow-empty", "-qm", "first operation", env=env)
+    git(repo, "commit", "--allow-empty", "-qm", "second operation", env=env)
+
+    result = reflog.get_reflog(str(repo), ref)
+
+    assert result is not None
+    newest, older = result["records"][:2]
+    assert newest["date"] == older["date"] == date
+    assert newest["hash"] != older["hash"]
+    assert [newest["selector"], older["selector"]] == [f"{ref}@{{0}}", f"{ref}@{{1}}"]
+    for row in (newest, older):
+        assert git(repo, "rev-parse", row["selector"]).strip() == row["hash"]
+
+
+def test_head_selectors_keep_gits_ordinals_after_branch_rename(tmp_path: Path):
+    repo = make_repo(tmp_path)
+    rename_date = "2026-12-03T08:48:28+09:00"
+    git(repo, "branch", "-m", "renamed", env={**os.environ, "GIT_COMMITTER_DATE": rename_date})
+    git(repo, "commit", "--allow-empty", "-qm", "after rename")
+
+    result = reflog.get_reflog(str(repo), "HEAD")
+
+    assert result is not None
+    records = result["records"]
+    assert [row["selector"] for row in records] == ["HEAD@{0}", "HEAD@{1}", "HEAD@{3}"]
+    assert records[1]["date"] == rename_date
+    for row in records:
+        assert git(repo, "rev-parse", row["selector"]).strip() == row["hash"]
 
 
 def test_full_refs_and_missing_ref_are_explicit(tmp_path: Path):

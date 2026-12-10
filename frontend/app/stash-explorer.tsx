@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import CopyButton from "./copy-button";
 import CommitFiles from "./commit-files";
@@ -16,6 +16,7 @@ import type { StashSummary } from "./stash-explorer-tools.mjs";
 import "./stash-explorer.css";
 
 const {
+  STASH_EXPLORER_ID,
   adjacentStashes,
   filterStashes,
   stashCommand,
@@ -97,7 +98,7 @@ async function fetchStash(path: string, hash: string, signal: AbortSignal): Prom
 
 async function fetchComparedFiles(path: string, base: string, target: string, signal: AbortSignal): Promise<Numstat[]> {
   const params = new URLSearchParams({ path, base, target, mode: "direct" });
-  const response = await fetch(`/api/repo/compare?${params.toString()}`, { cache: "no-store", signal });
+  const response = await fetch(`/api/repo/compare-files?${params.toString()}`, { cache: "no-store", signal });
   if (!response.ok) throw new Error("差分のパスは未取得です。");
   const result = await response.json() as { files: Numstat[] };
   if (!Array.isArray(result.files)) throw new Error("差分のパスは未取得です。");
@@ -177,7 +178,12 @@ function StashCommittedPathResult({ path, base, head, tracked }: { path: string;
   return <StashPathList label="両側で変更" paths={stashCommittedOverlap(tracked, files)} />;
 }
 
-function StashSavedPathSearch({ path, stashes, onSelect }: { path: string; stashes: StashSummary[]; onSelect: (hash: string) => void }) {
+function StashSavedPathSearch({ path, stashes, onSelect, resultsRef }: {
+  path: string;
+  stashes: StashSummary[];
+  onSelect: (hash: string, opener: HTMLButtonElement) => void;
+  resultsRef: (element: HTMLDivElement | null) => void;
+}) {
   const [file, setFile] = useState("");
   const [selected, setSelected] = useState(new Set<string>());
   const [result, setResult] = useState<{ matches: StashSummary[]; unavailable: StashSummary[] } | null>(null);
@@ -246,12 +252,12 @@ function StashSavedPathSearch({ path, stashes, onSelect }: { path: string; stash
       </form>
       {loading && <p className="stash-explorer-state" role="status">選んだstashを検索しています…</p>}
       {result && (
-        <div className="stash-explorer-path-search-results stash-explorer-paths">
+        <div ref={resultsRef} className="stash-explorer-path-search-results stash-explorer-paths">
           <p className="stash-explorer-state" role="status">一致 {result.matches.length}件</p>
           {result.matches.length > 0 && (
             <ul>{result.matches.map(({ hash, selector, subject }) => (
               <li key={hash}>
-                <button className="stash-explorer-select" type="button" disabled={!stashes.some((stash) => stash.hash === hash)} onClick={() => onSelect(hash)}>
+                <button className="stash-explorer-select" type="button" disabled={!stashes.some((stash) => stash.hash === hash)} onClick={(event) => onSelect(hash, event.currentTarget)}>
                   <strong><code>{shortHash(hash)}</code> · {subject}</strong>
                   <span>{selector}の詳細を開く</span>
                 </button>
@@ -460,7 +466,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   const [hasUntrackedFilter, setHasUntrackedFilter] = useState(false);
   const [inventory, setInventory] = useState<StashInventory | null>(null);
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
-  const [inspectionHash, setInspectionHash] = useState<string | null>(null);
+  const [inspectionOpener, setInspectionOpener] = useState<HTMLButtonElement | null>(null);
   const [worktreePath, setWorktreePath] = useState<string | null>(null);
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
@@ -473,7 +479,13 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
   const inventoryControllerRef = useRef<AbortController | null>(null);
   const detailControllerRef = useRef<AbortController | null>(null);
   const detailHeadingRef = useRef<HTMLHeadingElement | null>(null);
-  const rowActionId = useId();
+  const explorerRef = useRef<HTMLDetailsElement | null>(null);
+
+  useEffect(() => {
+    if (window.location.hash !== `#${STASH_EXPLORER_ID}`) return;
+    setOpen(true);
+    explorerRef.current?.scrollIntoView();
+  }, []);
 
   const loadInventory = useCallback(async (force = false) => {
     if (!force && inventoryAttemptRef.current === path) return;
@@ -510,7 +522,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
     setInventory(null);
     setHeadParent(null);
     setSelectedHash(null);
-    setInspectionHash(null);
+    setInspectionOpener(null);
     setWorktreePath(null);
     setInventoryError(null);
     setDetail(null);
@@ -622,25 +634,27 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
     }
   };
 
-  const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
-    setOpen(event.currentTarget.open);
-  };
-
-  const inspectStash = (hash: string) => {
+  const inspectStash = (hash: string, opener: HTMLButtonElement) => {
     flushSync(() => {
       setSelectedHash(hash);
-      setInspectionHash(hash);
+      setInspectionOpener(opener);
     });
     detailHeadingRef.current?.focus();
   };
 
-  const returnToStashRow = () => {
-    document.getElementById(`${rowActionId}-${inspectionHash}`)?.focus();
-    setInspectionHash(null);
+  const returnToInspectionOpener = () => {
+    inspectionOpener?.focus();
+    setInspectionOpener(null);
   };
 
+  const trackSearchResults = useCallback((element: HTMLDivElement | null) => {
+    if (element !== null) return;
+    // The ref detaches before React removes the results from the DOM.
+    queueMicrotask(() => setInspectionOpener((opener) => opener?.isConnected ? opener : null));
+  }, []);
+
   return (
-    <details className="stash-explorer" onToggle={onToggle}>
+    <details id={STASH_EXPLORER_ID} ref={explorerRef} className="stash-explorer" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>stashを調べる <span>一覧・検索・差分</span></summary>
       <div className="stash-explorer-body">
         <div className="stash-explorer-heading">
@@ -733,7 +747,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                         </td>
                         <td><time dateTime={stash.date}>{exactDate(stash.date)}</time></td>
                         <td><code title={stash.hash}>{shortHash(stash.hash)}</code><CopyButton value={stash.hash} label="stash hashをコピー" /></td>
-                        <td><button id={`${rowActionId}-${stash.hash}`} className="stash-explorer-row-action" type="button" onClick={() => inspectStash(stash.hash)} aria-label={`${stash.subject || "subject未取得"}のstashを調べる`}>調べる</button></td>
+                        <td><button className="stash-explorer-row-action" type="button" onClick={(event) => inspectStash(stash.hash, event.currentTarget)} aria-label={`${stash.subject || "subject未取得"}のstashを調べる`}>調べる</button></td>
                       </tr>
                     ))}
                   </tbody>
@@ -745,7 +759,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
               <button type="button" className="subtle-button" onClick={() => navigation.previous && setSelectedHash(navigation.previous.hash)} disabled={navigation.previous === null} aria-label="前の表示中stashを選択">← 前のstash</button>
               <button type="button" className="subtle-button" onClick={() => navigation.next && setSelectedHash(navigation.next.hash)} disabled={navigation.next === null} aria-label="次の表示中stashを選択">次のstash →</button>
             </div>
-            <StashSavedPathSearch key={`path-search:${path}`} path={path} stashes={inventory.stashes} onSelect={setSelectedHash} />
+            <StashSavedPathSearch key={`path-search:${path}`} path={path} stashes={inventory.stashes} onSelect={inspectStash} resultsRef={trackSearchResults} />
             {inventory.stashes.length > 1 && <StashPairComparison key={path} path={path} stashes={inventory.stashes} />}
           </>
         )}
@@ -759,8 +773,8 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
               </div>
               <div className="stash-explorer-detail-actions">
                 <div className="stash-explorer-detail-hash"><code>{selectedStash.hash}</code><CopyButton value={selectedStash.hash} label="stash hashをコピー" /></div>
-                {inspectionHash !== null && visibleStashes.some(({ hash }) => hash === inspectionHash) && (
-                  <button className="stash-explorer-row-action" type="button" onClick={returnToStashRow}>一覧の元の行に戻る</button>
+                {inspectionOpener?.isConnected && (
+                  <button className="stash-explorer-row-action" type="button" onClick={returnToInspectionOpener}>元の操作に戻る</button>
                 )}
                 {detail && <CopyButton value={stashInvestigationMarkdown(detail, path)} label="選択したstashの調査レポートをコピー" />}
               </div>

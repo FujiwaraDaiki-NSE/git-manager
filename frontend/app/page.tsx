@@ -14,6 +14,7 @@ import WorkspaceExport from "./workspace-export";
 import ShortcutHelp from "./shortcut-help";
 import ProjectSwitcher from "./project-switcher";
 import { updateProjectUrl } from "./project-flow.mjs";
+import { STASH_EXPLORER_ID } from "./stash-explorer-tools.mjs";
 import ThemeControl from "./theme-control";
 import RescanControl from "./rescan-control";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -701,7 +702,7 @@ export default function Page() {
         <summary>stashがあるプロジェクト</summary>
         <ul className="project-card-clones">
           {stashProjects.map(({ id, name, path, stashes }) => <li key={id}>
-            <Link href={updateProjectUrl(projectHref(path, homeQuery), { tab: "info", range: "current" })} prefetch={false}>{name}</Link>
+            <Link href={`${updateProjectUrl(projectHref(path, homeQuery), { tab: "info", range: "current" })}#${STASH_EXPLORER_ID}`} prefetch={false}>{name}</Link>
             {" · "}<span>{stashes}件</span>
             {duplicateNames.has(name) && <> · <code>{path}</code></>}
           </li>)}

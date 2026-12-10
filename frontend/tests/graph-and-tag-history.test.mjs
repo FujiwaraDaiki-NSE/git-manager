@@ -185,8 +185,12 @@ test("graph pins the selected endpoint and compares the first two parents in the
   const start = findNode(render(base), (node) => node.type === "button" && node.props.children === "選択中のコミットを祖先経路の起点にする");
   start.props.onClick();
   const tree = render(merge.hash);
-  assert.match(renderToStaticMarkup(tree), /取得範囲では確認できず/);
-  assert.match(renderToStaticMarkup(tree), /graph-row-ancestry-start/);
+  const markup = renderToStaticMarkup(tree);
+  assert.match(markup, /この経路を確認。ほかの経路は取得範囲外の可能性あり/);
+  assert.equal((markup.match(/graph-node-ancestry/g) ?? []).length, 2);
+  assert.doesNotMatch(markup, /取得範囲では確認できず/);
+  assert.match(markup, /graph-row-ancestry-start/);
+  assert.match(renderToStaticMarkup(render(merge.hash, [{ ...merge, parents: [side], is_merge: false }, baseRow])), /取得範囲では確認できず/);
   const link = findNode(tree, (node) => node.props.children === "親同士を比較");
   const url = new URL(link.props.href, "http://localhost");
   assert.equal(url.pathname, "/project");
@@ -250,8 +254,11 @@ test("graph navigates to loaded children and HEAD, and explains when HEAD is out
   jump.props.onClick();
   assert.deepEqual(selected.at(-1), { hash: merge.hash, fromArrow: false });
   assert.equal(focused.at(-1), `graph-row-${merge.hash}`);
-  button(render(merge.hash), "直前の選択へ戻る").props.onClick();
+  rowElement(unrelated).props.onClick();
+  assert.deepEqual(selected.at(-1), { hash: unrelated.hash, fromArrow: false });
+  button(render(unrelated.hash), "直前のジャンプ元へ戻る").props.onClick();
   assert.deepEqual(selected.at(-1), { hash: parent.hash, fromArrow: false });
+  assert.equal(focused.at(-1), `graph-row-${parent.hash}`);
 
   const withoutHead = render(parent.hash, [first, parent]);
   const disabledJump = button(withoutHead, "HEADへ移動");
@@ -296,6 +303,26 @@ test("graph jumps to a unique SHA prefix and waits for a choice on multiple matc
   search("e1fc8b8");
   assert.match(renderToStaticMarkup(render()), /現在の取得範囲（2件）にありません/);
   assert.equal(selected.length, 2);
+
+  const refName = "origin/feat/plant-level-model-p10-finish";
+  rows[1].refs = [{ name: refName, kind: "remote" }, { name: "other-ref", kind: "tag" }];
+  const textSearch = () => findNode(render(), (node) => node.type === "form" && node.props.children[0].props.children[0] === "件名・参照名");
+  const submitText = (value) => {
+    findNode(textSearch(), (node) => node.props.type === "search").props.onChange({ target: { value } });
+    textSearch().props.onSubmit({ preventDefault() {} });
+  };
+  const textChoices = () => findNode(render(), (node) => node.props["aria-label"] === "件名・参照名の移動先候補");
+  submitText(rows[0].short);
+  assert.match(renderToStaticMarkup(textChoices()), new RegExp(rows[0].short));
+
+  submitText(` ${refName.toUpperCase()} `);
+  const candidates = textChoices();
+  assert.equal(candidates.props.children.length, 1);
+  assert.match(renderToStaticMarkup(candidates), new RegExp(refName));
+  assert.doesNotMatch(renderToStaticMarkup(candidates), /other-ref/);
+  candidates.props.children[0].props.children.props.onClick();
+  assert.equal(selected.at(-1), rows[1].hash);
+  assert.equal(focused.at(-1), `graph-row-${rows[1].hash}`);
 });
 
 test("reflog comparison uses the explicitly chosen rows across filters and clears on ref change", async () => {

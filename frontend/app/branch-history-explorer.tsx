@@ -245,6 +245,11 @@ export default function BranchHistoryExplorer({
   const shown = filtered.slice(0, visibleCount);
   const hasBuffered = shown.length < filtered.length;
   const canLoadPage = !dateRangeError && !hasBuffered && historyOffset !== null && Boolean(selectedRow?.history_heads.length);
+  const noMatchesMessage = dateRangeError
+    ? "日付範囲が無効なため、コミットを表示できません。"
+    : canLoadPage
+      ? `取得済み${records.length}件には一致しません。次のページを取得できます。`
+      : "取得済み履歴に一致するコミットはありません。条件を変えてください。";
 
   const authorOptions = useMemo(() => {
     const options = historyAuthors(records).map((author) => ({ value: encodeHistoryAuthor(author), label: author }));
@@ -400,7 +405,7 @@ export default function BranchHistoryExplorer({
                 : <a className="subtle-button" href={compareHref}>コミット比較を開く</a>}
             </div>}
 
-            {records.length === 0 ? <p className="branch-history-explorer-empty" role="status">{selectedRow.history_available ? "このブランチの取得済み履歴はありません。" : "履歴を取得できませんでした。"}</p> : filtered.length === 0 ? <p className="branch-history-explorer-empty" role="status">{dateRangeError ? "日付範囲が無効なため、コミットを表示できません。" : "取得済み履歴に一致するコミットはありません。条件を変えてください。"}</p> : <div className="branch-history-table-wrap" role="region" aria-label={`${selectedRow.name} のコミット履歴`} tabIndex={0}>
+            {records.length === 0 ? <p className="branch-history-explorer-empty" role="status">{selectedRow.history_available ? "このブランチの取得済み履歴はありません。" : "履歴を取得できませんでした。"}</p> : filtered.length === 0 ? <p className="branch-history-explorer-empty" role="status">{noMatchesMessage}</p> : <div className="branch-history-table-wrap" role="region" aria-label={`${selectedRow.name} のコミット履歴`} tabIndex={0}>
               <table className="branch-history-table">
                 <thead><tr><th scope="col">ハッシュ</th><th scope="col">件名</th><th scope="col">作成者</th><th scope="col">日時</th><th scope="col">種類</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
                 <tbody>{shown.map((commit) => <tr key={commit.hash}>

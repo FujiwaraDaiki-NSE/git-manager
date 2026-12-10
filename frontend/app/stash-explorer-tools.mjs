@@ -1,5 +1,7 @@
 import { isContainmentHash } from "./commit-containment-tools.mjs";
 
+export const STASH_EXPLORER_ID = "stash-explorer";
+
 /**
  * Pure helpers for the read-only stash explorer.
  *

@@ -42,6 +42,18 @@ export function encodeBlameAuthor(author) {
   return `${BLAME_AUTHOR_FILTER_PREFIX}${encodeURIComponent(author)}`;
 }
 
+export function retainBlameAuthorFilter(lines, selection) {
+  if (selection === "") return selection;
+  const available = selection === UNKNOWN_BLAME_AUTHOR_FILTER
+    ? hasUnknownBlameAuthor(lines)
+    : blameAuthors(lines).some((author) => encodeBlameAuthor(author) === selection);
+  return available ? selection : "";
+}
+
+export function retainBlameCommitFilter(lines, selection) {
+  return blameCommits(lines).includes(selection) ? selection : "";
+}
+
 /**
  * Filter only rows already returned by the current blame request.
  * ``authorFilter`` and ``commitFilter`` are exact matches; query is a

@@ -111,6 +111,18 @@ const project = (id, failures) => ({
   next_lane: null, next_lane_id: null,
 });
 
+test("Home links directly to stash only from the projects-with-stashes section", () => {
+  const alpha = project("/alpha", 0);
+  const beta = project("/beta", 0);
+  const html = home("")({
+    projectSummaries: [alpha, beta], projectsLoading: false, projectsError: null,
+    repos: new Map([[alpha.id, { path: alpha.id, stashes: 1 }], [beta.id, { path: beta.id, stashes: 0 }]]),
+  });
+  const links = [...html.matchAll(/href="([^"]*#stash-explorer)"/g)].map(([, href]) => href.replaceAll("&amp;", "&"));
+  assert.deepEqual(links, ["/project?path=%2Falpha&tab=info&range=current#stash-explorer"]);
+  assert.match(html, /href="[^"]*path=%2Falpha&amp;tab=flow&amp;range=7d"/);
+});
+
 test("Home keeps card order during interaction and applies the latest pending order once", () => {
   let focusAlpha;
   let blurAlpha;

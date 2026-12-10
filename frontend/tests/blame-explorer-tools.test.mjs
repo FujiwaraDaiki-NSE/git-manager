@@ -12,6 +12,8 @@ import {
   encodeBlameAuthor,
   filterBlameLines,
   hasUnknownBlameAuthor,
+  retainBlameAuthorFilter,
+  retainBlameCommitFilter,
 } from "../app/blame-explorer-tools.mjs";
 
 const lines = [
@@ -60,6 +62,16 @@ test("blame filters use exact author and commit values from retrieved rows", () 
   assert.deepEqual(filterBlameLines(lines, "", UNKNOWN_BLAME_AUTHOR_FILTER, ""), [lines[2]]);
   assert.deepEqual(filterBlameLines(lines, "", encodeBlameAuthor("second author"), ""), []);
   assert.throws(() => filterBlameLines(lines, "", ""), /explicitly/);
+});
+
+test("a new blame range clears only selections missing from its rows", () => {
+  const nextRange = [lines[1], lines[2]];
+  assert.equal(retainBlameAuthorFilter(nextRange, encodeBlameAuthor("First Author")), "");
+  assert.equal(retainBlameAuthorFilter(nextRange, encodeBlameAuthor("Second Author")), encodeBlameAuthor("Second Author"));
+  assert.equal(retainBlameAuthorFilter(nextRange, UNKNOWN_BLAME_AUTHOR_FILTER), UNKNOWN_BLAME_AUTHOR_FILTER);
+  assert.equal(retainBlameAuthorFilter([lines[1]], UNKNOWN_BLAME_AUTHOR_FILTER), "");
+  assert.equal(retainBlameCommitFilter([lines[1]], lines[0].commit), "");
+  assert.equal(retainBlameCommitFilter(nextRange, lines[0].commit), lines[0].commit);
 });
 
 test("blame CSV preserves content and neutralizes spreadsheet formulas", () => {

@@ -43,6 +43,7 @@ function interactiveRender(component, fetch) {
         state[index] = typeof next === "function" ? next(state[index]) : next;
       }];
     },
+    useRef: (current) => ({ current }),
     useMemo: (compute) => compute(),
     useEffect(effect, deps) {
       const index = effectIndex++;
@@ -120,6 +121,42 @@ test("bulk stage selection adds only visible eligible rows and preserves hidden 
   search().props.onChange({ target: { value: "" } });
   assert.equal(command("ステージするコマンドをコピー"),
     `git -C '/linked' add -- ':(literal)lib/selected.ts' ${expectedPaths}`);
+});
+
+test("空表示から絞り込みを解除すると変更項目が戻り、検索欄にフォーカスする", () => {
+  const renderPane = interactiveRender("StatusPane");
+  const repo = { path: "/linked", entries: [{ xy: "??", path: "backend/uv.lock", original_path: null }] };
+  const render = () => renderPane({ repo });
+  const staged = findElement(render(), (node) => node.type === "button" && node.props.children[0] === "ステージ済み");
+  staged.props.onClick();
+
+  const filtered = render();
+  assert.match(renderToStaticMarkup(filtered), /0 \/ 1 変更項目/);
+  const search = findElement(filtered, (node) => node.props["aria-label"] === "変更項目を検索");
+  let focusCalls = 0;
+  search.ref.current = { focus: () => { focusCalls++; } };
+  const empty = findElement(filtered, (node) => node.props.className === "status-file-empty");
+  findElement(empty, (node) => node.props.children === "絞り込みを解除").props.onClick();
+
+  assert.equal(focusCalls, 1);
+  assert.match(renderToStaticMarkup(render()), /1 \/ 1 変更項目/);
+});
+
+test("絞り込みで未ステージ差分コマンドが消えても差分表示の範囲は全体のまま", () => {
+  const renderPane = interactiveRender("StatusPane");
+  const entries = ["first.html", "second.html"].map((path) => ({ xy: ".M", path, original_path: null }));
+  const render = () => renderPane({ repo: { path: "/linked", entries } });
+  const command = (tree) => findElement(tree, (node) => node.props.label === "未ステージの差分コマンドをコピー");
+  const all = render();
+  assert.match(command(all).props.value, /first\.html.*second\.html/);
+  findElement(all, (node) => node.type === "button" && node.props.children[0] === "ステージ済み").props.onClick();
+
+  const filtered = render();
+  const markup = renderToStaticMarkup(filtered);
+  assert.match(markup, /0 \/ 2 変更項目/);
+  assert.match(markup, /現在の絞り込みに、未ステージ差分コマンドの対象はありません。/);
+  assert.equal(command(filtered), undefined);
+  assert.ok(findElement(filtered, (node) => node.props.path === "/linked" && node.props.stage === "unstaged" && node.props.file === null));
 });
 
 test("changing --all after loading more requests the graph once at 200 rows", async () => {

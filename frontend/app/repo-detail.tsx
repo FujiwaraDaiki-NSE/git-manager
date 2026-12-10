@@ -152,6 +152,7 @@ function StatusBlock({ repo }: { repo: Repo }) {
 }
 
 function StatusPane({ repo }: { repo: Repo }) {
+  const searchInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<StatusFileFilter>("all");
   const [directory, setDirectory] = useState<string>(STATUS_FILE_DIRECTORY_ALL);
@@ -240,7 +241,7 @@ function StatusPane({ repo }: { repo: Repo }) {
       </div> : <>
         <div className="status-file-tools-panel">
           <div className="status-file-tools-controls" aria-label="変更項目の表示条件">
-            <label className="status-file-search"><span>変更項目を検索</span><input type="search" aria-label="変更項目を検索" placeholder="名前・パスで検索" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+            <label className="status-file-search"><span>変更項目を検索</span><input ref={searchInput} type="search" aria-label="変更項目を検索" placeholder="名前・パスで検索" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
             <label>
               <span>ディレクトリ</span>
               <select aria-label="変更項目をディレクトリで絞り込み" value={directory} onChange={(event) => setDirectory(event.target.value)}>
@@ -321,7 +322,10 @@ function StatusPane({ repo }: { repo: Repo }) {
               </div>}
             </div>;
           })}
-          {visible.length === 0 && <div className="status-file-empty">{hasNoUncommittedChanges(repo) ? "未コミットの変更なし" : "条件に一致する変更項目はありません。"}{hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}</div>}
+          {visible.length === 0 && <div className="status-file-empty">{hasNoUncommittedChanges(repo) ? "未コミットの変更なし" : "条件に一致する変更項目はありません。"}{hasFilters && <button className="subtle-button" type="button" onClick={() => {
+            clearFilters();
+            searchInput.current?.focus();
+          }}>絞り込みを解除</button>}</div>}
         </div>
         {entries.some((entry) => statusStagePaths(entry).length > 0 || (entry.xy === "??" && entry.path.endsWith("/"))) && (
           <div className="status-file-command-copy" aria-label="ステージするコマンド">
@@ -367,7 +371,7 @@ function StatusPane({ repo }: { repo: Repo }) {
             <h5>表示中の追跡ファイルの差分コマンド</h5>
             <p className="status-file-diff-empty">コマンドはコピー専用です。この画面では実行しません。</p>
             <div className="status-file-diff-command"><code>{diffCommands?.staged ?? "ステージ済みの差分はありません。"}</code>{diffCommands?.staged && <CopyButton value={diffCommands.staged} label="ステージ済みの差分コマンドをコピー" />}</div>
-            <div className="status-file-diff-command"><code>{diffCommands?.unstaged ?? "未ステージの差分はありません。"}</code>{diffCommands?.unstaged && <CopyButton value={diffCommands.unstaged} label="未ステージの差分コマンドをコピー" />}</div>
+            <div className="status-file-diff-command"><code>{diffCommands?.unstaged ?? "現在の絞り込みに、未ステージ差分コマンドの対象はありません。"}</code>{diffCommands?.unstaged && <CopyButton value={diffCommands.unstaged} label="未ステージの差分コマンドをコピー" />}</div>
             {exclusionParts.length > 0 && <p className="status-file-diff-note" role="status">{exclusionParts.join("、")}は差分コマンドから除外しました。{excluded !== undefined && excluded.untracked.length > 0 && <>未追跡ファイルは通常の <code>git diff</code> に含まれません。単独ファイルは行の「中身を確認するコマンド」にある <code>git diff --no-index</code> で確認できます。未追跡ディレクトリは同じメニューの <code>git ls-files</code> で中のファイルを一覧できます。</>}{excluded !== undefined && (excluded.conflicts.length > 0 || excluded.unsupported.length > 0) && <>競合と未対応の状態は安全に対象を確定できないためです。</>}</p>}
             {hasMissingOriginalPath && <p className="status-file-diff-note" role="status">名前変更・コピーは元のパスが未取得のため、差分コマンドから除外しています。名前変更前後の差分はターミナルで確認してください。</p>}
           </div>

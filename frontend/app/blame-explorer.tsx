@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CommitFiles from "./commit-files";
 import CopyButton from "./copy-button";
 import { buildComparisonQuery } from "./commit-compare-tools.mjs";
+import { fileHistoryDiffCommand } from "./file-history-investigation-tools.mjs";
 import PatchView from "./patch-view";
 import RepositoryFileSource from "./repository-file-source";
 import { repositoryFileLineContext, repositoryFileQuery } from "./repository-files-tools.mjs";
@@ -20,6 +21,8 @@ import {
   blameTime,
   encodeBlameAuthor,
   hasUnknownBlameAuthor,
+  retainBlameAuthorFilter,
+  retainBlameCommitFilter,
 } from "./blame-explorer-tools.mjs";
 import {
   BLAME_LINE_ORDER_CURRENT,
@@ -203,7 +206,7 @@ function BlameOriginalSource({ path, target, onClose }: { path: string; target: 
     if (lineNumber === null) return;
     const controller = new AbortController();
     const params = repositoryFileQuery(path, commit, file);
-    void fetch(`/api/repo/file?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
+    void fetch(`/api/repo/file-text?${params}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(await responseError(response));
       const blob = await response.json() as { pinned_hash: string; path: string; text: string | null; truncated: boolean };
       if (blob.pinned_hash !== commit || blob.path !== file) throw new Error("原文のコミットまたはパスが一致しません。");
@@ -283,12 +286,17 @@ function BlameIntroduction({ path, target, onClose }: { path: string; target: In
     <p><code title={previous.commit}>{shortHash(previous.commit)} {previous.path}</code> → <code title={line.commit}>{shortHash(line.commit)} {line.path}</code></p>
     {diff.state === "loading" && <p role="status">差分を取得中…</p>}
     {diff.state === "error" && <p className="blame-error" role="alert">差分を取得できませんでした。（{diff.message}）</p>}
-    {diff.state === "ready" && (diff.patch === null
-      ? <p role="status">{diff.complete ? "比較結果に対象パスの差分がありません。" : "差分の一部が省略されたため、取得範囲に対象パスの差分が見つかりません。"}</p>
-      : <>
-        {!diff.complete && <p className="blame-note" role="status">対象ファイルの差分は途中まで取得されています。</p>}
-        <PatchView patch={diff.patch} patchComplete={diff.complete} targetNewLine={line.original_line} />
-      </>)}
+    {diff.state === "ready" && <>
+      {!diff.complete && <div className="blame-reproduction">
+        <p className="blame-note" role="status">{diff.patch === null
+          ? "差分の一部が省略されたため、取得範囲に対象パスの差分が見つかりません。"
+          : "対象ファイルの差分は途中まで取得されています。"}</p>
+        <CopyButton value={fileHistoryDiffCommand(path, previous.commit, line.commit, previous.path, line.path)} label="対象ファイルの差分コマンドをコピー" />
+      </div>}
+      {diff.patch !== null
+        ? <PatchView patch={diff.patch} patchComplete={diff.complete} targetNewLine={line.original_line} />
+        : diff.complete && <p role="status">比較結果に対象パスの差分がありません。</p>}
+    </>}
   </dialog>;
 }
 
@@ -437,6 +445,8 @@ export default function BlameExplorer({ path, sourceTarget }: { path: string; so
         reproductionCommand: blameReproductionCommand(path, result),
         lineHistoryCommand: blameLineHistoryCommand(path, result),
       });
+      setAuthorFilter((selection) => retainBlameAuthorFilter(result.lines, selection));
+      setCommitFilter((selection) => retainBlameCommitFilter(result.lines, selection));
       setState("ready");
     }).catch((caught: unknown) => {
       if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;

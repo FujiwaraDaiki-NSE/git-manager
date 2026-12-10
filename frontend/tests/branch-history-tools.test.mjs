@@ -126,23 +126,37 @@ test("paginated commit detail uses fetched author and date only for the selected
   assert.deepEqual(commitHeader(event, null), { subject: null, author: null, date: null });
 });
 
-function renderHistoryExplorer(rows) {
+function renderHistoryExplorer(rows, fetch) {
   const source = readFileSync(new URL("../app/branch-history-explorer.tsx", import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
   const require = createRequire(import.meta.url);
   const states = [];
+  const effects = [];
+  let pendingEffects = [];
   let cursor = 0;
   const modules = {
     react: {
       useState(initial) {
         const index = cursor++;
         if (!(index in states)) states[index] = initial;
-        return [states[index], (value) => { states[index] = value; }];
+        return [states[index], (value) => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
       },
-      useEffect() {},
-      useRef: (current) => ({ current }),
+      useEffect(effect, deps) {
+        const index = cursor++;
+        const previous = effects[index];
+        if (previous && deps.every((dep, position) => Object.is(dep, previous.deps[position]))) return;
+        pendingEffects.push(() => {
+          previous?.cleanup?.();
+          effects[index] = { deps, cleanup: effect() };
+        });
+      },
+      useRef(current) {
+        const index = cursor++;
+        if (!(index in states)) states[index] = { current };
+        return states[index];
+      },
       useMemo: (compute) => compute(),
       useCallback: (callback) => callback,
     },
@@ -153,12 +167,17 @@ function renderHistoryExplorer(rows) {
     "./investigation-presets-tools.mjs": {},
   };
   const exports = {};
-  runInNewContext(outputText, { exports, require: (id) => Object.hasOwn(modules, id) ? modules[id] : require(id) });
+  runInNewContext(outputText, { AbortController, URLSearchParams, fetch, exports, require: (id) => Object.hasOwn(modules, id) ? modules[id] : require(id) });
   const project = { id: "project", main_path: "/repo", branch_rows: rows, branch_commits: [], events: [] };
   let projectSelectedRowId = null;
   function render() {
     cursor = 0;
-    return exports.default({ project, projectSelectedRowId, onSelect() {} });
+    const tree = exports.default({ project, projectSelectedRowId, onSelect() {} });
+    if (!pendingEffects.length) return tree;
+    const scheduled = pendingEffects;
+    pendingEffects = [];
+    scheduled.forEach((effect) => effect());
+    return render();
   }
   function find(tree, matches) {
     if (Array.isArray(tree)) return tree.map((child) => find(child, matches)).find(Boolean);
@@ -168,6 +187,7 @@ function renderHistoryExplorer(rows) {
   return {
     markup: () => renderToStaticMarkup(render()),
     choose: (label, value) => find(render(), (node) => node.type === "select" && node.props["aria-label"] === label).props.onChange({ target: { value } }),
+    search: (value) => find(render(), (node) => node.props.type === "search" && node.type === "input").props.onChange({ target: { value } }),
     click: (label) => find(render(), (node) => node.type === "button" && node.props.children === label).props.onClick(),
     selectProjectRow: (id) => { projectSelectedRowId = id; },
   };
@@ -189,6 +209,31 @@ test("project branch history shortcut requires the exact row and preserves manua
   history.click(shortcut);
   assert.match(history.markup(), /value="remote:origin\/feature" selected=""/);
   assert.match(history.markup(), /aria-label="選択中ブランチの先端"><span>先端<\/span><code[^>]*>def456/);
+});
+
+test("empty history search offers the next page and retains the query when the page arrives", async () => {
+  const row = historyRow("local:main", "main", commits[0], { history_cursor: 200 });
+  const requests = [];
+  const history = renderHistoryExplorer([row], async (url) => {
+    requests.push(new URL(url, "http://localhost").searchParams.get("offset"));
+    return { ok: true, json: async () => ({ commits: [{ ...commits[1], parents: [] }], next_offset: null }) };
+  });
+  const more = "さらに表示（次のページを）";
+  history.choose("履歴を調べるブランチ", row.id);
+  history.search(commits[1].hash);
+  assert.match(history.markup(), /表示 0 \/ 一致 0 \/ 取得済み 1件/);
+  assert.match(history.markup(), /取得済み1件には一致しません。次のページを取得できます。/);
+
+  history.click(more);
+  await new Promise(setImmediate);
+  const result = history.markup();
+  assert.deepEqual(requests, ["200"]);
+  assert.match(result, /type="search"[^>]*value="def456"/);
+  assert.match(result, /表示 1 \/ 一致 1 \/ 取得済み 2件/);
+
+  history.search("unmatched");
+  assert.match(history.markup(), /取得済み履歴に一致するコミットはありません。条件を変えてください。/);
+  assert.doesNotMatch(history.markup(), /次のページ/);
 });
 
 function historyRow(id, name, tip, details) {

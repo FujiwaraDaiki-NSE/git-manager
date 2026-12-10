@@ -1,5 +1,7 @@
 import type { ProjectWorktree } from "./types";
 
+export const STASH_EXPLORER_ID: "stash-explorer";
+
 export type StashSummary = {
   hash: string;
   selector: string;

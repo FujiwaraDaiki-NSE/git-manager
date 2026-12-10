@@ -621,18 +621,23 @@ export function GraphView({
   );
   const [showFirstParent, setShowFirstParent] = useState(false);
   const [shaQuery, setShaQuery] = useState("");
-  const [subjectQuery, setSubjectQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<"sha" | "subject" | null>(null);
+  const [textQuery, setTextQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<"sha" | "text" | null>(null);
   const [previousHash, setPreviousHash] = useState<string | null>(null);
   const [ancestryStart, setAncestryStart] = useState<Pick<GraphRow, "hash" | "short"> | null>(null);
   const headUnavailableId = useId();
   const shaPrefix = shaQuery.trim().toLowerCase();
   const shaMatches = shaPrefix ? rows.filter((row) => row.hash.startsWith(shaPrefix)) : [];
-  const subjectTerm = subjectQuery.trim().toLowerCase();
-  const matches = searchResults === "subject"
-    ? rows.filter((row) => row.subject.toLowerCase().includes(subjectTerm))
-    : shaMatches;
-  const searchLabel = searchResults === "subject" ? "件名" : "SHA";
+  const textTerm = textQuery.trim().toLowerCase();
+  const matches = searchResults === "text"
+    ? rows.flatMap((row) => {
+        const matchedRefs = row.refs.filter((ref) => ref.name.toLowerCase().includes(textTerm));
+        return row.subject.toLowerCase().includes(textTerm) || matchedRefs.length > 0
+          ? [{ row, matchedRefs }]
+          : [];
+      })
+    : shaMatches.map((row) => ({ row, matchedRefs: [] }));
+  const searchLabel = searchResults === "text" ? "件名・参照名" : "SHA";
   const selectedRow = rows.find((row) => row.hash === selectedHash);
   const previousRow = rows.find((row) => row.hash === previousHash);
   const history = useMemo(() => showFirstParent ? firstParentHistory(rows) : null, [rows, showFirstParent]);
@@ -802,23 +807,23 @@ export function GraphView({
           </form>
           <form className="graph-commit-search" onSubmit={(event) => {
             event.preventDefault();
-            if (subjectTerm) setSearchResults("subject");
+            if (textTerm) setSearchResults("text");
           }}>
             <label>
-              コミット件名
+              件名・参照名
               <input
                 type="search"
-                value={subjectQuery}
+                value={textQuery}
                 onChange={(event) => {
-                  setSubjectQuery(event.target.value);
-                  if (searchResults === "subject") setSearchResults(null);
+                  setTextQuery(event.target.value);
+                  if (searchResults === "text") setSearchResults(null);
                 }}
-                placeholder="件名の一部・PR番号"
+                placeholder="件名の一部・PR番号・参照名"
                 autoComplete="off"
                 spellCheck={false}
               />
             </label>
-            <button className="copy" type="submit" disabled={!subjectTerm}>検索</button>
+            <button className="copy" type="submit" disabled={!textTerm}>検索</button>
             <span className="graph-search-count">取得済みの {rows.length} 件が対象</span>
           </form>
           {searchResults !== null && (
@@ -828,10 +833,11 @@ export function GraphView({
                 : `${matches.length}件が一致しました。移動先を選んでください。`}</p>
               {matches.length > 0 && (
                 <ul className="graph-search-matches" aria-label={`${searchLabel}の移動先候補`}>
-                  {matches.map((row) => (
+                  {matches.map(({ row, matchedRefs }) => (
                     <li key={row.hash}>
                       <button className="copy" type="button" onClick={() => jumpToSearchResult(row)}>
                         <code>{searchResults === "sha" ? row.hash : row.short}</code> {row.subject}
+                        {matchedRefs.length > 0 && <> ／ <code>{matchedRefs.map((ref) => ref.name).join("、")}</code></>}
                       </button>
                     </li>
                   ))}
@@ -862,9 +868,12 @@ export function GraphView({
                 )}
                 {ancestry === null ? " ／ もう一方のコミットを選んでください"
                   : ancestry.segments.size > 0
-                    ? " ／ 取得済みの祖先経路を強調"
-                    : !ancestry.incomplete && " ／ 祖先経路はありません"}
-                {ancestry?.incomplete && " ／ 取得範囲では確認できず"}
+                    ? ancestry.incomplete
+                      ? " ／ この経路を確認。ほかの経路は取得範囲外の可能性あり"
+                      : " ／ 取得済みの祖先経路を強調"
+                    : ancestry.incomplete
+                      ? " ／ 取得範囲では確認できず"
+                      : " ／ 祖先経路はありません"}
               </>
             )}
           </span>
@@ -890,7 +899,7 @@ export function GraphView({
               selectAndFocus(previousRow);
             }}
           >
-            直前の選択へ戻る
+            直前のジャンプ元へ戻る
           </button>
         </div>
       )}

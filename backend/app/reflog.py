@@ -30,6 +30,7 @@ MAX_REF_LENGTH = 512
 # split from the right rather than trying to validate the complete selector
 # with one greedy expression.
 _SELECTOR_DATE_RE = re.compile(r"@\{([^{}]+)\}$")
+_SELECTOR_INDEX_RE = re.compile(r"@\{[0-9]+\}$")
 _OBJECT_HASH_RE = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
 
 # Git's refname grammar is intentionally narrower than a generic string.  We
@@ -105,7 +106,7 @@ def _selector_date(selector: str) -> str | None:
     return value
 
 
-def _parse_records(raw: str) -> list[dict[str, Any]] | None:
+def _record_fields(raw: str) -> list[str]:
     """Parse the NUL-delimited ``git log -g`` output.
 
     The final field of each format record is followed by Git's normal newline.
@@ -126,16 +127,26 @@ def _parse_records(raw: str) -> list[dict[str, Any]] | None:
         # Be tolerant of a test double or a Git build that omits the trailing
         # newline while still requiring complete NUL records below.
         fields.pop()
-    if len(fields) % 5 != 0:
+
+    return fields
+
+
+def _parse_records(raw: str, indexed_raw: str) -> list[dict[str, Any]] | None:
+    fields = _record_fields(raw)
+    indexed_fields = _record_fields(indexed_raw)
+    if len(fields) % 5 != 0 or len(fields) != len(indexed_fields):
         return None
 
     records: list[dict[str, Any]] = []
     for offset in range(0, len(fields), 5):
-        commit_hash = fields[offset]
+        commit_hash, dated_selector, message, actor_name, actor_email = fields[offset:offset + 5]
+        indexed_hash, selector, *indexed_metadata = indexed_fields[offset:offset + 5]
+        # The reflog may have changed between the two reads.
+        if (commit_hash, message, actor_name, actor_email) != (indexed_hash, *indexed_metadata):
+            return None
         if offset > 0 and commit_hash.startswith("\n"):
             commit_hash = commit_hash[1:]
-        selector, message, actor_name, actor_email = fields[offset + 1:offset + 5]
-        if _OBJECT_HASH_RE.fullmatch(commit_hash) is None or not selector:
+        if _OBJECT_HASH_RE.fullmatch(commit_hash) is None or not dated_selector or not _SELECTOR_INDEX_RE.search(selector):
             return None
         actor = actor_name
         if actor_email:
@@ -146,7 +157,7 @@ def _parse_records(raw: str) -> list[dict[str, Any]] | None:
                 "selector": selector,
                 "message": message,
                 "actor": actor or None,
-                "date": _selector_date(selector),
+                "date": _selector_date(dated_selector),
             }
         )
     return records
@@ -221,24 +232,16 @@ def get_reflog(repo: str, ref: str) -> dict[str, Any] | None:
     if log_presence == "missing":
         return _inventory(ref, [], truncated=False, unavailable_reason="reflog_missing")
 
-    raw, status = gitinfo._run_with_status(
-        repo,
-        [
-            "log",
-            "-g",
-            # One extra record tells us whether the bounded response omitted
-            # older entries.  Derive this from MAX_RECORDS at call time so a
-            # bounded test configuration cannot accidentally widen the read.
-            f"--max-count={MAX_RECORDS + 1}",
-            "--date=iso-strict",
-            f"--format={_REFLOG_FORMAT}",
-            ref,
-            "--",
-        ],
-    )
+    # One extra record tells us whether the bounded response omitted older entries.
+    args = ["-g", f"--max-count={MAX_RECORDS + 1}", f"--format={_REFLOG_FORMAT}", ref, "--"]
+    raw, status = gitinfo._run_with_status(repo, ["log", "--date=iso-strict", *args])
     if status != 0 or raw is None:
         return None
-    records = _parse_records(raw)
+    # %gD exposes the reflog date or its ordinal, depending on --date.
+    indexed_raw, status = gitinfo._run_with_status(repo, ["log", *args])
+    if status != 0 or indexed_raw is None:
+        return None
+    records = _parse_records(raw, indexed_raw)
     if records is None:
         return None
     truncated = len(records) > MAX_RECORDS
