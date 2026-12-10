@@ -139,6 +139,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
   const [pageSize, setPageSize] = useState(25);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selectionDetails = useRef<HTMLElement>(null);
+  const [selectionOpen, setSelectionOpen] = useState(false);
   const [sourceFile, setSourceFile] = useState<string | null>(null);
   const invalidMinimum = minimum !== "" && (!/^\d+$/.test(minimum) || !Number.isSafeInteger(Number(minimum)));
   const searchedFiles = useMemo(
@@ -363,9 +364,9 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => setSelected(new Set())}>選択を解除</button>
         {hasFilters && <button className="subtle-button" type="button" onClick={clearFilters}>絞り込みを解除</button>}
       </div>
-      <details className="commit-files-extra">
+      <details className="commit-files-extra" onToggle={(event) => setSelectionOpen(event.currentTarget.open)}>
         <summary ref={selectionDetails}>選択したファイルの内訳</summary>
-        {selectedFiles.length === 0 ? <p>選択したファイルはありません。</p> : <>
+        {!selectionOpen ? null : selectedFiles.length === 0 ? <p>選択したファイルはありません。</p> : <>
           <p>絞り込み条件外 {selectedOutsideFilters.size} 件</p>
           <ul className="commit-files-selected-paths">
             {selectedFiles.map((file) => (

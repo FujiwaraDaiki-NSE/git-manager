@@ -190,6 +190,7 @@ function markdownCell(value) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll("\\", "\\\\")
+    .replace(/[*`~[\]]/g, "\\$&")
     .replaceAll("|", "\\|")
     .replace(/\r\n|\r|\n/g, "⏎");
 }
@@ -205,7 +206,7 @@ function lastCommitLabel(lane) {
   return [commit.hash, commit.subject, commit.author, commit.date].join(" · ");
 }
 
-/** Build a compact Markdown handoff containing the same authoritative facts as the CSV. */
+/** Build a compact Markdown handoff for the already-filtered lanes. */
 export function laneSummaryMarkdown(project, lanes) {
   if (!project || typeof project !== "object") throw new TypeError("project must be provided");
   assertLaneList(lanes);
@@ -216,8 +217,8 @@ export function laneSummaryMarkdown(project, lanes) {
     `- 既定ブランチ: ${markdownCell(project.default_branch)}`,
     `- 一致件数: ${lanes.length}`,
     "",
-    "| ブランチ | 作業パス | HEAD | 既定との差 | upstream | upstream ahead | upstream behind | upstream sync | 最終コミット | agent status |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| ブランチ | 作業パス | HEAD | 既定との差 | upstream | upstream ahead | upstream behind | upstream sync | 最終コミット | agent status | agent summary |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   for (const lane of lanes) {
     lines.push([
@@ -231,6 +232,7 @@ export function laneSummaryMarkdown(project, lanes) {
       laneUpstreamState(lane),
       lastCommitLabel(lane),
       laneAgentStatusValue(lane),
+      lane?.agent?.summary,
     ].map(markdownCell).join(" | "));
     lines[lines.length - 1] = `| ${lines[lines.length - 1]} |`;
   }

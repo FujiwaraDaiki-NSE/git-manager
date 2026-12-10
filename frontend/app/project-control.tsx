@@ -210,12 +210,13 @@ function agentElapsed(occurredAt: string | null | undefined) {
 
 function AgentFact({ task, branch }: { task: AgentTask | null | undefined; branch?: string | null }) {
   if (!task) return <span className="agent-unknown">agent報告なし</span>;
+  const state = agentTaskState(task);
   return (
     <div className="agent-fact">
       <AgentDecisionDetails decision={task.decision} />
-      <strong title={agentTaskState(task) === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined}>{agentStateLabel(agentTaskState(task))}</strong>
+      <strong title={state === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined}>{agentStateLabel(state)}</strong>
       <span>{branch || task.branch || "ブランチ未取得"}</span>
-      <span>{task.phase ? agentStateLabel(task.phase) : "工程未取得"}</span>
+      {task.phase && task.phase !== state && <span>{agentStateLabel(task.phase)}</span>}
       <span>{task.summary || "報告内容なし"}</span>
       <time dateTime={task.occurred_at ?? undefined}>{agentElapsed(task.occurred_at)}</time>
       {task.attention && task.attention !== task.status && <em>{agentStateLabel(task.attention)}</em>}

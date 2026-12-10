@@ -239,7 +239,7 @@ export default function WorktreeDiff({ path, file, stage }: WorktreeDiffProps) {
           onChange={(event) => setIgnoreWhitespace(event.target.checked)}
         />
         <span>空白だけの変更を無視</span>
-        <small id={`${titleId}-ignore-note`}>変更すると差分を再取得します。</small>
+        <small id={`${titleId}-ignore-note`}>オンにするとインデントだけの変更も表示されません。切り替えると差分を再取得します。</small>
       </label>
 
       {state === "loading" && <p className="worktree-diff-loading" role="status" aria-live="polite">{worktreeStageLabel(stage)}の差分を取得中…</p>}
@@ -257,7 +257,7 @@ export default function WorktreeDiff({ path, file, stage }: WorktreeDiffProps) {
             <strong>{data.snapshot.stage_label}</strong>
             <span>{data.snapshot.scope === "all" ? "全体" : <code>{data.snapshot.file}</code>}</span>
             {selectedCapture && <span>#{selectedCapture.id} · 応答受信 {new Date(selectedCapture.received_at).toLocaleString()}</span>}
-            {data.snapshot.ignore_whitespace && <span>空白変更を無視（意味のある差分のみ）</span>}
+            {data.snapshot.ignore_whitespace && <span>空白の違いを無視して比較</span>}
             {isHistorical && <span className="worktree-diff-stale">過去の取得結果</span>}
           </div>
           <WorktreeDiffStats stats={data.stats} />

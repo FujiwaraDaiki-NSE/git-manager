@@ -15,11 +15,13 @@ new Function('require', 'module', 'exports', compiled.outputText)(
   (name) => {
     if (name.endsWith('.css')) return {};
     if (name === './copy-button') return { default: CopyButton };
-    if (name === 'react') return { useState: (initial) => React.useState(testAnswer ?? initial) };
+    if (name === 'react') return { useRef: (current) => ({ current }), useState: (initial) => testUseState(initial) };
     return require(name);
   }, module, module.exports,
 );
 let testAnswer;
+const serverUseState = (initial) => React.useState(typeof initial === 'string' && testAnswer !== undefined ? testAnswer : initial);
+let testUseState = serverUseState;
 const render = (decision, compact = false, replyTarget) => renderToStaticMarkup(React.createElement(module.exports.AgentDecisionDetails, { decision, compact, replyTarget }));
 const replyTarget = { projectId: '/workspace/one', branch: 'feature/reply', worktree: '/workspace/one-worktree' };
 
@@ -74,5 +76,45 @@ test('reply copy identifies the reported project, branch and worktree', () => {
     ));
   } finally {
     testAnswer = undefined;
+  }
+});
+
+test('an option replaces the draft once and undo restores the full copyable answer', () => {
+  const decision = { question: 'どう進める？', options: ['進める', '見送る'], links: [] };
+  const state = [];
+  let hookIndex;
+  testUseState = (initial) => {
+    const index = hookIndex++;
+    if (!(index in state)) state[index] = initial;
+    return [state[index], (value) => { state[index] = value; }];
+  };
+  function* elements(node) {
+    if (!React.isValidElement(node)) return;
+    yield node;
+    for (const child of React.Children.toArray(node.props.children)) yield* elements(child);
+  }
+  function find(predicate) {
+    hookIndex = 0;
+    return [...elements(module.exports.AgentDecisionDetails({ decision, replyTarget }))].find(predicate);
+  }
+  const button = (label) => find(({ type, props }) => type === 'button' && props.children === label);
+  const answer = () => find(({ type }) => type === 'textarea').props;
+  const undo = () => button('直前の回答に戻す');
+
+  try {
+    button('進める').props.onClick();
+    assert.equal(answer().value, '進める');
+    assert.equal(undo(), undefined);
+
+    const draft = ' テスト結果を確認してから進める\n確認項目を追記 ';
+    answer().onChange({ currentTarget: { value: draft } });
+    button('見送る').props.onClick();
+    assert.equal(answer().value, '見送る');
+    undo().props.onClick();
+    assert.equal(answer().value, draft);
+    assert.ok(find(({ props }) => props.label === '返答文をコピー').props.value.endsWith(`回答: ${draft}`));
+    assert.equal(undo(), undefined);
+  } finally {
+    testUseState = serverUseState;
   }
 });

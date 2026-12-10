@@ -247,7 +247,7 @@ function Investigation(props: InvestigationProps) {
                     })}
                   </ul>
                 </li>)}
-              </ul> : <p className="tag-explorer-empty">{overlapPathTerm !== ""
+              </ul> : <p className="tag-explorer-empty">{overlapPathTerm !== "" && (overlaps?.length ?? 0) > 0
                 ? "条件に一致する重複パスはありません。"
                 : data.complete === true ? "変更パスの重なりはありません。" : "取得できたworktree間では変更パスの重なりはありません。"}</p>}
             </section>

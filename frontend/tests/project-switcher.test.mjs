@@ -353,3 +353,22 @@ test("report search matches summaries and questions, preserving the reported bra
   assert.deepEqual(search("alpha feature/reported"), []);
   assert.deepEqual(search("feature/reported"), []);
 });
+
+test("report search prioritizes decisions and then recency within each project", () => {
+  const report = (branch, status, occurred_at) => ({ kind: "status", branch, status, occurred_at, summary: "レビュー" });
+  const projects = [
+    ["/first", [
+      report("completed", "completed", "2026-12-07T04:00:00Z"),
+      report("older-wait", "waiting_for_user", "2026-12-07T01:00:00Z"),
+      report("newer-wait", "waiting_for_user", "2026-12-07T02:00:00Z"),
+    ]],
+    ["/second", [report("other-wait", "waiting_for_user", "2026-12-07T05:00:00Z")]],
+  ].map(([id, tasks]) => ({
+    id, name: id, main_path: id, agent_tasks: tasks.map((task) => ({ ...task, project_id: id })),
+  }));
+
+  const matches = findProjectSwitcherAgentReports(projects, new Map(), {
+    query: "レビュー", favoritesOnly: false, recentOnly: false, favoriteIds: new Set(), recentPaths: [],
+  }, null);
+  assert.deepEqual(matches.map(({ task }) => task.branch), ["newer-wait", "older-wait", "completed", "other-wait"]);
+});

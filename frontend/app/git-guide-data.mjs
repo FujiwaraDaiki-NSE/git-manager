@@ -12,6 +12,7 @@ export const gitGuide = [
   { id: "latest", group: "履歴", title: "最新コミットの内容", command: "show --stat HEAD", description: "現在のHEADが指すコミットの説明とファイル別の変更量を確認します。最初のコミット前は利用できません。" },
   { id: "reflog", group: "履歴", title: "HEADの移動履歴", command: "reflog -20", historyKey: "reflog", description: "この作業ディレクトリでのcheckoutやcommitなど、HEADの最近20件の移動を確認します。共有される履歴ではありません。" },
   { id: "branches", group: "ブランチ", title: "追跡先とブランチ", command: "branch -vv", description: "各ローカルブランチの最新コミットと追跡先を表示します。リモートの情報は最終fetch時点です。" },
+  { id: "upstream-counts", group: "ブランチ", title: "上流との進み・遅れを数える", command: "rev-list --left-right --count 'HEAD...@{upstream}'", description: "左はHEADだけにある件数（ahead）、右は取得済みの上流だけにある件数（behind）です。上流の設定が必要です。" },
   { id: "worktrees", group: "ブランチ", title: "作業場所の一覧", command: "worktree list", description: "同じリポジトリを共有するworktreeのパスと、チェックアウトされたブランチを確認します。" },
   { id: "remotes", group: "ブランチ", title: "リモートの接続先", command: "remote -v", description: "fetchとpushに設定された接続先を表示します。通信やpushは実行しません。" },
   { id: "stash", group: "変更", title: "一時退避した変更", command: "stash list", description: "stashに保存した変更の一覧を確認します。退避内容の適用や削除は行いません。" },

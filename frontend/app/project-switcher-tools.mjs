@@ -1,5 +1,5 @@
 import { FAVORITES_STORAGE_KEY, parseFavoriteIds } from "./home-overview.mjs";
-import { agentReportKey, projectLatestTime } from "./agent-overview.mjs";
+import { agentReportKey, agentStatePriority, compareAgentEvents, projectLatestTime } from "./agent-overview.mjs";
 import { agentReportLaneId, currentAgentTasks } from "./agent-timeline-tools.mjs";
 
 export { FAVORITES_STORAGE_KEY };
@@ -140,6 +140,7 @@ export function findProjectSwitcherAgentReports(projects, repos, filters, homeQu
   if (!query) return [];
   const terms = query.split(/\s+/);
   const filteredProjects = filterProjectSwitcherProjects(projects, { ...filters, query: "" });
+  const projectRanks = new Map(filteredProjects.map((project, index) => [project.id, index]));
   /** @type {{ project: import("./types").ProjectSummary, task: import("./types").AgentTask }[]} */
   const reports = currentAgentTasks(filteredProjects);
   return reports.flatMap(({ project, task }) => {
@@ -159,7 +160,11 @@ export function findProjectSwitcherAgentReports(projects, repos, filters, homeQu
       href = `/project?${params}`;
     }
     return [{ key: agentReportKey(task), project, task, href }];
-  });
+  }).sort((left, right) =>
+    projectRanks.get(left.project.id) - projectRanks.get(right.project.id)
+    || agentStatePriority(left.task.status) - agentStatePriority(right.task.status)
+    || compareAgentEvents(right.task, left.task),
+  );
 }
 
 function projectActivityTime(project) {

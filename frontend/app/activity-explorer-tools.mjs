@@ -7,6 +7,8 @@
  * valid timestamp.
  */
 
+import { agentTaskState } from "./agent-overview.mjs";
+
 export const UNKNOWN_AUTHOR_FILTER = "__gitdash_unknown_activity_author__";
 export const AUTHOR_FILTER_PREFIX = "__gitdash_activity_author__:";
 export const UNKNOWN_BRANCH_FILTER = "__gitdash_unknown_activity_branch__";
@@ -225,16 +227,24 @@ function csvCell(value) {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
-const ACTIVITY_COLUMNS = ["source", "type", "date", "author", "branch", "subject", "hash"];
+const ACTIVITY_COLUMNS = ["source", "type", "date", "author", "branch", "subject", "hash", "status"];
 
 function activityRow(event) {
   return [event.source, event.type, event.occurred_at, event.author, branchValue(event), event.subject, event.commit_hash];
 }
 
+function activityStatus(event) {
+  return event.source === "agent" ? agentTaskState(event) : null;
+}
+
 /** Convert the supplied, already-filtered activity records to safe CSV. */
 export function activityCsv(events) {
-  return "\uFEFF" + [ACTIVITY_COLUMNS, ...events.map(activityRow)]
-    .map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  const rows = events.map((event) => {
+    const status = activityStatus(event);
+    return [...activityRow(event).map(csvCell), status === null ? '""' : csvCell(status)];
+  });
+  return "\uFEFF" + [ACTIVITY_COLUMNS.map(csvCell), ...rows]
+    .map((row) => row.join(",")).join("\r\n") + "\r\n";
 }
 
 function markdownCell(value) {
@@ -245,11 +255,14 @@ function markdownCell(value) {
 
 /** Build a lossless Markdown table for every matching record, not just rows on screen. */
 export function activityMarkdown(events) {
-  const columns = ["source", "type", "date", "author", "branch", "subject", "hash"];
   return [
     "# gitdash アクティビティ", "",
     `一致件数: ${events.length}`, "",
-    `| ${columns.join(" | ")} |`, `| ${columns.map(() => "---").join(" | ")} |`,
-    ...events.map((event) => `| ${activityRow(event).map(markdownCell).join(" | ")} |`),
+    `| ${ACTIVITY_COLUMNS.join(" | ")} |`, `| ${ACTIVITY_COLUMNS.map(() => "---").join(" | ")} |`,
+    ...events.map((event) => {
+      const status = activityStatus(event);
+      const cells = [...activityRow(event).map(markdownCell), status === null ? "" : `\`${status}\``];
+      return `| ${cells.join(" | ")} |`;
+    }),
   ].join("\n");
 }

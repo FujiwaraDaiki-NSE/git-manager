@@ -728,6 +728,21 @@ prunable
     assert gitinfo.next_command(dirty, None, {"worktree_state": "prunable"})["command"] == "git add -p"
 
 
+def test_first_push_explains_sending_and_setting_the_upstream():
+    info = {
+        "entries": [],
+        "detached": False,
+        "branch": "feature",
+        "upstream": None,
+        "ahead": 0,
+        "behind": 0,
+    }
+    assert gitinfo.next_command(info, "https://example.test/repo.git") == {
+        "command": "git push -u origin feature",
+        "reason": "上流ブランチが設定されていません。このブランチを origin に送信し、成功すると送信先のブランチを上流として設定します。",
+    }
+
+
 def test_project_worktree_rows_preserve_lock_reason_from_cached_git_output(repo_with_worktree, tmp_path):
     repo, linked = repo_with_worktree
     locked_without_reason = tmp_path / "locked-without-reason"

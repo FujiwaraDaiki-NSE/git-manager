@@ -144,10 +144,25 @@ test("Markdown handoff has complete table rows, upstream target, and escaped con
   assert.match(markdown, /^\| feature\\\|one \|/m);
   assert.match(markdown, /\| origin\/feature \| 1 \| 0 \| ahead \|/);
   assert.match(markdown, /title \\\| &lt;tag&gt;/);
-  assert.match(markdown, /agent status \|\n\|/);
+  assert.match(markdown, /agent status \| agent summary \|\n\|/);
   assert.equal(markdown.includes("<unsafe>"), false);
   assert.equal(markdown.includes("<repo>"), false);
-  assert.match(markdown, /unknown \|\n$/);
+  assert.match(markdown, /unknown \| unknown \|\n$/);
+});
+
+test("Markdown handoff keeps the full agent summary in the cell next to its status", () => {
+  const source = lane({
+    branch: "development",
+    agent: { kind: "status", status: "waiting_for_user", summary: "healthz 200\r\nGUI確認 | 残り \\| 最終確認" },
+  });
+  const markdown = laneSummaryMarkdown({ name: "demo", main_path: "/repo/demo", default_branch: "main" }, [source]);
+  const [, header, separator, row] = markdown.trimEnd().split("\n").slice(-4);
+  const cells = (line) => line.split(/(?<!\\)(?:\\\\)*\|/).slice(1, -1);
+  assert.equal(cells(separator).length, cells(header).length);
+  assert.equal(cells(row).length, cells(header).length);
+  assert.ok(row.endsWith(" | waiting_for_user | healthz 200⏎GUI確認 \\| 残り \\\\\\| 最終確認 |"));
+  const glob = laneSummaryMarkdown({ name: "demo", main_path: "/repo/demo", default_branch: "main" }, [lane({ agent: { kind: "status", status: "testing", summary: "src/*/test/*.py" } })]);
+  assert.ok(glob.trimEnd().endsWith(" | testing | src/\\*/test/\\*.py |"));
 });
 
 test("agent filters match explicit status and never infer status from hooks", () => {

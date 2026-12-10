@@ -103,9 +103,25 @@ test("Markdown includes every matching record and CSV preserves unknowns and pro
   assert.match(markdown, /未取得/);
   assert.match(markdown, /\\\[review\\\]\\\| details<br>next/);
   const csv = activityCsv(records);
-  assert.ok(csv.startsWith("\uFEFF\"source\",\"type\",\"date\",\"author\",\"branch\",\"subject\",\"hash\""));
+  assert.ok(csv.startsWith("\uFEFF\"source\",\"type\",\"date\",\"author\",\"branch\",\"subject\",\"hash\",\"status\""));
   assert.match(csv, /"'\n=HYPERLINK\(""https:\/\/evil\.example""\)"/);
   assert.match(csv, /"'@person"/);
   assert.match(csv, /"git","commit","unknown","unknown","unknown","unknown","unknown"/);
   assert.ok(csv.endsWith("\r\n"));
+});
+
+test("activity exports preserve each report's historical status and leave other events blank", () => {
+  const agent = { source: "agent", type: "agent", branch: "feature/a" };
+  const records = [
+    event("waiting", { ...agent, kind: "status", status: "waiting_for_user" }),
+    event("done", { ...agent, kind: "status", status: "completed", occurred_at: "2026-10-03T12:00:00Z" }),
+    event("start", { ...agent, kind: "lifecycle", run_state: "active" }),
+    event("stop", { ...agent, kind: "lifecycle", run_state: "ended", status: "completed" }),
+    event("commit", { branch: "feature/a", status: "completed" }),
+  ];
+
+  assert.deepEqual(activityCsv(records).trimEnd().split("\r\n").map((row) => row.split(",").at(-1)),
+    ['"status"', '"waiting_for_user"', '"completed"', '""', '""', '""']);
+  assert.deepEqual(activityMarkdown(records).split("\n").slice(4).map((row) => row.split("|").at(-2).trim()),
+    ["status", "---", "`waiting_for_user`", "`completed`", "", "", ""]);
 });

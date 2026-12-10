@@ -66,7 +66,12 @@ function PushRemoteDetails({ config, remote }: { config: PushRemoteConfig; remot
           <div key={key}>
             <dt><code>{key}</code></dt>
             <dd>
-              {values.length === 0 ? <small>未設定</small> : values.map(({ value, scope, origin }, index) => (
+              {values.length === 0 ? (
+                <>
+                  <small>未設定</small>
+                  <p>このキーが未設定のとき、確認コマンドは何も表示せず終了値1を返します。</p>
+                </>
+              ) : values.map(({ value, scope, origin }, index) => (
                 <p key={index}>
                   <code>{value === null ? "値の指定なし" : value === "" ? "空文字列" : value}</code>
                   {key === config.selected_key && index === values.length - 1 && <strong> 採用</strong>}

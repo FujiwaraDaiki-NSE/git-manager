@@ -452,7 +452,7 @@ def next_command(
             return None
         return {
             "command": shlex.join(["git", "push", "-u", "origin", info["branch"]]),
-            "reason": "上流ブランチが設定されていません",
+            "reason": "上流ブランチが設定されていません。このブランチを origin に送信し、成功すると送信先のブランチを上流として設定します。",
         }
     if info["ahead"] and info["behind"]:
         return {"command": "git pull --rebase", "reason": "上流と分岐しています"}

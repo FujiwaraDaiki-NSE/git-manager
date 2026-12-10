@@ -24,6 +24,16 @@ test("git status and status find the same guide entry", () => {
   assert.deepEqual(ids("status"), ["status"]);
   assert.deepEqual(ids("git status"), ids("status"));
 });
+test("the branch guide finds both upstream counts and builds the repo-scoped command", () => {
+  for (const query of ["ahead", "behind"]) {
+    const entries = gitGuide.filter((item) => guideMatches(item, query, "ブランチ", GUIDE_DEFAULT_HISTORY_COUNTS));
+    assert.deepEqual(entries.map((item) => item.id), ["upstream-counts"]);
+    assert.match(guideDescription(entries[0], GUIDE_DEFAULT_HISTORY_COUNTS), /左はHEADだけにある件数（ahead）、右は取得済みの上流だけにある件数（behind）です。上流の設定が必要/);
+    assert.deepEqual(guideCommands("/tmp/my repo", entries, GUIDE_DEFAULT_HISTORY_COUNTS), [
+      "git -C '/tmp/my repo' rev-list --left-right --count 'HEAD...@{upstream}'",
+    ]);
+  }
+});
 test("repo paths are shell-quoted without expanding metacharacters", () => {
   assert.equal(guideCommand("/tmp/a'b $(secret)", "status"), "git -C '/tmp/a'\\''b $(secret)' status");
   assert.equal(guideCommand(null, "status"), "git status");

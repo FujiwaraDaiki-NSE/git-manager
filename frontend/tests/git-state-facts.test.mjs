@@ -72,10 +72,22 @@ test("branch destinations show both push URLs and explain rejected push", () => 
   assert.match(html, /<details><summary>push先の設定を調べる<\/summary>/);
   assert.match(html, /publish<\/code><strong> 採用<\/strong>/);
   assert.match(html, /local · <code>file:\.git\/config/);
+  assert.doesNotMatch(html, /確認コマンドは何も表示せず/);
   assert.match(html, /--show-origin --show-scope --get-all/);
   assert.match(html, /ssh:\/\/one \/ ssh:\/\/two/);
   assert.match(html, /名前が異なるためpushは拒否/);
   assert.match(render(DestinationFacts, { destinations: null, projectPath: "/repo" }), /未取得/);
+});
+
+test("an unset push config key explains the empty output of its check command", () => {
+  const command = "git config --show-origin --show-scope --get-all branch.main.pushRemote";
+  const html = render(DestinationFacts, { projectPath: "/repo", destinations: {
+    push_remote: null,
+    push_remote_config: { selected_key: null, keys: [{ key: "branch.main.pushRemote", command, values: [] }] },
+    fetch_remote: null, fetch_urls: null, push_urls: null, push_refspecs: null,
+  } });
+  assert.match(html, /未設定<\/small><p>このキーが未設定のとき、確認コマンドは何も表示せず終了値1を返します。<\/p>/);
+  assert.ok(html.includes(`data-value="${command}"`));
 });
 
 test("missing local tracking ref offers a quoted remote check from the project root", () => {

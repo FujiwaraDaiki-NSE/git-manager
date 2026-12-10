@@ -440,6 +440,29 @@ test("Home paginates ordered agent reports and moves focus on keyboard activatio
   assert.deepEqual(focused, ["branch-04", "次の10件を表示"]);
 });
 
+test("Home shows each branch report's own date in the top and expanded lists", () => {
+  const clicks = new Map();
+  const render = home("", (key, click) => clicks.set(key, click));
+  const tasks = ["10", "09", "08", "07"].map((day) => ({
+    kind: "status", status: "waiting_for_user", branch: "waiting-" + day, project_id: "/alpha",
+    occurred_at: "2026-11-" + day + "T12:00:00Z",
+  }));
+  const latest = { ...tasks[0], status: "testing", branch: "latest", occurred_at: "2026-12-05T12:00:00Z" };
+  const snapshot = {
+    projectSummaries: [{
+      ...project("/alpha", 0), agent_priority_counts: { waiting_for_user: 4, active: 1 },
+      agent_tasks: [...tasks, latest],
+    }],
+    projectsLoading: false, projectsError: null,
+  };
+  const rows = (html) => [...html.matchAll(/class="agent-task-entry"[^>]*><div class="agent-task-row">.*?>(waiting-\d+)<\/a>.*?<\/div><small><time dateTime="([^"]+)">([^<]+)<\/time>/g)]
+    .map(([, branch, dateTime, label]) => [branch, dateTime, label]);
+  const expected = tasks.map(({ branch, occurred_at }) => [branch, occurred_at, new Date(occurred_at).toLocaleString("ja-JP")]);
+  assert.deepEqual(rows(render(snapshot)), expected.slice(0, 3));
+  clicks.get("waiting_for_user")();
+  assert.deepEqual(rows(render(snapshot)), expected);
+});
+
 test("Home expands all active reports and keeps their original status labels", () => {
   const clicks = new Map();
   const render = home("", (key, click) => clicks.set(key, click));

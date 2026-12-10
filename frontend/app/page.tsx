@@ -280,6 +280,7 @@ function ProjectCard({
               <strong>{branchHref ? <Link href={branchHref} prefetch={false}>{task.branch}</Link> : task.branch || "ブランチ未取得"}</strong>
               <span>{task.summary || "報告内容なし"}</span>
             </div>
+            <small><time dateTime={task.occurred_at ?? undefined}>{exactDate(task.occurred_at)}</time></small>
             {expandedStatus !== null && expandedStatus !== "active" && <AgentDecisionDetails decision={task.decision} />}
           </div>;
         })}

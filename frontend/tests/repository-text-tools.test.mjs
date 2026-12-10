@@ -97,6 +97,11 @@ test("Markdown headings skip leading front matter and keep Setext headings in th
   assert.deepEqual(repositoryMarkdownHeadings(splitRepositoryText("---\n# 本文")), [
     { lineNumber: 2, title: "本文" },
   ]);
+  assert.deepEqual(repositoryMarkdownHeadings(splitRepositoryText("---\n# Release notes\n## Highlights\n---\n## Fixes")), [
+    { lineNumber: 2, title: "Release notes" },
+    { lineNumber: 3, title: "Highlights" },
+    { lineNumber: 5, title: "Fixes" },
+  ]);
 });
 
 test("Markdown headings handle long whitespace with and without closing markers", () => {

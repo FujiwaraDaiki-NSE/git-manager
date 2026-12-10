@@ -67,8 +67,13 @@ export function splitRepositoryText(text) {
 /** @param {ReturnType<typeof splitRepositoryText>} lines */
 export function repositoryMarkdownHeadings(lines) {
   const headings = [];
-  const frontMatterEnd = /^\uFEFF?---[ \t]*$/u.test(lines[0]?.text)
+  const frontMatterClose = /^\uFEFF?---[ \t]*$/u.test(lines[0]?.text)
     ? lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/u.test(line.text))
+    : -1;
+  const frontMatterBody = frontMatterClose > 0 ? lines.slice(1, frontMatterClose) : [];
+  const frontMatterEnd = frontMatterBody.some((line) => /^[\w.-]+:/u.test(line.text))
+    && frontMatterBody.every((line) => !/^ {0,3}#{1,6}(?:[ \t]|$)/u.test(line.text))
+    ? frontMatterClose
     : -1;
   let fence = null;
   let previous = null;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildWorktreeDiffQuery,
@@ -50,4 +51,11 @@ test("excluded metadata is described without implying an empty tracked diff", ()
   assert.equal(worktreeExcludedLabel({ untracked: ["new.txt"], conflict: [], not_in_diff: [] }), "未追跡 1 件はGitの差分対象外です。");
   assert.equal(worktreeExcludedLabel({ untracked: [], conflict: ["conflict"], not_in_diff: ["gone"] }), "競合 1 件、差分対象外 1 件はGitの差分対象外です。");
   assert.equal(worktreeExcludedLabel({ untracked: [], conflict: [], not_in_diff: [] }), null);
+});
+
+test("the whitespace control explains indentation and the result label follows the snapshot", () => {
+  const source = readFileSync(new URL("../app/worktree-diff.tsx", import.meta.url), "utf8");
+  assert.match(source, /<small id=.*-ignore-note.*>オンにするとインデントだけの変更も表示されません。/);
+  assert.match(source, /data\.snapshot\.ignore_whitespace && <span>空白の違いを無視して比較<\/span>/);
+  assert.doesNotMatch(source, /意味のある差分のみ/);
 });
