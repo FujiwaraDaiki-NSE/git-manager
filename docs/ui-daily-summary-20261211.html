@@ -1,0 +1,53 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-11</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>agentの判断を読みやすく、貼り付けた識別子から探せるように、Gitの意味を正しく伝える文言（2026-12-11）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×10 + 2×4 + 1×7 + 1×5) = <strong>100点</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時の確認: <code>/api/project</code> git-manager 0.018秒、<code>/api/health</code> ok・repos 660・scanning false。コミット 3c0fefb（第1回）、091529c（第2回＋レビュー修正）、fc0083f（文言）。</p>
+
+<h2>機能追加（+5 × 10）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>agent履歴の検索でセッションID（task_id）に一致</td><td>01a26064-… → 取得済み100件中 8件</td></tr>
+<tr><td>オープンPR検索で「Checksを開く」のURLに一致</td><td>thinkplatform 102件 → …/pull/838/checks で1件、別リポジトリの同番号URLで0件</td></tr>
+<tr><td>reflog検索でセレクタ（HEAD@{3}）に一致</td><td>git-manager HEAD 153件中 1件</td></tr>
+<tr><td>コミットグラフ検索で作成者名に一致（候補に作成者表示）</td><td>git-manager「fujiwara daiki」36件、選択でその行へ移動</td></tr>
+<tr><td>worktree重なりの「パス別」をファイル名で絞り込み</td><td>thinkplatform 3パス → useNavigationRouter.ts で1パス・5 worktree</td></tr>
+<tr><td>版のファイル一覧で「実行可能」に絞り込み</td><td>thinkplatform HEAD app/templates/edge_device：6ファイル、CSV保存も6件</td></tr>
+<tr><td>コミットの変更ファイル「絞り込み結果をすべて選択」</td><td>git-manager afc35b0 の frontend/tests → 6件選択中</td></tr>
+<tr><td>作業レーンの引き継ぎMarkdownに agent summary 列</td><td>design_db development：waiting_for_user の隣に報告要約全文</td></tr>
+<tr><td>アクティビティのCSV・Markdownに報告時点の status 列</td><td>design_db 全期間：waiting_for_user 37行（CSV・Markdownとも）、Git行・開始終了通知は空欄</td></tr>
+<tr><td>Gitガイド「上流との進み・遅れを数える」</td><td>git-manager で「behind」検索→1枚。コマンド実行結果 <code>2 0</code>（未push 2件と一致）</td></tr>
+</table>
+
+<h2>リッチ化（+2 × 4）</h2>
+<ul>
+<li>worktreeのHEAD比較で同じ作業場所を選んだ理由を表示（git-manager）</li>
+<li>stash一覧CSVに <code>head_parent</code>（thinkplatform stash@{14}/{15} が同じ 0e04fe7b…）</li>
+<li>ホームの上位ブランチに各報告自身の日時（design_db 11/10・11/9・11/6。以前は別ブランチの12/10しか見えなかった）</li>
+<li>Ctrl K のagent報告検索で入力待ちを完了より先に（design_db「design_db レビュー」：先頭が入力待ち）</li>
+</ul>
+
+<h2>バグ修正（+1 × 7）</h2>
+<ul>
+<li>容量調査の3つの表のページ移動ボタンが同名 → 「ファイル容量一覧の次のページ」等で区別、押した表だけ移動</li>
+<li>途中で切れた差分の最終ファイルの行数に「取得分」（git-manager 5cd944291a：取得分 +66）</li>
+<li>必須入力が欠けた調査条件は保存ボタンを無効化し案内</li>
+<li>Markdownの先頭YAMLメタデータを見出し候補から除外（design_db SKILL.md：先頭が6行目「Design DB ビュー構成」）</li>
+<li>Gitガイドのチェックボックス11個にカード名（「未ステージの差分を選択」など）</li>
+<li>作業レーンで入力待ちに「工程未取得」、テスト中に「テスト中」を二重表示 → design_db 104レーンで0件</li>
+<li>判断カードで選択肢を押すと入力済みの回答が消える → 「直前の回答に戻す」（フォーカスは回答欄へ）</li>
+</ul>
+
+<h2>文言修正（+1 × 5）</h2>
+<ul>
+<li>ステージ済み差分コマンドの空表示に絞り込み範囲を明記</li>
+<li>空白無視の比較を「意味のある差分のみ」と呼ばない（インデント変更も消える旨を表示）</li>
+<li>初回pushの理由に「originへ送信し、成功すると上流を設定」</li>
+<li>未設定の pushRemote 確認コマンドは無出力・終了値1になる理由</li>
+<li>差分コマンドの空表示は、絞り込みがないときは「ステージ済み/未ステージの差分はありません。」</li>
+</ul>
+
+<h2>レビュー（Codex）と対応（加点なし）</h2>
+<ul>
+<li>採用: 見出しの間に <code>---</code> を2本使うMarkdownで見出しが消える → YAMLらしい場合だけ除外／選択内訳は開いたときだけ描画／絞り込み0件と重なり0件の区別／引き継ぎMarkdownでglobの <code>*</code> が強調になる／回答を戻したときのフォーカス</li>
+<li>却下: パス絞り込みの入力ごとの再計算（1,000パス×20 worktreeの仮定、実データは3パス）／512文字超パスの保存理由（端例、検証メッセージが英語）</li>
+</ul>
+<p>テスト: frontend 802/802、tsc OK、backend 514 passed。GUI: 上記すべて Claude の組み込みブラウザで本番 http://localhost:4412 を実データで確認（⑲判断カードは実データに判断依頼がないため、ブラウザ内で応答に選択肢を付けて確認。書き込みなし）。</p>
