@@ -419,6 +419,7 @@ export function filterOpenPullRequests(pulls, { query, target, excludeDraft, rev
     if (term === "") return true;
     const sourceRef = openPullRequestSource(pr);
     return pr.url === trimmedQuery
+      || (trimmedQuery.endsWith("/checks") && githubChecksUrl(pr) === trimmedQuery)
       || `#${pr.number}`.includes(term)
       || pr.title.toLowerCase().includes(term)
       || pr.headRefName.toLowerCase().includes(term)

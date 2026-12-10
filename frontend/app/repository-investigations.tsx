@@ -113,8 +113,11 @@ function Investigation(props: InvestigationProps) {
   const [pageLoading, setPageLoading] = useState<string | null>(null);
   const [overlapWorktree, setOverlapWorktree] = useState("");
   const [tipsOnly, setTipsOnly] = useState(false);
+  const [overlapPathQuery, setOverlapPathQuery] = useState("");
   const overlapWorktrees = data?.overlaps && [...new Set(data.overlaps.flatMap(item => item.worktrees.map(w => w.worktree)).filter((worktree): worktree is string => Boolean(worktree)))].sort();
   const overlaps = data?.overlaps?.filter(item => overlapWorktree === "" || item.worktrees.some(w => w.worktree === overlapWorktree));
+  const overlapPathTerm = overlapPathQuery.trim().toLowerCase();
+  const matchingOverlaps = overlaps?.filter(item => overlapPathTerm === "" || item.path?.toLowerCase().includes(overlapPathTerm));
   const overlapPairs = data?.overlaps && groupWorktreeOverlapPairs(data.overlaps)
     .filter(pair => overlapWorktree === "" || pair.worktrees.some(w => w.worktree === overlapWorktree));
   const overlappingPaths = overlaps && new Set(overlaps.map(item => item.path).filter(Boolean));
@@ -212,11 +215,17 @@ function Investigation(props: InvestigationProps) {
             {overlapPairs.map(pair => <WorktreePairDetails key={pair.key} pair={pair} />)}
           </section>}
           {kind === "overlaps" && !overlaps && <p className="tag-explorer-note">重複パスは未取得です。</p>}
-          {kind === "overlaps" && overlaps && (overlaps.length ? (
+          {kind === "overlaps" && matchingOverlaps && (
             <section className="tag-explorer-detail">
               <div className="tag-explorer-detail-heading"><h3>パス別</h3></div>
-              <ul className="repository-investigation-list">
-                {overlaps.map((item, index) => <li className="tag-explorer-commit" key={item.path || index}>
+              {(overlaps?.length ?? 0) > 0 && <div className="tag-explorer-tools">
+                <label>
+                  <span>ファイル名・パスで絞り込む</span>
+                  <input type="search" value={overlapPathQuery} onChange={e => setOverlapPathQuery(e.target.value)} />
+                </label>
+              </div>}
+              {matchingOverlaps.length > 0 ? <ul className="repository-investigation-list">
+                {matchingOverlaps.map((item, index) => <li className="tag-explorer-commit" key={item.path || index}>
                   <div className="tag-explorer-commit-heading"><strong><code>{item.path || "未取得"}</code></strong></div>
                   <ul className="repository-investigation-list">
                     {item.worktrees.map((w, index) => {
@@ -238,9 +247,11 @@ function Investigation(props: InvestigationProps) {
                     })}
                   </ul>
                 </li>)}
-              </ul>
+              </ul> : <p className="tag-explorer-empty">{overlapPathTerm !== ""
+                ? "条件に一致する重複パスはありません。"
+                : data.complete === true ? "変更パスの重なりはありません。" : "取得できたworktree間では変更パスの重なりはありません。"}</p>}
             </section>
-          ) : <p className="tag-explorer-empty">{data.complete === true ? "変更パスの重なりはありません。" : "取得できたworktree間では変更パスの重なりはありません。"}</p>)}
+          )}
           {kind === "recovery" && data.commits && data.commits.length > 0 && <label className="repository-investigation-tips">
             <input type="checkbox" checked={tipsOnly} onChange={e => {
               const checked = e.target.checked;

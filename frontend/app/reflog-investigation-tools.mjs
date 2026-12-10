@@ -217,7 +217,7 @@ export function filterReflogInvestigation(records, options) {
       if (startDate !== null && date < startDate) return false;
       if (endDate !== null && date > endDate) return false;
     }
-    const text = [record?.action, record?.message, record?.hash, record?.actor]
+    const text = [record?.action, record?.message, record?.hash, record?.actor, record?.selector]
       .filter((value) => typeof value === "string")
       .join("\n")
       .toLocaleLowerCase();

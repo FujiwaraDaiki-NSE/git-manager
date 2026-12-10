@@ -121,10 +121,21 @@ test("filtered stash CSV and hash exports preserve exact values and protect form
     selector: "@danger",
   }];
   const csv = stashInventoryCsv(filtered);
-  assert.equal(csv, '\uFEFF"hash","selector","subject","date"\r\n"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","\'@danger","\' =HYPERLINK(""x"")","2026-10-16T10:00:00+09:00"\r\n');
+  assert.equal(csv, '\uFEFF"hash","selector","subject","date","head_parent"\r\n"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","\'@danger","\' =HYPERLINK(""x"")","2026-10-16T10:00:00+09:00",""\r\n');
   assert.match(stashInventoryCsv([{ ...filtered[0], subject: "\uFEFF=SUM(1,2)" }]), /"'\uFEFF=SUM\(1,2\)"/);
   assert.equal(stashHashList(filtered), stashes[0].hash);
   assert.throws(() => stashInventoryCsv(null), /array/);
+});
+
+test("stash CSV appends the full shared HEAD in the supplied row order", () => {
+  const head = "c".repeat(40);
+  const visible = [stashes[1], stashes[0]].map((stash) => ({ ...stash, head_parent: head }));
+  assert.equal(stashInventoryCsv(visible), [
+    '\uFEFF"hash","selector","subject","date","head_parent"',
+    `"${stashes[1].hash}","stash@{1}","On feature: docs","2026-10-15T10:00:00+09:00","${head}"`,
+    `"${stashes[0].hash}","stash@{0}","On main: fix parser","2026-10-16T10:00:00+09:00","${head}"`,
+    "",
+  ].join("\r\n"));
 });
 
 test("stash navigation only follows the supplied visible list and never wraps", () => {

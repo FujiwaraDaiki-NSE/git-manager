@@ -43,7 +43,11 @@ test("commit search pages send large SHA arrays in POST bodies and refresh with 
     exports: module.exports, URLSearchParams, AbortController,
     fetch: async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => result }; },
     require: id => id === "react" ? { ...React, useId: () => "test", useEffect: () => {}, useRef: () => ({ current: null }),
-      useState: initial => [[fields, result, submitted, null, false, null][state++], () => {}] }
+      useState: initial => {
+        const values = [fields, result, submitted, null, false, null];
+        const index = state++;
+        return [index < values.length ? values[index] : initial, () => {}];
+      } }
       : id.startsWith("./") ? { __esModule: true, default: () => null } : baseRequire(id),
   });
   const outer = module.exports.CommitSearch({ path: "/repo" });
@@ -234,6 +238,26 @@ test("search ranges use returned length and distinguish empty first and later pa
     assert.ok(h.html().includes(expected));
     assert.ok(!h.html().includes("件目から"));
   }
+});
+
+test("path search narrows overlaps while preserving worktrees and the unavailable notice", async () => {
+  const worktrees = Array.from({ length: 5 }, (_, index) => ({ worktree: `/repo/tree-${index}`, xy: [" M"] }));
+  const overlaps = ["navigationGuard.ts", "useNavigationGuard.ts", "useNavigationRouter.ts"].map(name => ({ path: `src/${name}`, worktrees }));
+  const unavailable = Array.from({ length: 19 }, (_, index) => `/repo/unavailable-${index}`);
+  const h = await investigationHarness("WorktreeOverlaps", [searchFields, { overlaps, complete: false, unavailable }], undefined, { agentTasks: null, onOpenWorktree() {} });
+  const pathSection = () => h.nodes(h.render(), "section").find(section =>
+    h.nodes(section, "h3").some(heading => heading.props.children === "パス別"));
+  const search = value => h.nodes(pathSection(), "input")[0].props.onChange({ target: { value } });
+  const paths = () => h.nodes(pathSection(), "strong").map(node => node.props.children.props.children);
+
+  search(" USENAVIGATIONROUTER.TS ");
+  assert.deepEqual(paths(), [overlaps[2].path]);
+  assert.equal(h.nodes(pathSection(), "button").length, 5);
+  assert.match(h.html(), /未取得のworktree（19件）/u);
+  search("no match");
+  assert.match(renderToStaticMarkup(pathSection()), /条件に一致する重複パスはありません。/u);
+  search("");
+  assert.deepEqual(paths(), overlaps.map(item => item.path));
 });
 
 test("overlaps retain XY codes and caution alongside shared Japanese status descriptions", async () => {

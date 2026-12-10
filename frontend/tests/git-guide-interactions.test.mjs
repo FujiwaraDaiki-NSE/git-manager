@@ -96,6 +96,20 @@ test("favorite changes preserve other tabs' saved stars before the storage event
   assert.deepEqual(JSON.parse(values.get(key)), ["unstaged"]);
 });
 
+test("checkboxes are named by their command purpose and select the corresponding command", () => {
+  const path = "/repos/git-manager";
+  const writes = [];
+  const guide = mountGuide(path, { getItem: () => null }, { writeText: async (text) => { writes.push(text); } });
+  const names = new Set(guideData.gitGuide.map((item) => `${item.title}を選択`));
+  assert.equal(names.size, guideData.gitGuide.length);
+  for (const name of names) {
+    const checkbox = guide.find(({ type, props }) => type === "input" && props.type === "checkbox" && props["aria-label"] === name);
+    if (name === "次のコミットに含まれる差分を選択") checkbox.onChange({ target: { checked: true } });
+  }
+  button(guide, "選択したコマンドをコピー").onClick();
+  assert.deepEqual(writes, [`git -C '${path}' diff --cached --`]);
+});
+
 test("a pending copy cannot report success for a changed selection", async () => {
   const writes = [];
   const guide = mountGuide("/repos/git-manager", { getItem: () => null }, {

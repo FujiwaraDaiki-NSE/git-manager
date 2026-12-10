@@ -105,6 +105,14 @@ test("actor filter uses exact values and exposes unknown actors", () => {
   );
 });
 
+test("a pasted selector distinguishes operations at the same destination commit", () => {
+  const first = { ...records[0], selector: "HEAD@{3}" };
+  const second = { ...first, selector: "HEAD@{13}" };
+  const input = [first, second];
+  assert.deepEqual(filterReflogInvestigation(input, options({ query: first.selector })), [first]);
+  assert.deepEqual(filterReflogInvestigation(input, options({ query: second.selector })), [second]);
+});
+
 test("investigation conditions remain explicit and date bounds stay inclusive", () => {
   assert.throws(() => filterReflogInvestigation(records, { ...options(), endDate: undefined }), /provided explicitly/);
   assert.deepEqual(filterReflogInvestigation(records, options({ startDate: "2026-10-02", endDate: "2026-10-03" })).map((record) => record.hash), [records[0].hash, records[1].hash]);

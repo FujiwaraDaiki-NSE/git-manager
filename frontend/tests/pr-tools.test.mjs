@@ -330,6 +330,17 @@ test("オープンPRのレビュー・CI条件を組み合わせて絞り込む"
   assert.throws(() => filterOpenPullRequests(pulls, { ...options, ci: undefined }), /provided explicitly/);
 });
 
+test("オープンPRは生成したChecksリンクで絞り込める", () => {
+  const wanted = pr(838, { title: "修正", headRefName: "fix", headRepository: null, ciState: "FAILURE" });
+  const other = pr(1564, { title: "更新", headRefName: "update", headRepository: null });
+  const [{ checksUrl }] = openPullRequestsNeedingAttention([wanted]);
+  const options = { query: checksUrl, target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "", withoutReviewRequests: false };
+  const pulls = [wanted, other];
+  assert.deepEqual(filterOpenPullRequests(pulls, options), [wanted]);
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, query: wanted.url }), [wanted]);
+  assert.deepEqual(filterOpenPullRequests(pulls, { ...options, query: "https://github.com/other/repo/pull/838/checks" }), []);
+});
+
 test("オープンPRの作成元と取得済みレビュー依頼先で絞り込む", () => {
   const same = { headRepository: "example/renamed", isCrossRepository: false, reviewRequests: { reviewers: ["Alice"], complete: true } };
   const fork = { headRepository: null, isCrossRepository: true, reviewRequests: { reviewers: ["Bob"], complete: false } };

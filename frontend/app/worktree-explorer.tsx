@@ -162,8 +162,9 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
   const options = inventory.filter(canCompareWorktreeHead);
   const base = options.find((row) => row.worktree.path === basePath)?.worktree.head;
   const target = options.find((row) => row.worktree.path === targetPath)?.worktree.head;
+  const sameWorktree = Boolean(base && target && basePath === targetPath);
   let href = null;
-  if (typeof window !== "undefined" && base && target && basePath !== targetPath) {
+  if (typeof window !== "undefined" && base && target && !sameWorktree) {
     const url = new URL(window.location.href);
     url.hash = "commit-compare";
     href = buildInvestigationShareUrl(url.href, "compare", { base, target, mode: "direct" });
@@ -193,6 +194,7 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
       {href
         ? <a className="worktree-explorer-action" href={href}>HEADの差分を開く</a>
         : <button className="worktree-explorer-action" type="button" disabled>HEADの差分を開く</button>}
+      {sameWorktree && <span role="status">同じ作業場所を選んでいます。別のworktreeを選んでください</span>}
     </div>
   );
 }

@@ -159,6 +159,26 @@ test("絞り込みで未ステージ差分コマンドが消えても差分表�
   assert.ok(findElement(filtered, (node) => node.props.path === "/linked" && node.props.stage === "unstaged" && node.props.file === null));
 });
 
+test("未ステージのファイルだけに絞るとステージ済み差分コマンドの対象外を案内する", () => {
+  const renderPane = interactiveRender("StatusPane");
+  const repo = { path: "/linked", entries: [
+    { xy: "M.", path: "staged.txt", original_path: null },
+    { xy: ".M", path: "unstaged.txt", original_path: null },
+  ] };
+  const render = () => renderPane({ repo });
+  const command = (tree) => findElement(tree, (node) => node.props.label === "ステージ済みの差分コマンドをコピー");
+  const search = (tree) => findElement(tree, (node) => node.props["aria-label"] === "変更項目を検索");
+  const all = render();
+  assert.ok(command(all));
+  search(all).props.onChange({ target: { value: "unstaged.txt" } });
+
+  const filtered = render();
+  assert.equal(command(filtered), undefined);
+  assert.match(renderToStaticMarkup(filtered), /現在の絞り込みに、ステージ済み差分コマンドの対象はありません。/);
+  search(filtered).props.onChange({ target: { value: "" } });
+  assert.equal(command(render()).props.value, command(all).props.value);
+});
+
 test("changing --all after loading more requests the graph once at 200 rows", async () => {
   const requests = [];
   const renderDetail = interactiveRender("default", async (request) => {

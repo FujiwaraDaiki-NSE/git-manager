@@ -24,6 +24,16 @@ test('path list preserves control characters and CSV escapes spreadsheet formula
   assert.ok(inventoryCsv(entries,'resolved').includes('"src","directory","040000",""'));
   assert.throws(()=>inventoryCsv(entries,''));
 });
+test('executable filtering exports only executable blobs', () => {
+  const script = {path:'bin/setup.sh',type:'blob',mode:'100755',hash:'789'};
+  const inventory = [...entries, script];
+  assert.deepEqual(organizeInventory(inventory,'file','path'),[script, entries[1]]);
+  const matching = organizeInventory(inventory,'executable','path');
+  assert.deepEqual(matching,[script]);
+  assert.deepEqual(inventoryCsv(matching,'resolved').split('\r\n').slice(1),[
+    '"resolved","bin/setup.sh","file","100755","789"',
+  ]);
+});
 test('adjacent navigation respects visible order and never wraps or selects a directory',()=>{
   assert.deepEqual(adjacentInventoryFiles(entries,'z.ts'),{index:0,count:3,previous:null,next:entries[2]});
   assert.equal(adjacentInventoryFiles(entries,'module').next,null);

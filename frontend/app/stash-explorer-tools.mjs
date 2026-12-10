@@ -161,14 +161,14 @@ function csvCell(value) {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
-const STASH_CSV_HEADERS = Object.freeze(["hash", "selector", "subject", "date"]);
+const STASH_CSV_HEADERS = Object.freeze(["hash", "selector", "subject", "date", "head_parent"]);
 
 /** Serialize exactly the already-filtered stash inventory as formula-safe CSV. */
 export function stashInventoryCsv(stashes) {
   assertStashes(stashes);
   const rows = [
     STASH_CSV_HEADERS,
-    ...stashes.map((stash) => [stash?.hash, stash?.selector, stash?.subject, stash?.date]),
+    ...stashes.map((stash) => [stash?.hash, stash?.selector, stash?.subject, stash?.date, stash?.head_parent]),
   ];
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }

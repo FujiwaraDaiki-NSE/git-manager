@@ -63,6 +63,7 @@ const fileKindLabels = {
   all: "すべて",
   directory: "ディレクトリ",
   file: "通常ファイル",
+  executable: "実行可能",
   symlink: "symlink",
   gitlink: "gitlink",
 };

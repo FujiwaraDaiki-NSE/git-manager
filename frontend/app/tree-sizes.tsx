@@ -382,7 +382,7 @@ export default function TreeSizes({ path }: { path: string }) {
                 </div>
                 <p className="tree-sizes-object-note" role="note">取得済みの表示対象だけの集計です。不明サイズは合計に含みません。Gitのディスク使用量や削減可能な容量を示すものではありません。</p>
                 <div className="size-workbook-actions" role="group" aria-label="object容量一覧のページ">
-                  <TreeSizePager label="object容量一覧のページ件数" {...objectPage.controls} />
+                  <TreeSizePager label="object容量一覧" {...objectPage.controls} />
                 </div>
                 <div className="tree-sizes-table-wrap" role="region" aria-label="object容量一覧" tabIndex={0}><table className="tree-sizes-table tree-sizes-object-table"><thead><tr><th scope="col">種類 / object</th><th scope="col">容量</th><th scope="col">参照パス数</th></tr></thead><tbody>{objectPage.rows.map((object) => <tr key={`${object.type}:${object.hash}`}><th scope="row"><span>{object.type}</span> <code title={object.hash}>{shortHash(object.hash)}</code></th><td>{formatTreeSizeBytes(object.size)}</td><td>{object.referenceCount.toLocaleString()}</td></tr>)}</tbody></table></div>
               </>}
@@ -402,7 +402,7 @@ export default function TreeSizes({ path }: { path: string }) {
               <div className="tree-sizes-subheading"><div><h4 id="tree-sizes-files-title">ファイルインベントリ</h4><p>{visibleEntries.length.toLocaleString()}件の取得済みパスを表示 · サイズ順は不明値を最後に配置</p></div></div>
               {visibleEntries.length === 0 ? <p className="tree-sizes-empty" role="status">条件に一致する取得済みパスはありません。</p> : <>
                 <div className="size-workbook-actions" role="group" aria-label="ファイル容量一覧のページ">
-                  <TreeSizePager label="ファイル容量一覧のページ件数" {...filePage.controls} />
+                  <TreeSizePager label="ファイル容量一覧" {...filePage.controls} />
                 </div>
                 <div className="tree-sizes-table-wrap" role="region" aria-label="ファイル容量一覧" tabIndex={0}>
                   <table className="tree-sizes-table tree-sizes-file-table">

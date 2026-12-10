@@ -506,7 +506,7 @@ export default function TreeSizeWorkbook({
           className="size-workbook-actions"
           aria-label="容量ワークシートのページ"
         >
-          <TreeSizePager label="容量ワークシートのページ件数" {...pager} />
+          <TreeSizePager label="容量ワークシート" {...pager} />
           <button
             type="button"
             disabled={paged.length === 0}

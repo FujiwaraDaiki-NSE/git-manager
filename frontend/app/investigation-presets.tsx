@@ -290,7 +290,7 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
           <span>保存名</span>
           <input type="text" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} placeholder={`${kindLabel(kind)}の条件名`} />
         </label>
-        <button type="button" onClick={save} disabled={name.trim().length === 0}>この入力を保存</button>
+        <button type="button" onClick={save} disabled={!currentValues || name.trim().length === 0}>この入力を保存</button>
         <button type="button" onClick={rename} disabled={!selectedKind || name.trim().length === 0}>名前を変更</button>
       </div>
 

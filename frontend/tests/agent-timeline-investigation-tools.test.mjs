@@ -443,6 +443,15 @@ test("search covers project, branch, summary, and worktree while project selecti
   );
 });
 
+test("history search finds both lifecycle events by task ID within the selected project", () => {
+  const taskId = "01a21a22-476b-7723-889f-34651ca1fb88";
+  const start = { ...event("start", "2026-12-02T10:00:00+09:00", { kind: "lifecycle", action: "session_start" }), task_id: taskId };
+  const end = { ...event("end", "2026-12-02T11:00:00+09:00", { kind: "lifecycle", action: "session_end" }), task_id: taskId };
+  const history = [start, end, { ...start, project_id: projectB.id }, { ...end, task_id: "other-session" }];
+  const projectById = new Map([[projectA.id, projectA], [projectB.id, projectB]]);
+  assert.deepEqual(filterTimelineHistoryEvents(history, filters({ query: taskId, projectId: projectA.id }), projectById), [start, end]);
+});
+
 test("status filtering uses explicit status only and lifecycle never becomes current", () => {
   const lifecycle = event("life", "2026-10-01T12:00:00+09:00", { kind: "lifecycle", status: null, action: "session_start" });
   const waiting = event("waiting", "2026-10-01T11:00:00+09:00", { status: "waiting_for_user" });

@@ -218,12 +218,16 @@ function PatchLines({ section, rawSection, wrap, changedOnly, matches, activeMat
   </>;
 }
 
-function FileSummary({ section }: { section: PatchSection }) {
+function FileSummary({ section, partial }: { section: PatchSection; partial: boolean }) {
   const summary = summarizePatchSection(section);
   if (summary.binary) return <span className="patch-file-summary patch-file-summary-empty" aria-label="バイナリ差分（テキスト行なし）"><span className="patch-file-stat patch-file-stat-binary">バイナリ</span><span>テキスト行なし</span></span>;
   if (summary.hasCombinedHunk) return <span className="patch-file-summary"><span className="patch-file-stat">複数親の差分</span></span>;
-  if (!summary.hasTextLines || (summary.additions === 0 && summary.deletions === 0)) return <span className="patch-file-summary patch-file-summary-empty" aria-label="テキスト差分なし"><span className="patch-file-stat">テキスト差分なし</span></span>;
-  return <span className="patch-file-summary" aria-label={`追加 ${summary.additions} 行、削除 ${summary.deletions} 行`}>
+  if (!summary.hasTextLines || (summary.additions === 0 && summary.deletions === 0)) {
+    const label = partial ? "取得分にテキスト差分なし" : "テキスト差分なし";
+    return <span className="patch-file-summary patch-file-summary-empty" aria-label={label}><span className="patch-file-stat">{label}</span></span>;
+  }
+  return <span className="patch-file-summary" aria-label={`${partial ? "取得分 " : ""}追加 ${summary.additions} 行、削除 ${summary.deletions} 行`}>
+    {partial && <span>取得分</span>}
     <span className="patch-file-stat patch-file-stat-addition"><strong aria-hidden="true">＋</strong>{summary.additions.toLocaleString()}</span>
     <span className="patch-file-stat patch-file-stat-deletion"><strong aria-hidden="true">−</strong>{summary.deletions.toLocaleString()}</span>
   </span>;
@@ -424,7 +428,7 @@ export default function PatchView({ patch, patchComplete, targetNewLine }: { pat
         }}>
           <summary title={section.title}>
             <span className="patch-file-title">{section.title}</span>
-            <FileSummary section={section} />
+            <FileSummary section={section} partial={!patchComplete && index === sections.length - 1} />
             <button className={`patch-review-toggle${reviewedIndexes.has(index) ? " is-reviewed" : ""}`} type="button" aria-pressed={reviewedIndexes.has(index)} aria-label={`${section.title}を${reviewedIndexes.has(index) ? "未レビューに戻す" : "レビュー済みにする"}`} onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();

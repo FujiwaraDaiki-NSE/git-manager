@@ -632,12 +632,12 @@ export function GraphView({
   const matches = searchResults === "text"
     ? rows.flatMap((row) => {
         const matchedRefs = row.refs.filter((ref) => ref.name.toLowerCase().includes(textTerm));
-        return row.subject.toLowerCase().includes(textTerm) || matchedRefs.length > 0
+        return row.subject.toLowerCase().includes(textTerm) || row.author.toLowerCase().includes(textTerm) || matchedRefs.length > 0
           ? [{ row, matchedRefs }]
           : [];
       })
     : shaMatches.map((row) => ({ row, matchedRefs: [] }));
-  const searchLabel = searchResults === "text" ? "件名・参照名" : "SHA";
+  const searchLabel = searchResults === "text" ? "件名・参照名・作成者" : "SHA";
   const selectedRow = rows.find((row) => row.hash === selectedHash);
   const previousRow = rows.find((row) => row.hash === previousHash);
   const history = useMemo(() => showFirstParent ? firstParentHistory(rows) : null, [rows, showFirstParent]);
@@ -810,7 +810,7 @@ export function GraphView({
             if (textTerm) setSearchResults("text");
           }}>
             <label>
-              件名・参照名
+              件名・参照名・作成者
               <input
                 type="search"
                 value={textQuery}
@@ -818,7 +818,7 @@ export function GraphView({
                   setTextQuery(event.target.value);
                   if (searchResults === "text") setSearchResults(null);
                 }}
-                placeholder="件名の一部・PR番号・参照名"
+                placeholder="件名の一部・PR番号・参照名・作成者名"
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -837,6 +837,7 @@ export function GraphView({
                     <li key={row.hash}>
                       <button className="copy" type="button" onClick={() => jumpToSearchResult(row)}>
                         <code>{searchResults === "sha" ? row.hash : row.short}</code> {row.subject}
+                        {searchResults === "text" && <> ／ {row.author}</>}
                         {matchedRefs.length > 0 && <> ／ <code>{matchedRefs.map((ref) => ref.name).join("、")}</code></>}
                       </button>
                     </li>

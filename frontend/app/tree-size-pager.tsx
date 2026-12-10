@@ -29,7 +29,7 @@ export function TreeSizePager({
       <label>
         1ページ
         <select
-          aria-label={label}
+          aria-label={`${label}のページ件数`}
           value={pageSize}
           onChange={(event) => {
             setPageSize(Number(event.target.value));
@@ -39,12 +39,12 @@ export function TreeSizePager({
           {pageSizes.map((size) => <option key={size} value={size}>{size}</option>)}
         </select>
       </label>
-      <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
-        前の容量ページ
+      <button type="button" aria-label={`${label}の前のページ`} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+        前のページ
       </button>
       <span role="status">{currentPage + 1} / {totalPages}ページ · {rowCount}件</span>
-      <button type="button" disabled={currentPage === totalPages - 1} onClick={() => setPage(currentPage + 1)}>
-        次の容量ページ
+      <button type="button" aria-label={`${label}の次のページ`} disabled={currentPage === totalPages - 1} onClick={() => setPage(currentPage + 1)}>
+        次のページ
       </button>
     </>
   );

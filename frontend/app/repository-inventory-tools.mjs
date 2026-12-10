@@ -6,9 +6,12 @@ export function inventoryKind(entry) {
 }
 
 export function organizeInventory(entries, kind, order) {
-  if (!['all', 'directory', 'file', 'symlink', 'gitlink'].includes(kind)) throw new TypeError('kind is required');
+  if (!['all', 'directory', 'file', 'executable', 'symlink', 'gitlink'].includes(kind)) throw new TypeError('kind is required');
   if (!['path', 'path-desc', 'kind'].includes(order)) throw new TypeError('order is required');
-  return entries.filter(entry => kind === 'all' || inventoryKind(entry) === kind).sort((a, b) => {
+  return entries.filter(entry => {
+    if (kind === 'executable') return entry.type === 'blob' && entry.mode === '100755';
+    return kind === 'all' || inventoryKind(entry) === kind;
+  }).sort((a, b) => {
     const pathOrder = a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
     if (order === 'path-desc') return -pathOrder;
     if (order === 'kind') {

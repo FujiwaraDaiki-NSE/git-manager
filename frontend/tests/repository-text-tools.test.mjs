@@ -85,6 +85,20 @@ test("Markdown headings keep source line numbers and skip fenced code", () => {
   ]);
 });
 
+test("Markdown headings skip leading front matter and keep Setext headings in the body", () => {
+  const lines = splitRepositoryText([
+    "---", "name: design-db-view-design", "description: Design DB", "---", "",
+    "# Design DB ビュー構成", "", "本文の見出し", "---",
+  ].join("\n"));
+  assert.deepEqual(repositoryMarkdownHeadings(lines), [
+    { lineNumber: 6, title: "Design DB ビュー構成" },
+    { lineNumber: 8, title: "本文の見出し" },
+  ]);
+  assert.deepEqual(repositoryMarkdownHeadings(splitRepositoryText("---\n# 本文")), [
+    { lineNumber: 2, title: "本文" },
+  ]);
+});
+
 test("Markdown headings handle long whitespace with and without closing markers", () => {
   const spaces = " ".repeat(100_000);
   const lines = splitRepositoryText(`# タイトル${spaces}\n## 見出し${spaces}###${spaces}\n### C###${spaces}`);

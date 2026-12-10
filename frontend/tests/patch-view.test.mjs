@@ -121,8 +121,28 @@ test('a blame target selects the exact new-side row and explains when it is outs
 test('combined summaries identify multiple parents and keep ordinary line totals', () => {
   const { FileSummary } = loadPatchView(React);
   const [combined, ordinary] = parsePatch('diff --cc a\n@@@ -1 -1 +1 @@@\n++merged\ndiff --git a/b b/b\n@@ -1 +1 @@\n-old\n+new');
-  assert.match(renderToStaticMarkup(FileSummary({ section: combined })), /複数親の差分/);
-  assert.match(renderToStaticMarkup(FileSummary({ section: ordinary })), /aria-label="追加 1 行、削除 1 行"/);
+  assert.match(renderToStaticMarkup(FileSummary({ section: combined, partial: false })), /複数親の差分/);
+  assert.match(renderToStaticMarkup(FileSummary({ section: ordinary, partial: false })), /aria-label="追加 1 行、削除 1 行"/);
+});
+
+test('only the last file in the received patch has partial counts, including after sorting by path', () => {
+  const patch = [
+    'diff --git a/z b/z', '@@ -0,0 +1 @@', '+complete',
+    'diff --git a/a b/a', '@@ -0,0 +1,2 @@', '+first',
+  ].join('\n');
+  for (const order of ['original', 'path']) {
+    const { default: PatchView } = loadPatchView({
+      ...React,
+      useLayoutEffect() {},
+      useState: (initial) => React.useState(initial === 'original' ? order : initial),
+    });
+    const render = (patchComplete) => renderToStaticMarkup(React.createElement(PatchView, { patch, patchComplete }));
+    const counts = [...render(false).matchAll(/<summary title="([^"]+)">.*?aria-label="([^"]+)"/g)]
+      .map(([, file, label]) => [file, label]);
+    const expected = [['z', '追加 1 行、削除 0 行'], ['a', '取得分 追加 1 行、削除 0 行']];
+    assert.deepEqual(counts, order === 'original' ? expected : expected.reverse());
+    assert.doesNotMatch(render(true), /取得分/);
+  }
 });
 
 test('whitespace markers preserve raw text, line prefixes and active search highlights', () => {

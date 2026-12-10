@@ -180,6 +180,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
   }
   const hasFilters = query !== "" || excluded !== "" || scope !== "both" || minimum !== "" || change !== "all"
     || filter !== "all" || directory !== COMMIT_FILE_DIRECTORY_ALL || includeSubdirectories || extension !== COMMIT_FILE_EXTENSION_ALL;
+  const hasUnselectedMatches = visibleFiles.some((file) => !selected.has(commitFileIdentity(file)));
 
   const toggleFile = (file: Numstat) => {
     const key = commitFileIdentity(file);
@@ -350,6 +351,13 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
           {selectedSummary.files} 件選択中
           {selectedSummary.files > 0 && <>（追加 {selectedSummary.additions} 行{selectedSummary.unknownAdditions && "・不明あり"}、削除 {selectedSummary.deletions} 行{selectedSummary.unknownDeletions && "・不明あり"}{selectedSummary.binary > 0 && `、バイナリ ${selectedSummary.binary} 件`}）</>}
         </span>
+        <button className="subtle-button" type="button" disabled={!hasUnselectedMatches} onClick={() => {
+          setSelected((current) => {
+            const next = new Set(current);
+            for (const file of visibleFiles) next.add(commitFileIdentity(file));
+            return next;
+          });
+        }}>絞り込み結果をすべて選択</button>
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => exportFiles(selectedFiles, downloadName.replace(/\.tsv$/u, "-selected.tsv"))}>選択したファイルをTSVで保存</button>
         {selectedDiffCommand !== null && <CopyButton value={selectedDiffCommand} label="選択したファイルの差分コマンドをコピー" />}
         <button className="subtle-button" type="button" disabled={selectedFiles.length === 0} onClick={() => setSelected(new Set())}>選択を解除</button>

@@ -165,6 +165,7 @@ function historySearchValues(event, projectById) {
   return [
     project?.name,
     event?.project_id,
+    event?.task_id,
     event?.branch,
     event?.summary,
     event?.worktree,

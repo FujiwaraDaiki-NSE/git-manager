@@ -267,10 +267,10 @@ test("graph navigates to loaded children and HEAD, and explains when HEAD is out
   assert.equal(reason.props.children, "取得範囲にHEADがありません");
 });
 
-test("graph jumps to a unique SHA prefix and waits for a choice on multiple matches", (t) => {
+test("graph jumps by SHA prefix, subject, ref, or author", (t) => {
   const graphView = componentHarness("graph-view.tsx", { "./branch-relation.mjs": branchRelation });
   const row = (hash) => ({
-    hash, short: hash.slice(0, 7), subject: hash, parents: [], refs: [], lane: 0,
+    hash, short: hash.slice(0, 7), subject: hash, author: "Other author", parents: [], refs: [], lane: 0,
     through: [], in_lanes: [], out_lanes: [], is_merge: false,
   });
   const rows = [row("c154700" + "a".repeat(33)), row("c156911" + "b".repeat(33))];
@@ -306,12 +306,13 @@ test("graph jumps to a unique SHA prefix and waits for a choice on multiple matc
 
   const refName = "origin/feat/plant-level-model-p10-finish";
   rows[1].refs = [{ name: refName, kind: "remote" }, { name: "other-ref", kind: "tag" }];
-  const textSearch = () => findNode(render(), (node) => node.type === "form" && node.props.children[0].props.children[0] === "件名・参照名");
+  rows[0].author = "Satohi Miyazaki";
+  const textSearch = () => findNode(render(), (node) => node.type === "form" && node.props.children[0].props.children[0] === "件名・参照名・作成者");
   const submitText = (value) => {
     findNode(textSearch(), (node) => node.props.type === "search").props.onChange({ target: { value } });
     textSearch().props.onSubmit({ preventDefault() {} });
   };
-  const textChoices = () => findNode(render(), (node) => node.props["aria-label"] === "件名・参照名の移動先候補");
+  const textChoices = () => findNode(render(), (node) => node.props["aria-label"] === "件名・参照名・作成者の移動先候補");
   submitText(rows[0].short);
   assert.match(renderToStaticMarkup(textChoices()), new RegExp(rows[0].short));
 
@@ -323,6 +324,14 @@ test("graph jumps to a unique SHA prefix and waits for a choice on multiple matc
   candidates.props.children[0].props.children.props.onClick();
   assert.equal(selected.at(-1), rows[1].hash);
   assert.equal(focused.at(-1), `graph-row-${rows[1].hash}`);
+
+  submitText(" SATOHI MIYAZAKI ");
+  const authorCandidates = textChoices();
+  assert.equal(authorCandidates.props.children.length, 1);
+  assert.match(renderToStaticMarkup(authorCandidates), /Satohi Miyazaki/u);
+  authorCandidates.props.children[0].props.children.props.onClick();
+  assert.equal(selected.at(-1), rows[0].hash);
+  assert.equal(focused.at(-1), `graph-row-${rows[0].hash}`);
 });
 
 test("reflog comparison uses the explicitly chosen rows across filters and clears on ref change", async () => {
@@ -565,4 +574,33 @@ test("commit file selection totals include hidden selections and exclude binary 
   assert.equal(selectable("app.css"), undefined);
   assert.equal(selectable("image.png"), undefined);
   assert.match(renderToStaticMarkup(render()), /3 件選択中（追加 48 行・不明あり、削除 26 行・不明あり、バイナリ 1 件）/u);
+});
+
+test("bulk selection adds all matching pages to the existing diff command selection", () => {
+  const CopyButton = () => null;
+  const commitFiles = componentHarness("commit-files.tsx", {
+    "next/navigation": { useSearchParams: () => new URLSearchParams() },
+    "./ui-preferences": { usePreference: (_, initial) => [initial, () => {}] },
+    "./scroll-shadow": { default: ({ children }) => children },
+    "./copy-button": { default: CopyButton },
+  });
+  const paths = Array.from({ length: 26 }, (_, index) => `tests/test-${String(index).padStart(2, "0")}.ts`);
+  const files = ["README.md", "other.md", ...paths].map(path => ({ path, additions: 1, deletions: 0, binary: false }));
+  const render = () => commitFiles({
+    files, downloadName: "files.tsv", selectedFileDiffContext: { repoPath: "/repo", hash: "a".repeat(40) },
+  });
+  const find = predicate => findNode(render(), predicate);
+  const checkbox = path => find(node => node.props["aria-label"] === `${path} を選択`);
+  const search = value => find(node => node.props["aria-label"] === "コミットの変更パスを検索").props.onChange({ target: { value } });
+  const selectMatches = () => find(node => node.type === "button" && node.props.children === "絞り込み結果をすべて選択");
+  checkbox("README.md").props.onChange();
+  search("tests/");
+  assert.equal(checkbox(paths.at(-1)), undefined);
+  selectMatches().props.onClick();
+  assert.match(renderToStaticMarkup(render()), /27 件選択中/u);
+  const command = find(node => node.type === CopyButton && node.props.label === "選択したファイルの差分コマンドをコピー").props.value;
+  assert.ok(command.endsWith(["README.md", ...paths].map(path => `'${path}'`).join(" ")));
+  assert.equal(selectMatches().props.disabled, true);
+  search("no match");
+  assert.equal(selectMatches().props.disabled, true);
 });
