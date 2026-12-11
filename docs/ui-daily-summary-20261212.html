@@ -1,0 +1,53 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-12</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>stashの保存パス検索を高速化し、stash・タグ・差分・固定版ファイルを実データから直接たどれるように（2026-12-12）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×10 + 5×1 + 2×4 + 1×6 + 1×3) = 102 → <strong>100点</strong>（上限）。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時の確認: <code>/api/project</code> git-manager 0.26秒・design_db 0.005秒、<code>/api/health</code> ok・repos 655・scanning false。コミット 6908f59。</p>
+
+<h2>高速化（+5 × 1）</h2>
+<table><tr><th>改善</th><th>本番での実測</th></tr>
+<tr><td>stashの保存パス検索を新API <code>POST /api/repo/stash-saved-path</code> に変更（<code>git diff --name-only</code> と未追跡親の <code>ls-tree</code> だけでパスを照合し、パッチ本文を読まない）</td><td>thinkplatform 先頭8件・<code>app/api/services/personal_bot_root_replies.py</code>: 中央値 約325ms → 約56ms（各5回、温まった状態）、応答 約550KB → 386B。一致は同じ <code>a32e80a7</code> の1件。UIでは検索時の要求が1件だけ</td></tr>
+</table>
+
+<h2>機能追加（+5 × 10）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>Ctrl K でagent報告を状態名から検索</td><td>「design_db 実装中」→ 2件、「調査中」→ 3件、「入力待ち」→ 5件以上</td></tr>
+<tr><td>「実行中のうち24時間以上更新なし」の内訳を開く</td><td>15件。プロジェクト・ブランチ・最終報告時刻・レーンへのリンク。同名プロジェクトのdesign_dbにはパスを併記</td></tr>
+<tr><td>worktree台帳「追跡先より先行している件数が多い順」</td><td>thinkplatform: 440 → 362 → 318 → 84件。URLから復元</td></tr>
+<tr><td>未push一覧の「変更を見る」</td><td>p24-workspace-execution の 2a90af298。開く前の要求0件、開いた後にプロジェクトのcheckoutへ1件</td></tr>
+<tr><td>stashで退避した追跡ファイルの原文を読む</td><td>a32e80a70 の personal_bot_root_replies.py が <code>git show</code> と一致</td></tr>
+<tr><td>退避元コミットのSHAからstashを逆引き</td><td>90b70bb7e → stash@{0}、0e04fe7bd → stash@{14}/{15}（「退避元SHAで一致」）</td></tr>
+<tr><td>タグをタグ名の部分一致・対象SHAで検索</td><td>「-rc.」131件、a87a8a4cc → v0.1.11 と v0.1.11-rc.7、v0.1.10 は対象SHAでは一致し、タグオブジェクトSHAでは0件</td></tr>
+<tr><td>タグ詳細「この版を含むブランチを調べる」</td><td>v0.1.10 → ローカルブランチ233本（<code>git branch --contains</code> と一致）。押すまで照会しない</td></tr>
+<tr><td>差分で旧版・新版の行番号へ移動</td><td>3c0fefb の patch-view.tsx: 新版430行・旧版221行が git の内容と一致、9999行は「差分に含まれていません」</td></tr>
+<tr><td>gitdashの固定版URLに選択行を含める</td><td>README.md 10〜12行のURLを開くと3行が選択された状態になる</td></tr>
+</table>
+
+<h2>UIリッチ化（+2 × 4）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>Ctrl K で変更ファイルだけに一致した結果は、Enterで最初にGit状態を開く</td><td>backend/uv.lock → git-manager のGit状態。副リンクは作業レーン</td></tr>
+<tr><td>差分の本文検索で一致したファイルを選ぶ</td><td>3c0fefb の task_id → 2ファイル。テストファイルを選ぶと 2 / 4 件目へ移動</td></tr>
+<tr><td>折りたたんだ差分に「名前変更」・モード変更を表示</td><td>5219d3e の branch-relation.js → .mjs（97%）</td></tr>
+<tr><td>マージ差分で行頭の各列がどの親との比較かを示す</td><td>a56d6c3 の repo-stream.ts で「親1、親2」の凡例を表示</td></tr>
+</table>
+
+<h2>バグ修正（+1 × 6）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>別タブで追加したお気に入りが消えない</td><td>2タブで design_db と plt001_cad を順に追加し、両方が残る（確認後に元へ戻した）</td></tr>
+<tr><td>インデントを含む文字列で差分検索できる</td><td>半角空白4個で165件（以前は0件）</td></tr>
+<tr><td>途中で切れた最終行を完全な行としてコピーしない</td><td>design_db の canonical_model_complete.html 405行目 →「取得済み部分をコピー」</td></tr>
+<tr><td>プリセットを保存できない理由を具体的に表示</td><td>513文字のパスで「ファイル相対パスは512文字以内で入力してください。」、512文字は保存可</td></tr>
+<tr><td>プリセット保存直後に成功表示が消えない</td><td>保存1.5秒後も成功文が残る（確認後に元へ戻した）</td></tr>
+<tr><td>種別「すべて」のパス検索にディレクトリを含める</td><td>32e8324 の frontend/app:「すべて」185件、「ディレクトリ」4件</td></tr>
+</table>
+
+<h2>文言修正（+1 × 3）</h2>
+<table><tr><th>改善</th><th>本番確認</th></tr>
+<tr><td>タグの対象コミットに「作成日時」「コミット日時」のラベル</td><td>v0.1.10 の対象コミットで表示</td></tr>
+<tr><td>部分取得の差分では「取得済みの差分内に一致なし」、ファイル絞り込み中は「（表示中のファイルのみ）」</td><td>5cd944291a で worktree-tools.test.mjs（全体の差分には3回出現）</td></tr>
+<tr><td>JSONバックアップの対象を「このリポジトリの比較・ファイル履歴」と明記</td><td>保存・読み込みのラベル</td></tr>
+</table>
+
+<h2>レビューと検証</h2>
+<p>Codexのレビューで採用: prunableなworktreeのコミット取得、保存失敗後のお気に入り、stash保存パスの検証（<code>../outside</code> は422）、同名プロジェクトの区別。見送り: backend/uv.lock（既存の管理外ファイル）、同じハッシュを持つstashの件数、親1件の手作りstash参照（推測上の端例）。レビュー修正は加点していません。</p>
+<p>テスト: frontend 818/818、tsc OK、backend 516 passed。GUI確認はClaudeの組み込みブラウザで本番 http://localhost:4412 の実データを使いました。</p>
+</html>
