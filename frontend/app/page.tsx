@@ -27,7 +27,7 @@ import {
   homeBranchHref,
   homeWorktreeSyncHref,
   aggregateAgentCounts,
-  countOldActiveReports,
+  findOldActiveReports,
   agentCount,
   countProjectsWithUnknownAgentCounts,
   divergedWorktreesByProject,
@@ -48,6 +48,7 @@ import {
 } from "./home-overview.mjs";
 import type { HomeCloneSummary } from "./home-overview.mjs";
 import { agentReportKey, agentStateLabel, agentTaskState, deferProjectOrder, projectLatestTime, sortProjects, topAgentTasks } from "./agent-overview.mjs";
+import { agentReportLaneId } from "./agent-timeline-tools.mjs";
 import { useProjectsLiveUpdates, useRepoStream } from "./repo-stream";
 import type { AgentRunState, ProjectSummary, Repo } from "./types";
 
@@ -395,7 +396,6 @@ export default function Page() {
   const [view, setView] = useState<HomeView>(defaultView);
   const [invalidUrlParams, setInvalidUrlParams] = useState<string[]>([]);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
-  const [favoritesReady, setFavoritesReady] = useState(false);
   const [savedViews, setSavedViews] = useState<Array<{ name: string; view: HomeView }>>([]);
   const [savedViewsReady, setSavedViewsReady] = useState(false);
   const [savedViewsIssue, setSavedViewsIssue] = useState<string | null>(null);
@@ -533,32 +533,32 @@ export default function Page() {
     });
   }, [interactionId, projects]);
 
-  useEffect(() => {
+  const readFavorites = useCallback(() => {
     let raw: string | null;
     try {
       raw = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
     } catch {
       setFavoritesStorageIssue("read");
-      return;
+      return null;
     }
     const parsed = parseFavoriteIds(raw);
-    if (parsed === null) {
-      setFavoritesStorageIssue("format");
-      return;
-    }
-    setFavorites(new Set(parsed));
-    setFavoritesReady(true);
+    setFavoritesStorageIssue(parsed === null ? "format" : null);
+    return parsed;
   }, []);
 
   useEffect(() => {
-    if (!favoritesReady || favoritesStorageIssue) return;
-    try {
-      window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify([...favorites].sort()));
-    } catch {
-      setFavoritesStorageIssue("write");
-      setFavoritesReady(false);
-    }
-  }, [favorites, favoritesReady, favoritesStorageIssue]);
+    const syncFavorites = () => {
+      const saved = readFavorites();
+      if (saved !== null) setFavorites(new Set(saved));
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== FAVORITES_STORAGE_KEY && event.key !== null) return;
+      if (event.storageArea === window.localStorage) syncFavorites();
+    };
+    syncFavorites();
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [readFavorites]);
 
   const duplicateNames = useMemo(() => {
     const names = new Set<string>();
@@ -589,7 +589,7 @@ export default function Page() {
   const gitCountProjects = view.hideDormant ? nonDormantProjects : matchingProjects;
   const visible = view.hideDormant ? nonDormantGitProjects : matchingGitProjects;
   const cloneGroups = useMemo(() => githubCloneGroupsByProject(projects), [projects]);
-  const oldActiveReports = countOldActiveReports(projects, Date.now());
+  const oldActiveReports = findOldActiveReports(projects, Date.now());
   const totals = useMemo(() => aggregateAgentCounts(projects), [projects]);
   useEffect(() => {
     document.title = `${previousLabel}${homeDocumentTitle(totals.waiting_for_user)}`;
@@ -627,23 +627,36 @@ export default function Page() {
   const stashProjects = useMemo(() => projectsWithStashes(projects, repos), [projects, repos]);
   const gitProjectCounts = useMemo(() => Object.fromEntries(gitFilters.map(({ key }) => [key, gitCountProjects.filter((project) => matchesGitFilter(project, key)).length])), [gitCountProjects]);
   const toggleFavorite = (projectId: string, index: number, event: MouseEvent<HTMLButtonElement>) => {
-    if (event.detail === 0 && view.favoritesOnly && favorites.has(projectId)) {
+    const removing = favorites.has(projectId);
+    if (event.detail === 0 && view.favoritesOnly && removing) {
       pendingFavoriteFocus.current = index;
       if (visible.length === 1) finishInteraction();
     }
-    setFavorites((current) => {
-      const next = new Set(current);
-      if (next.has(projectId)) next.delete(projectId);
+    const applyFavorite = (ids: Iterable<string>) => {
+      const next = new Set(ids);
+      if (removing) next.delete(projectId);
       else next.add(projectId);
       return next;
-    });
+    };
+    const saved = favoritesStorageIssue === "write" ? favorites : readFavorites();
+    if (saved === null) {
+      setFavorites(applyFavorite(favorites));
+      return;
+    }
+    const next = applyFavorite(saved);
+    setFavorites(next);
+    try {
+      window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify([...next].sort()));
+      setFavoritesStorageIssue(null);
+    } catch {
+      setFavoritesStorageIssue("write");
+    }
   };
   const resetFavoriteStorage = () => {
     try {
       window.localStorage.removeItem(FAVORITES_STORAGE_KEY);
       setFavorites(new Set());
       setFavoritesStorageIssue(null);
-      setFavoritesReady(true);
     } catch {
       setFavoritesStorageIssue("reset");
     }
@@ -653,8 +666,27 @@ export default function Page() {
   const agentSummaryQuiet = projects.length > 0 && !projects.some((project) => summaryCards.some(({ key }) => { const count = agentCount(project, key); return count !== null && count > 0; }));
   const agentSummary = (<div className="home-summary" aria-label="ブランチの作業状況サマリー">
         {invalidUrlParams.length > 0 ? <span className="filter-unavailable">URL条件を確認してから一覧を表示します。</span> : <>
-          {summaryCards.filter(({ key }) => loading || error !== null || totals[key] !== null).map(({ key, label }) => <button type="button" className="home-summary-card" data-empty={totals[key] === 0} key={key} aria-label={`${label}のプロジェクトを表示`} aria-pressed={view.agentFilter === key} onClick={() => applyView({ agentFilter: view.agentFilter === key ? "all" : key })}><strong className={totals[key] === null ? "count-unknown" : undefined}>{projectsUnavailable ? projectsUnavailableLabel : formatAgentCount(totals[key])}</strong><span>{label}</span>{key === "active" && projects.length > 0 && <small>うち24時間以上更新なし {oldActiveReports}件</small>}</button>)}
+          {summaryCards.filter(({ key }) => loading || error !== null || totals[key] !== null).map(({ key, label }) => <button type="button" className="home-summary-card" data-empty={totals[key] === 0} key={key} aria-label={`${label}のプロジェクトを表示`} aria-pressed={view.agentFilter === key} onClick={() => applyView({ agentFilter: view.agentFilter === key ? "all" : key })}><strong className={totals[key] === null ? "count-unknown" : undefined}>{projectsUnavailable ? projectsUnavailableLabel : formatAgentCount(totals[key])}</strong><span>{label}</span></button>)}
           <button type="button" className="home-summary-card" aria-label="agent報告がないプロジェクトを表示" aria-pressed={view.agentFilter === "unknown"} onClick={() => applyView({ agentFilter: view.agentFilter === "unknown" ? "all" : "unknown" })}><strong>{projectsUnavailable ? projectsUnavailableLabel : unknownProjectTotal}</strong><span>agent報告なし</span></button>
+          {totals.active !== null && projects.length > 0 && (oldActiveReports.length === 0
+            ? <p className="home-summary-note">実行中のうち24時間以上更新なし 0件</p>
+            : <details className="home-summary-old-reports">
+              <summary>実行中のうち24時間以上更新なし {oldActiveReports.length}件</summary>
+              <ul className="project-card-clones">
+                {oldActiveReports.map(({ project, task, occurredAt }) => {
+                  const lane = agentReportLaneId(project.id, task, repos);
+                  const href = project.main_path !== null && lane !== null
+                    ? updateProjectUrl(projectHref(project.main_path, homeQuery), { lane }) : null;
+                  const branch = task.branch === "(detached)" ? "HEAD切り離し（ブランチなし）" : task.branch;
+                  const label = `${project.name} / ${branch === null ? "ブランチ未取得" : branch}`;
+                  return <li key={JSON.stringify([project.id, task.branch])}>
+                    {href === null ? label : <Link href={href} prefetch={false}>{label}</Link>}
+                    {duplicateNames.has(project.name) && <> · <code>{project.main_path === null ? "作業パス未取得" : project.main_path}</code></>}
+                    {" · 最終報告 "}<time dateTime={occurredAt}>{exactDate(occurredAt)}</time>
+                  </li>;
+                })}
+              </ul>
+            </details>)}
         </>}
         <p className="home-summary-note">集計とタブタイトルの入力待ち件数は、確認済みを含む最新の報告件数です。</p>
       </div>);

@@ -353,14 +353,23 @@ export function isActiveAgentTask(task) {
   return activeAgentStatuses.has(agentTaskState(task));
 }
 
-/** Count only current progress reports with a verifiable old timestamp. */
+/**
+ * List current progress reports with a verifiable old timestamp.
+ * @param {import("./types").ProjectSummary[]} projects
+ * @param {number} now
+ */
+export function findOldActiveReports(projects, now) {
+  return projects.flatMap((project) => {
+    if (!Array.isArray(project.agent_tasks)) return [];
+    return project.agent_tasks.flatMap((task) => {
+      const occurredAt = task.occurred_at;
+      return typeof occurredAt === "string"
+        && isActiveAgentTask(task)
+        && agentReportFreshness(occurredAt, now) === "old" ? [{ project, task, occurredAt }] : [];
+    });
+  });
+}
+
 export function countOldActiveReports(projects, now) {
-  let count = 0;
-  for (const project of projects) {
-    if (!Array.isArray(project.agent_tasks)) continue;
-    for (const task of project.agent_tasks) {
-      if (isActiveAgentTask(task) && agentReportFreshness(task.occurred_at, now) === "old") count += 1;
-    }
-  }
-  return count;
+  return findOldActiveReports(projects, now).length;
 }

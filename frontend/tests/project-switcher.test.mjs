@@ -307,7 +307,9 @@ test("HEAD search returns every matching checkout by full SHA or prefix", () => 
   assert.deepEqual(searchPaths("8a9240"), []);
   assert.deepEqual(searchPaths("d8a"), []);
   assert.deepEqual(search(" D8A9240 ").map(({ matchedHead }) => matchedHead), [head, head]);
+  assert.equal(search(head)[0].matchedByFile, false);
   assert.equal(search("main")[0].matchedHead, null);
+  assert.equal(search("main")[0].matchedByFile, false);
 });
 
 test("changed paths match the current or original path and use the checkout's Git status link", () => {
@@ -324,11 +326,28 @@ test("changed paths match the current or original path and use the checkout's Gi
 
   const [current] = search("Alpha backend/new name.py");
   assert.deepEqual(current.matchedEntries, [renamed]);
+  assert.equal(current.matchedByFile, true);
+  assert.equal(search("scratch/")[0].matchedByFile, true);
   assert.equal(new URL(current.statusHref, "http://localhost").searchParams.get("gitPath"), "/linked");
   assert.deepEqual(search("LEGACY/OLD")[0].matchedEntries, [renamed]);
   assert.deepEqual(search("scratch/")[0].matchedEntries, [untracked]);
   assert.deepEqual(search("scratch/child.py"), []);
   assert.deepEqual(search("old scratch/"), []);
+});
+
+test("report search matches canonical states and their Japanese names", () => {
+  const id = "/home/solution2024/git-manager";
+  const agent_tasks = [
+    { status: "implementing", branch: "main", occurred_at: "2026-10-26T23:06:15.742149+00:00" },
+    { status: "merge_ready", branch: "codex/agent-timeline", occurred_at: "2026-10-19T06:48:37.844625+00:00" },
+  ].map((task) => ({ ...task, kind: "status", project_id: id }));
+  const search = (query) => findProjectSwitcherAgentReports([{ id, name: "git-manager", main_path: id, agent_tasks }], new Map(), {
+    query, favoritesOnly: false, recentOnly: false, favoriteIds: new Set(), recentPaths: [],
+  }, null).map(({ href }) => new URL(href, "http://localhost").searchParams.get("lane"));
+
+  assert.deepEqual(search("git-manager 実装中"), ["branch:main"]);
+  assert.deepEqual(search("git-manager マージ準備完了"), ["branch:codex/agent-timeline"]);
+  assert.deepEqual(search("git-manager IMPLEMENTING"), ["branch:main"]);
 });
 
 test("report search matches summaries and questions, preserving the reported branch after a checkout change", () => {

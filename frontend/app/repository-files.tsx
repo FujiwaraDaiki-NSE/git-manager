@@ -56,6 +56,7 @@ type RepositoryFilePayload = {
 };
 
 type LoadState = "idle" | "loading" | "ready" | "error";
+type LineRange = { start: number; end: number };
 
 const FILES_PAGE_SIZE = 50;
 
@@ -159,6 +160,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [file, setFile] = useState<RepositoryFilePayload | null>(null);
+  const [fileLinkRange, setFileLinkRange] = useState<LineRange | null>(null);
   const [imageAtActualSize, setImageAtActualSize] = useState(false);
   const [failedImageHashes, setFailedImageHashes] = useState<Set<string>>(() => new Set());
   const [fileState, setFileState] = useState<LoadState>("idle");
@@ -172,6 +174,8 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   const fileLink = readRepositoryFileLink(useSearchParams());
   const linkedRevision = fileLink && "revision" in fileLink ? fileLink.revision : null;
   const linkedFile = fileLink && "file" in fileLink ? fileLink.file : null;
+  const linkedRangeStart = fileLink && "range" in fileLink && fileLink.range !== null ? fileLink.range.start : null;
+  const linkedRangeEnd = fileLink && "range" in fileLink && fileLink.range !== null ? fileLink.range.end : null;
   const linkError = fileLink && "error" in fileLink ? fileLink.error
     : fileLink && fileLink.path !== path ? "URLのプロジェクトが表示中のプロジェクトと一致しません。" : null;
 
@@ -198,7 +202,8 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
 
   const matchingEntries = useMemo<RepositoryFileEntry[]>(() => {
     if (!inventory) return [];
-    return filterRepositoryFileEntries(inventory.entries, directory, query, kind === "directory", withinDirectory);
+    const searchKind = kind === "all" || kind === "directory" ? kind : "file";
+    return filterRepositoryFileEntries(inventory.entries, directory, query, searchKind, withinDirectory);
   }, [directory, inventory, query, kind, withinDirectory]);
   const visibleEntries = useMemo<RepositoryFileEntry[]>(() => organizeInventory(matchingEntries, kind, order), [matchingEntries, kind, order]);
   const adjacent = useMemo(() => adjacentInventoryFiles(visibleEntries, selectedFile), [visibleEntries, selectedFile]);
@@ -254,7 +259,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     setFileError(null);
   };
 
-  const loadFileAtRevision = useCallback((pinnedRevision: string, filePath: string) => {
+  const loadFileAtRevision = useCallback((pinnedRevision: string, filePath: string, range: LineRange | null) => {
     fileControllerRef.current?.abort();
     scrollToFileLinkRef.current = false;
     const controller = new AbortController();
@@ -263,6 +268,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     setFileState("loading");
     setFileError(null);
     setFile(null);
+    setFileLinkRange(range);
     setImageAtActualSize(false);
     setDownloadStatus("");
     const params = repositoryFileQuery(path, pinnedRevision, filePath);
@@ -287,7 +293,9 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
   useEffect(() => {
     if (linkError === null && linkedRevision !== null && linkedFile !== null) {
       loadInventory(linkedRevision, linkedFile.substring(0, linkedFile.lastIndexOf("/")));
-      loadFileAtRevision(linkedRevision, linkedFile);
+      const range = linkedRangeStart !== null && linkedRangeEnd !== null
+        ? { start: linkedRangeStart, end: linkedRangeEnd } : null;
+      loadFileAtRevision(linkedRevision, linkedFile, range);
       scrollToFileLinkRef.current = true;
     } else {
       clearInventory("");
@@ -298,7 +306,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
       inventoryControllerRef.current?.abort();
       fileControllerRef.current?.abort();
     };
-  }, [clearInventory, linkError, linkedFile, linkedRevision, loadFileAtRevision, loadInventory]);
+  }, [clearInventory, linkError, linkedFile, linkedRangeEnd, linkedRangeStart, linkedRevision, loadFileAtRevision, loadInventory]);
 
   useEffect(() => {
     if (scrollToFileLinkRef.current && inventoryState !== "loading" && (fileState === "ready" || fileState === "error")) {
@@ -311,7 +319,7 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
     if (entry.type === "tree") {
       openDirectory(entry.path);
     } else if (inventory) {
-      loadFileAtRevision(inventory.pinned_hash, entry.path);
+      loadFileAtRevision(inventory.pinned_hash, entry.path, null);
     }
   };
 
@@ -479,6 +487,9 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
                   <button type="button" className="subtle-button" disabled={!canDownload} onClick={download}>完全なblobを保存</button>
                 </div>
               </div>
+              {fileLinkRange !== null && (file.binary || file.kind === "gitlink" || file.text === null) && (
+                <p className="repository-files-note" role="alert">表示できる本文がないため、URLの行範囲を選択できません。</p>
+              )}
               {file.kind === "symlink" && <p className="repository-files-note" role="note">Gitに保存されたリンク文字列{symlinkTarget && <>{" "}<button type="button" className="subtle-button" onClick={() => loadFile(symlinkTarget)}>この版の参照先を開く</button></>}</p>}
               {file.kind === "gitlink" ? (
                 <p className="repository-files-note" role="note">gitlinkはサブモジュールの参照です。別リポジトリの内容は読み取りません。</p>
@@ -508,6 +519,8 @@ export default function RepositoryFiles({ path, remote }: { path: string; remote
                   revision={file.pinned_hash}
                   path={file.path}
                   blobSize={file.size}
+                  fileHref={fileHref}
+                  sharedRange={inventoryState === "loading" ? null : fileLinkRange}
                   onBlameRange={file.kind === "blob" && fullHash(file.pinned_hash)
                     ? ({ start, end }) => setBlameTarget({ revision: file.pinned_hash, file: file.path, start, end })
                     : null}

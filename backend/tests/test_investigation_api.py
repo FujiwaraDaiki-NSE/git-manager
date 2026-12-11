@@ -106,6 +106,15 @@ def test_unknown_repository_and_required_parameters(investigation):
     assert client.get('/api/repo/file-history', params={'path': path, 'revision': target, 'file': '../outside', 'follow': False, 'offset': 0}).status_code == 422
 
 
+def test_stash_saved_path_rejects_parent_directory(investigation):
+    client, path, _, _, stash, _ = investigation
+    response = client.post(
+        "/api/repo/stash-saved-path",
+        json={"path": path, "hashes": [stash], "file": "../outside"},
+    )
+    assert response.status_code == 422
+
+
 def test_recovery_candidates_with_unborn_head(tmp_path, monkeypatch):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(tmp_path), *args], text=True).strip()

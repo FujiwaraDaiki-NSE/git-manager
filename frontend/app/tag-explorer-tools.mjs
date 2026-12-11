@@ -19,14 +19,23 @@ function knownTag(tag) {
   return tag !== null && typeof tag === "object";
 }
 
-/** Search by the complete tag name or by its prefix. */
+export const TAG_MATCH_MODES = ["exact", "prefix", "contains", "target-sha"];
+
+/** Search tag names or the peeled target SHA. */
 export function searchTags(tags, query, matchMode) {
-  if (typeof query !== "string" || (matchMode !== "exact" && matchMode !== "prefix")) return [];
+  if (typeof query !== "string" || !TAG_MATCH_MODES.includes(matchMode)) return [];
   const needle = query.trim();
   if (needle === "") return tags.filter(knownTag);
-  return tags.filter((tag) => typeof tag?.name === "string" && (
-    matchMode === "exact" ? tag.name === needle : tag.name.startsWith(needle)
-  ));
+  if (matchMode === "target-sha") {
+    const sha = needle.toLowerCase();
+    return tags.filter((tag) => typeof tag?.peeled_hash === "string" && tag.peeled_hash.toLowerCase().startsWith(sha));
+  }
+  return tags.filter((tag) => {
+    if (typeof tag?.name !== "string") return false;
+    if (matchMode === "exact") return tag.name === needle;
+    if (matchMode === "prefix") return tag.name.startsWith(needle);
+    return tag.name.includes(needle);
+  });
 }
 
 /** Apply the explicit lightweight/annotated type condition. */

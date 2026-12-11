@@ -52,6 +52,12 @@ test("investigation composes the selected match mode with the other tag filters"
   assert.deepEqual(filterTagInvestigation(tags, { ...filter, matchMode: "exact" }), []);
 });
 
+test("tag searches match substrings and peeled SHA prefixes", () => {
+  assert.deepEqual(filterTagInvestigation(tags, options({ query: "-alias", matchMode: "contains" })), [tags[1]]);
+  assert.deepEqual(filterTagInvestigation(tags, options({ query: "C1", matchMode: "target-sha" })), tags.slice(0, 2));
+  assert.deepEqual(filterTagInvestigation(tags, options({ query: "h6", matchMode: "target-sha" })), []);
+});
+
 test("creator identities are exact and keep missing creators in a distinct bucket", () => {
   assert.deepEqual(tagCreatorIdentities(tags), ["Release <release@example.test>", "Release 2", "Tree Author 1"]);
   assert.equal(hasUnknownTagCreator(tags), true);
@@ -137,6 +143,7 @@ test("selected-tag Markdown captures repository, object, target, annotation, and
     hash: "c2",
     subject: "Release <two>",
     author: "Author",
+    author_date: "2026-10-23T23:15:00+09:00",
     date: "2026-10-24T00:00:00+09:00",
   });
   assert.match(markdown, /^# gitdash tag investigation/m);
@@ -148,6 +155,11 @@ test("selected-tag Markdown captures repository, object, target, annotation, and
   assert.match(markdown, /message_truncated: true/u);
   assert.match(markdown, /release `notes`/u);
   assert.match(markdown, /hash: c2/u);
+  assert.match(markdown, /author_date: 2026-10-23T23:15:00\+09:00\n- committer_date: 2026-10-24T00:00:00\+09:00/u);
+  const missingAuthorDate = tagInvestigationMarkdown({ ...tags[5], annotation: null }, "/repo", {
+    hash: "c2", subject: "Release", author: "Author", date: "2026-10-24T00:00:00+09:00",
+  });
+  assert.match(missingAuthorDate, /author_date: 未取得\n- committer_date: 2026-10-24T00:00:00\+09:00/u);
   assert.throws(() => tagInvestigationMarkdown({}, "/repo", null), /provided explicitly/);
   assert.throws(() => tagInvestigationMarkdown({ ...tags[5], annotation: null }, "/repo"), /targetCommit/);
 });

@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import CopyButton from "./copy-button";
 import { agentStateLabel } from "./agent-overview.mjs";
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
+import { CommitPane } from "./repo-detail";
 import type { ProjectLane, ProjectResponse } from "./types";
 import {
   basename,
@@ -62,11 +63,14 @@ type WorktreeInventoryRow = {
   lane: ProjectLane | null;
 };
 
-function WorktreeUnpushedCommits({ lane, path, commitSubjects, pathsByHash }: {
+function WorktreeUnpushedCommits({ lane, path, repoPath, commitSubjects, pathsByHash, selectedHash, onSelectHash }: {
   lane: ProjectLane | null;
   path: string;
+  repoPath: string;
   commitSubjects: ReadonlyMap<string, string>;
   pathsByHash: ReadonlyMap<string, ReadonlySet<string>>;
+  selectedHash: string | null;
+  onSelectHash: (hash: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   if (lane?.upstream === null) return <span><b>追跡先にないコミット</b> 追跡先がないため比較対象なし</span>;
@@ -75,13 +79,20 @@ function WorktreeUnpushedCommits({ lane, path, commitSubjects, pathsByHash }: {
   if (hashes.length === 0) return <span><b>追跡先にないコミット</b> 0件</span>;
 
   return (
-    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details open={open} onToggle={(event) => {
+      const nextOpen = event.currentTarget.open;
+      setOpen(nextOpen);
+      if (!nextOpen && selectedHash !== null) onSelectHash(null);
+    }}>
       <summary>追跡先にないコミット（{hashes.length}件）</summary>
       {open && <ul>
         {worktreeUnpushedCommits(lane, commitSubjects)?.map(({ hash, subject }) => {
           const paths = pathsByHash.get(hash);
+          const selected = selectedHash === hash;
           return <li key={hash}>
             <code>{hash}</code>{subject && <> {subject}</>}
+            {" "}<button className="worktree-explorer-action" type="button" aria-expanded={selected} onClick={() => onSelectHash(selected ? null : hash)}>{selected ? "変更を閉じる" : "変更を見る"}</button>
+            {selected && <CommitPane repoPath={repoPath} hash={hash} fromArrow={false} onCopy={null} />}
             {paths !== undefined && paths.size > 1 && <div>
               <b>同じ未pushコミットを持つ作業場所</b>
               <ul>
@@ -258,6 +269,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
   const [invalidUrlParams, setInvalidUrlParams] = useState<string[]>([]);
   const [pageUrl, setPageUrl] = useState<string | null>(null);
   const [order, setOrder] = useState<WorktreeOrder>("status");
+  const [selectedCommit, setSelectedCommit] = useState<{ path: string; hash: string } | null>(null);
   const [view, setView] = useState<WorktreeView>("list");
   const searchInput = useRef<HTMLInputElement>(null);
   const thresholdsForm = useRef<HTMLFormElement>(null);
@@ -463,7 +475,15 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
             <div className="worktree-explorer-sync-facts">
               <span><b>追跡先</b> {upstreamFactLabel(row, sync)}</span>
               <span><b>既定ブランチ</b> {defaultBranchFactLabel(lane, project.default_branch)}</span>
-              <WorktreeUnpushedCommits lane={lane} path={path} commitSubjects={commitSubjects} pathsByHash={pathsByUnpushedCommit} />
+              <WorktreeUnpushedCommits
+                lane={lane}
+                path={path}
+                repoPath={project.main_path}
+                commitSubjects={commitSubjects}
+                pathsByHash={pathsByUnpushedCommit}
+                selectedHash={selectedCommit?.path === path ? selectedCommit.hash : null}
+                onSelectHash={(hash) => setSelectedCommit(hash === null ? null : { path, hash })}
+              />
             </div>
           </div>
         </div>

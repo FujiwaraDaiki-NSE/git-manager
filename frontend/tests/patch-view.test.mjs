@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
-import { parsePatch } from '../app/parse-patch.mjs';
+import { combinedParentCount, parsePatch } from '../app/parse-patch.mjs';
 import * as patchTools from '../app/patch-tools.mjs';
 import * as patchReviewTools from '../app/patch-review-tools.mjs';
 import * as sideBySideTools from '../app/side-by-side.mjs';
@@ -81,7 +81,7 @@ function loadPatchView(hooks) {
   const source = new URL('../app/patch-view.tsx', import.meta.url);
   const require = createRequire(source);
   const modules = {
-    './parse-patch.mjs': { parsePatch }, './patch-tools.mjs': patchTools,
+    './parse-patch.mjs': { parsePatch, combinedParentCount }, './patch-tools.mjs': patchTools,
     './patch-review-tools.mjs': patchReviewTools, './side-by-side.mjs': sideBySideTools,
     './copy-button': { default: ({ label }) => React.createElement('button', null, label) }, './patch-tools.css': {},
   };
@@ -106,6 +106,91 @@ test('copy and visible patch export labels describe whether the patch is complet
   assert.match(partial, />取得済みの部分差分をコピー</);
   assert.match(partial, />表示中のファイルの取得済み部分をパッチ保存</);
   assert.doesNotMatch(partial, /差分全体をコピー/);
+});
+
+test('search reports its scope and lists each matching visible file once', () => {
+  const patch = [
+    'diff --git a/match-a b/match-a', '@@ -0,0 +1 @@', '+body body',
+    'diff --git a/match-b b/match-b', '@@ -0,0 +1 @@', '+body',
+    'diff --git a/other b/other', '@@ -0,0 +1 @@', '+other',
+  ].join('\n');
+  function render(query, filter, patchComplete) {
+    const textInputs = [filter, query];
+    const { default: PatchView } = loadPatchView({
+      ...React,
+      useLayoutEffect() {},
+      useState: (initial) => React.useState(initial === '' && textInputs.length > 0 ? textInputs.shift() : initial),
+    });
+    return renderToStaticMarkup(React.createElement(PatchView, { patch, patchComplete }));
+  }
+  assert.match(render('absent', '', true), /一致する行がありません<\/span>/);
+  assert.match(render('absent', '', false), /取得済みの差分内に一致なし<\/span>/);
+  assert.match(render('body', 'other', false), /取得済みの差分内に一致なし（表示中のファイルのみ）/);
+  const markup = render('body', 'match-a', true);
+  const choices = markup.match(/一致ファイル<select>(.*?)<\/select>/)[1];
+  assert.deepEqual([...choices.matchAll(/<option value="\d+">([^<]+)<\/option>/g)].map((match) => match[1]), ['match-a']);
+});
+
+test('the patch region describes ordinary line numbers or the actual combined parent columns', () => {
+  const { default: PatchView } = loadPatchView({ ...React, useLayoutEffect() {} });
+  const render = (patch) => renderToStaticMarkup(React.createElement(PatchView, { patch, patchComplete: true }));
+  const ordinary = render('@@ -1 +1 @@\n-before\n+after');
+  assert.match(ordinary, /aria-label="差分 の差分（左: 変更前、右: 変更後の行番号）"/);
+  assert.match(ordinary, />行へ移動</);
+  for (const [hunk, count, parents] of [
+    ['@@@ -1 -1 +1 @@@\n++after', 2, '親1、親2'],
+    ['@@@@ -1 -1 -1 +1 @@@@\n+++after', 3, '親1、親2、親3'],
+  ]) {
+    const markup = render(hunk);
+    const description = `行頭の ${count} 列は、左から ${parents} との比較です。`;
+    assert.ok(markup.includes(`aria-label="差分 の差分（${description}）"`));
+    assert.ok(markup.includes(`${description} 「+」その親からの追加、「-」その親からの削除、「空白」その親との差分なし`));
+    assert.doesNotMatch(markup, />行へ移動</);
+  }
+});
+
+test('review line navigation uses the requested side for changed and context rows', () => {
+  const rawSection = '@@ -4,2 +9,2 @@\n-old\n+new\n same';
+  const [section] = parsePatch(rawSection);
+  const focused = [];
+  let status;
+  const container = {
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 0 }),
+    querySelector: (selector) => ({
+      scrollIntoView() {},
+      getBoundingClientRect: () => ({ top: 0 }),
+      focus: () => focused.push(selector),
+    }),
+  };
+  const refs = [{ current: container }, { current: null }, { current: false }];
+  const { PatchLines } = loadPatchView({
+    useState: (initial) => [initial, (value) => { status = value; }],
+    useId: () => 'hunk-index',
+    useRef: () => refs.shift(),
+    useMemo: (compute) => compute(),
+    useLayoutEffect() {},
+  });
+  const lines = PatchLines({
+    section, rawSection, partial: true, sideBySide: true, wrap: false, changedOnly: false,
+    matches: [], activeSelection: null, showWhitespace: false, targetLineIndex: -1,
+  });
+  const form = React.Children.toArray(lines.props.children).find((child) => child.type === 'form');
+  const submit = (side, number) => form.props.onSubmit({
+    preventDefault() {},
+    currentTarget: { elements: { namedItem: (name) => name === 'side' ? { value: side } : { valueAsNumber: number } } },
+  });
+  submit('oldLine', 4);
+  submit('newLine', 9);
+  submit('newLine', 10);
+  assert.deepEqual(focused, [
+    '[data-patch-row="1"][data-patch-side="oldLine"]',
+    '[data-patch-row="2"][data-patch-side="newLine"]',
+    '[data-patch-row="3"][data-patch-side="newLine"]',
+  ]);
+  submit('newLine', 4);
+  assert.equal(focused.length, 3);
+  assert.equal(status, '新版の 4 行目は取得済みの差分に含まれていません。');
 });
 
 test('a blame target selects the exact new-side row and explains when it is outside a partial patch', () => {
@@ -216,7 +301,7 @@ test('the initial target and hunk navigation reveal later rows without interferi
       return { scrollIntoView: ({ block }) => scrolls.push([index, block]), getBoundingClientRect: () => ({ top: 2 }), focus: () => focus.push(index) };
     } };
     const hooks = {
-      useState: (initial) => initial === null
+      useState: (initial) => initial === '' ? ['', () => {}] : initial === null
         ? [selection ?? initial, (next) => { selection = next; }]
         : [limit ?? initial, (next) => { limit = next; }],
       useId: () => 'hunk-index',
@@ -227,7 +312,7 @@ test('the initial target and hunk navigation reveal later rows without interferi
     const { PatchLines } = loadPatchView(hooks);
     function render() {
       refs = [{ current: container }, focusRow, pendingTarget];
-      rendered = PatchLines({ section, rawSection, sideBySide, wrap: false, changedOnly: false, matches: [], activeMatchId: null, showWhitespace: false, targetLineIndex });
+      rendered = PatchLines({ section, rawSection, partial: false, sideBySide, wrap: false, changedOnly: false, matches: [], activeSelection: null, showWhitespace: false, targetLineIndex });
       afterRender();
       return find(rendered, (node) => node.type === 'select');
     }

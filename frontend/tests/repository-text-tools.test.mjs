@@ -13,6 +13,7 @@ import {
   repositoryTextLineAtOffset,
   repositoryTextMatchRows,
   repositoryTextRange,
+  repositoryTextRangeEndsInPartialLine,
   splitRepositoryText,
   validateRepositoryTextRange,
   visibleRepositoryWhitespace,
@@ -59,6 +60,14 @@ test("line splitting keeps CRLF and exact raw offsets for range copying", () => 
   assert.equal(repositoryTextLineAtOffset(lines, 7), 2);
   assert.equal(repositoryTextRange(text, "2", "3")?.text, "second\n\n");
   assert.equal(repositoryTextRange(text, "4", "4")?.text, "last");
+});
+
+test("only a range including the unfinished final preview line is partial", () => {
+  const lines = splitRepositoryText("first\npartial");
+  assert.equal(repositoryTextRangeEndsInPartialLine(lines, true, 1), false);
+  assert.equal(repositoryTextRangeEndsInPartialLine(lines, true, 2), true);
+  assert.equal(repositoryTextRangeEndsInPartialLine(lines, false, 2), false);
+  assert.equal(repositoryTextRangeEndsInPartialLine(splitRepositoryText("first\r\nlast\r\n"), true, 2), false);
 });
 
 test("line and range inputs require explicit valid endpoints", () => {

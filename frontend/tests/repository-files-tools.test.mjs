@@ -5,6 +5,7 @@ import {
   boundedRepositoryText,
   buildRepositoryFileHistoryHref,
   buildRepositoryFileHref,
+  buildRepositoryFileRangeHref,
   buildRepositoryGitHubRangeHref,
   filterRepositoryFileEntries,
   findRepositorySymlinkTarget,
@@ -43,8 +44,27 @@ test("fixed file URLs round-trip the project, full commit SHA, and exact file pa
     assert.equal(url.origin, origin);
     assert.equal(url.pathname, "/project");
     assert.equal(url.searchParams.get("tab"), "files");
-    assert.deepEqual(readRepositoryFileLink(url.searchParams), { path, revision, file });
+    assert.deepEqual(readRepositoryFileLink(url.searchParams), { path, revision, file, range: null });
   }
+});
+
+test("fixed file URLs round-trip explicit line ranges and report malformed endpoints", () => {
+  const path = "/repo";
+  const revision = "a".repeat(40);
+  const file = "README.md";
+  const range = { start: 10, end: 12 };
+  const href = buildRepositoryFileRangeHref(buildRepositoryFileHref("https://gitdash.example", path, revision, file), range);
+  const { searchParams } = new URL(href);
+  assert.deepEqual(readRepositoryFileLink(searchParams), { path, revision, file, range });
+
+  searchParams.delete("fileLineEnd");
+  assert.match(readRepositoryFileLink(searchParams).error, /1つずつ/);
+  searchParams.set("fileLineEnd", "9");
+  assert.match(readRepositoryFileLink(searchParams).error, /開始行以降/);
+  searchParams.set("fileLineEnd", "12e1");
+  assert.match(readRepositoryFileLink(searchParams).error, /正の整数/);
+  searchParams.append("fileLineEnd", "12");
+  assert.match(readRepositoryFileLink(searchParams).error, /1つずつ/);
 });
 
 test("fixed file links reject missing, ambiguous, or invalid parameters", () => {
@@ -99,28 +119,29 @@ test("symlink targets stay unavailable when the retrieved tree cannot confirm th
 test("directory browsing creates only immediate children and breadcrumbs stay local", () => {
   assert.deepEqual(listRepositoryDirectoryEntries(entries, "").map((entry) => [entry.path, entry.type]), [["README.md", "blob"], ["src", "tree"]]);
   assert.deepEqual(listRepositoryDirectoryEntries(entries, "src").map((entry) => [entry.path, entry.type]), [["src/deep", "tree"], ["src/example.ts", "blob"]]);
-  assert.deepEqual(filterRepositoryFileEntries(entries, "src", "", false, true).map((entry) => entry.path), ["src/deep", "src/example.ts"]);
+  assert.deepEqual(filterRepositoryFileEntries(entries, "src", "", "all", true).map((entry) => entry.path), ["src/deep", "src/example.ts"]);
 });
 
-test("path search covers all retrieved file entries and excludes directories", () => {
-  assert.deepEqual(searchRepositoryFileEntries(entries, "EXAMPLE ts", false).map((entry) => entry.path), ["src/example.ts"]);
-  assert.deepEqual(searchRepositoryFileEntries(entries, "src", false).map((entry) => entry.path), ["src/deep/value.ts", "src/example.ts"]);
+test("path search includes trees and files in all mode, and only files in file mode", () => {
+  assert.deepEqual(searchRepositoryFileEntries(entries, "src", "all").map((entry) => entry.path), ["src", "src/deep", "src/deep/value.ts", "src/example.ts"]);
+  assert.deepEqual(searchRepositoryFileEntries(entries, "EXAMPLE ts", "file").map((entry) => entry.path), ["src/example.ts"]);
+  assert.deepEqual(searchRepositoryFileEntries(entries, "src", "file").map((entry) => entry.path), ["src/deep/value.ts", "src/example.ts"]);
 });
 
 test("directory path search matches retrieved trees across the inventory", () => {
-  assert.deepEqual(filterRepositoryFileEntries(entries, "unrelated", "SRC Deep", true, false), [entries[3]]);
-  assert.deepEqual(filterRepositoryFileEntries(entries, "", "example.ts", true, false), []);
-  assert.throws(() => searchRepositoryFileEntries(entries, "src"), /directoriesOnly/);
+  assert.deepEqual(filterRepositoryFileEntries(entries, "unrelated", "SRC Deep", "directory", false), [entries[3]]);
+  assert.deepEqual(filterRepositoryFileEntries(entries, "", "example.ts", "directory", false), []);
+  assert.throws(() => searchRepositoryFileEntries(entries, "src"), /searchKind/);
 });
 
 test("scoped search keeps nested results and excludes sibling prefixes and the current tree", () => {
   const inventory = [...entries, { ...entries[2], path: "src-other/example.ts" }];
-  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "ts", false, false).map((entry) => entry.path), [
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "ts", "file", false).map((entry) => entry.path), [
     "src-other/example.ts", "src/deep/value.ts", "src/example.ts",
   ]);
-  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "ts", false, true).map((entry) => entry.path), ["src/deep/value.ts", "src/example.ts"]);
-  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "src", true, true), [entries[3]]);
-  assert.deepEqual(filterRepositoryFileEntries(inventory, "", "example", false, true).map((entry) => entry.path), ["src-other/example.ts", "src/example.ts"]);
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "ts", "file", true).map((entry) => entry.path), ["src/deep/value.ts", "src/example.ts"]);
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "src", "src", "directory", true), [entries[3]]);
+  assert.deepEqual(filterRepositoryFileEntries(inventory, "", "example", "file", true).map((entry) => entry.path), ["src-other/example.ts", "src/example.ts"]);
 });
 
 test("inventory empty messages distinguish a kind filter from an empty directory or search", () => {

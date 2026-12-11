@@ -40,6 +40,7 @@ export type StashOrder = "git" | "newest" | "oldest" | "subject";
 export function parseStashCalendarDate(value: string | null): string | null;
 export function stashDateRangeError(startDate: string | null, endDate: string | null): string | null;
 export function localStashCalendarDate(value: string | null): string | null;
+export function matchesStashHeadParent(stash: StashSummary, query: string): boolean;
 export function searchStashes(stashes: StashSummary[], query: string): StashSummary[];
 export function filterStashes(stashes: StashSummary[], query: string, startDate: string | null, endDate: string | null): StashSummary[];
 export function sortStashes(stashes: StashSummary[], order: StashOrder): StashSummary[];

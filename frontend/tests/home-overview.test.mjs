@@ -13,6 +13,7 @@ import {
   matchesAgentFilter,
   matchesGitFilter,
   parseFavoriteIds,
+  findOldActiveReports,
   parseHomeUrl,
   parseSavedViews,
   projectMatchesView,
@@ -194,6 +195,18 @@ test("favorites storage accepts only string ids and removes duplicates", () => {
   assert.equal(parseFavoriteIds('{"id":"a"}'), null);
   assert.equal(parseFavoriteIds("invalid"), null);
   assert.deepEqual(parseFavoriteIds(null), []);
+});
+
+test("old active report rows match the 24-hour boundary and exclude unknown times", () => {
+  const occurred_at = "2026-10-26T23:06:15.742149+00:00";
+  const task = { kind: "status", status: "implementing", branch: "main", occurred_at };
+  const project = { name: "git-manager", agent_tasks: [task, { ...task, branch: "unknown", occurred_at: null }] };
+  const boundary = Date.parse(occurred_at) + 24 * 60 * 60 * 1000;
+  const expected = [{ project, task, occurredAt: occurred_at }];
+
+  assert.deepEqual(findOldActiveReports([project], boundary - 1), []);
+  assert.deepEqual(findOldActiveReports([project], boundary), expected);
+  assert.deepEqual(findOldActiveReports([project], boundary + 1), expected);
 });
 
 test("returning to the list restores only local filter parameters", async () => {

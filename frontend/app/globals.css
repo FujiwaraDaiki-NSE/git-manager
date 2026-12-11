@@ -4512,6 +4512,8 @@ html[data-theme="dark"] {
 }
 
 .home-summary-note { grid-column: 1 / -1; margin: 0; color: var(--control-muted); font: 11px/1.6 var(--control-sans); }
+.home-summary-old-reports { grid-column: 1 / -1; font-size: 12px; }
+.home-summary-old-reports > summary { cursor: pointer; }
 .project-url-control { display: inline-flex; align-items: center; width: auto; position: relative; }
 .project-url-copy { width: auto; white-space: nowrap; padding: 6px 10px; min-height: 32px; font-size: 11px; }
 .project-url-feedback { position: absolute; top: 100%; right: 0; width: max-content; max-width: min(300px, 80vw); min-height: 0; z-index: 3; }

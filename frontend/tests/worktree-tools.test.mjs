@@ -661,6 +661,25 @@ test("behind sorting uses known tracking counts in descending order, with unknow
   ]);
 });
 
+test("ahead sorting places gone and unknown tracking counts after zero and survives a share URL", () => {
+  const rows = [
+    ["gone", { upstream_ahead: 900, destinations: { upstream_gone: true } }],
+    ["unknown", { upstream_ahead: null }],
+    ["zero", { upstream_ahead: 0 }],
+    ["p36", { upstream_ahead: 318 }],
+    ["p24", { upstream_ahead: 440 }],
+    ["p40", { upstream_ahead: 362 }],
+  ].map(([branch, fields]) => {
+    const path = `/repo/${branch}`;
+    return { worktree: worktree({ path, branch }), lane: lane(path, fields) };
+  });
+  const url = new URL(buildWorktreeShareUrl("https://gitdash.example/project", "/repo", WORKTREE_DEFAULT_FILTERS, "upstream-ahead", "list"));
+  const { order, invalidParams } = parseWorktreeUrl(url.search);
+  assert.equal(order, "upstream-ahead");
+  assert.deepEqual(invalidParams, []);
+  assert.deepEqual(sortWorktreeInventory(rows, order).map(({ worktree }) => worktree.branch), ["p24", "p40", "p36", "zero", "gone", "unknown"]);
+});
+
 test("individual and bulk cd commands skip prunable worktrees and quote usable paths", () => {
   assert.equal(shellQuote("/tmp/it's repo"), "'/tmp/it'\\''s repo'");
   const usable = worktree({ path: "/tmp/it's repo" });

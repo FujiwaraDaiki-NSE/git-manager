@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePatch } from '../app/parse-patch.mjs';
-import { buildHunkCopy, findPatchMatches, selectPatchLines, selectPatchRows, splitPatchByFile, summarizePatchSection } from '../app/patch-tools.mjs';
+import { buildHunkCopy, findPatchMatches, patchHeaderChanges, selectPatchLines, selectPatchRows, splitPatchByFile, summarizePatchSection } from '../app/patch-tools.mjs';
+
+test('patch search preserves space-only queries and significant surrounding spaces', () => {
+  const sections = parsePatch('@@ -0,0 +1,3 @@\n+    name \n+name\n+    other');
+  const search = (query) => findPatchMatches(sections, query, { lineKind: 'addition' })
+    .map(({ lineIndex, offset, length }) => [lineIndex, offset, length]);
+  assert.deepEqual(search(''), []);
+  assert.deepEqual(search('    '), [[1, 1, 4], [3, 1, 4]]);
+  assert.deepEqual(search(' name '), [[1, 4, 6]]);
+});
+
+test('file header changes require complete rename or mode pairs before the hunk', () => {
+  const [renamed, mode, ordinary, partial] = parsePatch([
+    'diff --git a/old b/new', 'rename from old', 'rename to new',
+    '@@ -1 +1 @@', '-before', '+after',
+    'diff --git a/bin b/bin', 'old mode 100644', 'new mode 100755',
+    'diff --git a/edit b/edit', '@@ -1 +1 @@', '-before', '+after',
+    'diff --git a/from b/to', 'old mode 100644', 'new mode 100',
+    'rename from from', 'rename to par',
+  ].join('\n'));
+  assert.deepEqual(patchHeaderChanges(renamed, false), { renamed: true, modeChange: null });
+  assert.deepEqual(patchHeaderChanges(mode, false), { renamed: false, modeChange: '100644 → 100755' });
+  for (const section of [ordinary, partial]) {
+    assert.deepEqual(patchHeaderChanges(section, section === partial), { renamed: false, modeChange: null });
+  }
+});
 
 test('literal case-sensitive search keeps original Unicode offsets and regex punctuation', () => {
   const text = '+İ before Target target TARGET [a+b]';

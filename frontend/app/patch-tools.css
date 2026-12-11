@@ -21,7 +21,10 @@
   flex: 0 0 auto;
 }
 
-.patch-search-line-kind select {
+.patch-search-line-kind select,
+.patch-search-files select {
+  min-width: 0;
+  max-width: 100%;
   min-height: 34px;
   padding: 5px 8px;
   border: 1px solid var(--rule);
@@ -58,7 +61,6 @@
   align-self: flex-end;
   min-height: 34px;
   padding: 8px 0;
-  white-space: nowrap;
 }
 
 .patch-content-search {
@@ -381,7 +383,31 @@
   font: 12px var(--sans);
 }
 
-.patch-hunk-index select {
+.patch-line-jump {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.patch-line-jump label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.patch-line-jump input { width: 9ch; }
+
+.patch-line-jump,
+.patch-merge-legend {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--muted);
+  font: 12px var(--sans);
+}
+
+.patch-hunk-index select,
+.patch-line-jump :is(select, input, button) {
   min-width: 0;
   max-width: 100%;
   padding: 4px;
@@ -392,7 +418,9 @@
   font: inherit;
 }
 
-.patch-lines .patch-hunk:focus {
+.patch-header-changes { flex-wrap: wrap; }
+
+.patch-lines [data-patch-row]:focus {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

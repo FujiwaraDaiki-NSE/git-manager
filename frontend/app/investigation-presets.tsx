@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import CopyButton from "./copy-button";
 import { comparisonModeLabel } from "./commit-compare-tools.mjs";
 import {
@@ -61,11 +61,6 @@ function kindLabel(kind: InvestigationKind) {
   return kind === "compare" ? "比較" : "ファイル履歴";
 }
 
-function valuesForKind(kind: InvestigationKind, values: InvestigationValues) {
-  const result = validateInvestigationValues(kind, values);
-  return result.ok ? result.values : null;
-}
-
 function storageForBrowser() {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
@@ -74,16 +69,12 @@ function storageForBrowser() {
   }
 }
 
-function emitStoreEvent(repoPath: string) {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(STORE_EVENT, { detail: { repoPath } }));
-}
-
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "保存条件を処理できませんでした";
 }
 
 export default function InvestigationPresets({ kind, repoPath, values, onApply }: InvestigationPresetsProps) {
+  const panelId = useId();
   const onApplyRef = useRef(onApply);
   const [store, setStore] = useState<InvestigationStore>({ version: 1, presets: [] });
   const [selectedId, setSelectedId] = useState("");
@@ -100,7 +91,7 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
     [kind, store.presets],
   );
   const selected = scopedPresets.find((preset) => preset.id === selectedId) ?? null;
-  const currentValues = valuesForKind(kind, values);
+  const { values: currentValues, error: valueError } = validateInvestigationValues(kind, values);
   const shareUrl = useMemo(() => {
     if (!mounted || !currentValues || typeof window === "undefined") return "";
     try {
@@ -130,8 +121,8 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
   useEffect(() => {
     reload();
     const handleStoreEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ repoPath?: unknown }>).detail;
-      if (detail?.repoPath === repoPath) reload();
+      const detail = (event as CustomEvent<{ repoPath: string; panelId: string }>).detail;
+      if (detail?.repoPath === repoPath && detail.panelId !== panelId) reload();
     };
     window.addEventListener(STORE_EVENT, handleStoreEvent);
     const handleStorageEvent = (event: StorageEvent) => {
@@ -142,7 +133,7 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
       window.removeEventListener(STORE_EVENT, handleStoreEvent);
       window.removeEventListener("storage", handleStorageEvent);
     };
-  }, [kind, repoPath]);
+  }, [kind, panelId, repoPath]);
 
   useEffect(() => {
     const parseUrl = () => {
@@ -181,7 +172,7 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
     setStorageRaw(result.raw);
     setError(null);
     setStatus(success);
-    emitStoreEvent(repoPath);
+    window.dispatchEvent(new CustomEvent(STORE_EVENT, { detail: { repoPath, panelId } }));
     return true;
   };
 
@@ -271,7 +262,6 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
   };
 
   const selectedKind = selected?.kind === kind;
-  const valueError = currentValues ? null : "共有・保存するには必須入力をすべて指定してください。";
 
   return (
     <section className={`investigation-presets investigation-presets-${kind}`} aria-label={`${kindLabel(kind)}の保存条件と共有`}>
@@ -293,6 +283,9 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
         <button type="button" onClick={save} disabled={!currentValues || name.trim().length === 0}>この入力を保存</button>
         <button type="button" onClick={rename} disabled={!selectedKind || name.trim().length === 0}>名前を変更</button>
       </div>
+      {(valueError !== null || name.trim().length === 0) && (
+        <p className="investigation-presets-unavailable">{valueError ?? "保存名を入力してください。"}</p>
+      )}
 
       <div className="investigation-presets-open" role="group" aria-label={`${kindLabel(kind)}の保存条件を開く`}>
         <label>
@@ -324,10 +317,10 @@ export default function InvestigationPresets({ kind, repoPath, values, onApply }
         ) : null}
       </div>
 
-      <div className="investigation-presets-backup" role="group" aria-label={`${kindLabel(kind)}のJSONバックアップ`}>
-        <button type="button" onClick={exportBackup}>JSONバックアップを保存</button>
+      <div className="investigation-presets-backup" role="group" aria-label="このリポジトリの比較・ファイル履歴のJSONバックアップ">
+        <button type="button" onClick={exportBackup}>このリポジトリの比較・ファイル履歴をJSONに保存</button>
         <label>
-          <span>JSONバックアップを読み込む</span>
+          <span>このリポジトリの比較・ファイル履歴のJSONを読み込む</span>
           <input type="file" accept="application/json,.json" onChange={(event) => void importBackup(event)} />
         </label>
         <label>

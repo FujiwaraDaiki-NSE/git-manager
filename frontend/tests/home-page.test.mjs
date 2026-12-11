@@ -16,8 +16,12 @@ const code = ts.transpileModule(readFileSync(source, "utf8"), {
 
 function home(search = "", onAgentCountButton, {
   favorites = [], onElement, storageEventListeners,
-  localStorage = { getItem: (key) => key === FAVORITES_STORAGE_KEY ? JSON.stringify(favorites) : null, setItem() {} },
+  localStorage,
 } = {}) {
+  if (localStorage === undefined) {
+    const values = new Map([[FAVORITES_STORAGE_KEY, JSON.stringify(favorites)]]);
+    localStorage = { getItem: (key) => values.has(key) ? values.get(key) : null, setItem: (key, value) => values.set(key, value) };
+  }
   let stream;
   let cursor;
   let effects;
@@ -215,6 +219,45 @@ test("Home moves focus after a keyboard unfavorite only when its card disappears
     }
     assert.deepEqual(focused, expectedFocus);
   }
+});
+
+test("Home applies each favorite change to shared storage even before other tabs receive the event", () => {
+  const values = new Map();
+  const localStorage = {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const storageEventListeners = new Set();
+  const snapshot = {
+    projectSummaries: [project("/git-manager", 0), project("/thinkplatform", 0)],
+    projectsLoading: false, projectsError: null,
+  };
+  const tab = () => {
+    const clicks = new Map();
+    const render = home("", undefined, {
+      localStorage, storageEventListeners,
+      onElement(type, props) {
+        if (type === "button" && props.className === "project-favorite") {
+          clicks.set(props["aria-label"], props.onClick);
+        }
+      },
+    });
+    render(snapshot);
+    return { click: (label) => clicks.get(label)({ detail: 1 }), markup: () => render(snapshot) };
+  };
+  const first = tab();
+  const second = tab();
+  first.click("git-managerをお気に入りに追加");
+  second.click("thinkplatformをお気に入りに追加");
+  assert.deepEqual(JSON.parse(values.get(FAVORITES_STORAGE_KEY)), ["/git-manager", "/thinkplatform"]);
+  first.click("git-managerをお気に入りに追加");
+  assert.deepEqual(JSON.parse(values.get(FAVORITES_STORAGE_KEY)), ["/git-manager", "/thinkplatform"]);
+  first.markup();
+  first.click("git-managerのお気に入りを解除");
+  assert.deepEqual(JSON.parse(values.get(FAVORITES_STORAGE_KEY)), ["/thinkplatform"]);
+  for (const listener of storageEventListeners) listener({ key: FAVORITES_STORAGE_KEY, storageArea: localStorage });
+  assert.match(second.markup(), /git-managerをお気に入りに追加/);
+  assert.match(second.markup(), /thinkplatformのお気に入りを解除/);
 });
 
 test("Git next-check links use lane IDs and omit selection when the ID is null", () => {

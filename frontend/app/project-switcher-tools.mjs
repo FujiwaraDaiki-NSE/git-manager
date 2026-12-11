@@ -1,5 +1,5 @@
 import { FAVORITES_STORAGE_KEY, parseFavoriteIds } from "./home-overview.mjs";
-import { agentReportKey, agentStatePriority, compareAgentEvents, projectLatestTime } from "./agent-overview.mjs";
+import { agentReportKey, agentStateLabel, agentStatePriority, agentTaskState, compareAgentEvents, projectLatestTime } from "./agent-overview.mjs";
 import { agentReportLaneId, currentAgentTasks } from "./agent-timeline-tools.mjs";
 
 export { FAVORITES_STORAGE_KEY };
@@ -123,6 +123,7 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
       return [{
         project, path, branch, matchedEntries,
         matchedHead: headTerms.length > 0 ? head : null,
+        matchedByFile: fileTerms.length > 0,
         href: `/project?${params}`, statusHref: `/project?${statusParams}`,
       }];
     });
@@ -148,7 +149,10 @@ export function findProjectSwitcherAgentReports(projects, repos, filters, homeQu
     const question = task.decision?.question?.toLocaleLowerCase();
     const projectName = project.name.toLocaleLowerCase();
     const branchName = task.branch?.toLocaleLowerCase();
-    const matchesText = (term) => summary?.includes(term) || question?.includes(term);
+    const state = agentTaskState(task);
+    const stateLabel = state === null ? null : agentStateLabel(state).toLocaleLowerCase();
+    const matchesText = (term) => summary?.includes(term) || question?.includes(term)
+      || state?.includes(term) || stateLabel?.includes(term);
     if (!terms.some(matchesText) || !terms.every((term) =>
       matchesText(term) || projectName.includes(term) || branchName?.includes(term),
     )) return [];

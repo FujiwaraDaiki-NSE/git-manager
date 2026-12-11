@@ -46,17 +46,17 @@ function isBoundedString(value, limit = INVESTIGATION_MAX_VALUE_LENGTH) {
 
 /** @param {string} value @param {string} field */
 function normalizedRequiredString(value, field) {
-  if (!isBoundedString(value)) throw new TypeError(`${field} must be a string of at most ${INVESTIGATION_MAX_VALUE_LENGTH} characters`);
+  if (!isBoundedString(value)) throw new TypeError(`${field}は${INVESTIGATION_MAX_VALUE_LENGTH}文字以内で入力してください。`);
   const normalized = value.trim();
-  if (normalized.length === 0) throw new TypeError(`${field} must be provided explicitly`);
+  if (normalized.length === 0) throw new TypeError(`${field}を入力してください。`);
   return normalized;
 }
 
 /** Keep repository-relative filenames byte-for-byte; spaces can be part of a Git path. */
 /** @param {unknown} value */
 function normalizedFileString(value) {
-  if (!isBoundedString(value)) throw new TypeError(`file must be a string of at most ${INVESTIGATION_MAX_VALUE_LENGTH} characters`);
-  if (value.trim().length === 0) throw new TypeError("file must be provided explicitly");
+  if (!isBoundedString(value)) throw new TypeError(`ファイル相対パスは${INVESTIGATION_MAX_VALUE_LENGTH}文字以内で入力してください。`);
+  if (value.trim().length === 0) throw new TypeError("ファイル相対パスを入力してください。");
   return value;
 }
 
@@ -72,7 +72,7 @@ function normalizedName(value) {
 
 /** @param {unknown} value */
 function normalizedMode(value) {
-  if (typeof value !== "string" || !MODE_SET.has(value)) throw new TypeError(`Unknown comparison mode: ${String(value)}`);
+  if (typeof value !== "string" || !MODE_SET.has(value)) throw new TypeError("有効な比較方法を選択してください。");
   return value;
 }
 
@@ -86,24 +86,24 @@ function normalizedMode(value) {
  * @returns {InvestigationValues}
  */
 export function normalizeInvestigationValues(kind, values) {
-  if (!KIND_SET.has(kind) || !isRecord(values)) throw new TypeError("Investigation kind and values must be explicit");
+  if (!KIND_SET.has(kind) || !isRecord(values)) throw new TypeError("調査の種類と入力条件を指定してください。");
   const record = values;
   if (kind === "compare") {
     if (!("base" in values) || !("target" in values) || !("mode" in values)) {
-      throw new TypeError("Compare values must include base, target, and mode");
+      throw new TypeError("比較元・比較先・比較方法を指定してください。");
     }
     return {
-      base: normalizedRequiredString(record.base, "base"),
-      target: normalizedRequiredString(record.target, "target"),
+      base: normalizedRequiredString(record.base, "base（比較元）"),
+      target: normalizedRequiredString(record.target, "target（比較先）"),
       mode: normalizedMode(record.mode),
     };
   }
   if (!("revision" in values) || !("file" in values) || !("follow" in values)) {
-    throw new TypeError("File-history values must include revision, file, and follow");
+    throw new TypeError("リビジョン・ファイル相対パス・名前変更の追跡を指定してください。");
   }
-  if (typeof record.follow !== "boolean") throw new TypeError("follow must be a boolean");
+  if (typeof record.follow !== "boolean") throw new TypeError("名前変更を追跡するか指定してください。");
   return {
-    revision: normalizedRequiredString(record.revision, "revision"),
+    revision: normalizedRequiredString(record.revision, "リビジョン"),
     file: normalizedFileString(record.file),
     follow: record.follow,
   };
@@ -114,7 +114,7 @@ export function validateInvestigationValues(kind, values) {
   try {
     return { ok: true, values: normalizeInvestigationValues(kind, values), error: null };
   } catch (error) {
-    return { ok: false, values: null, error: error instanceof Error ? error.message : "Investigation values are invalid" };
+    return { ok: false, values: null, error: error instanceof Error ? error.message : "調査の入力条件が不正です。" };
   }
 }
 

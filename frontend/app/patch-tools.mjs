@@ -72,6 +72,26 @@ export function summarizePatchSection(section) {
   return { additions, deletions, binary, hasTextLines, hasCombinedHunk };
 }
 
+/** @param {PatchSection} section @param {boolean} partial */
+export function patchHeaderChanges(section, partial) {
+  let renameFrom = false;
+  let renameTo = false;
+  let oldMode = null;
+  let newMode = null;
+  for (const [index, line] of section.lines.entries()) {
+    if (line.kind === "hunk" || (partial && index === section.lines.length - 1)) break;
+    if (/^rename from ./.test(line.text)) renameFrom = true;
+    if (/^rename to ./.test(line.text)) renameTo = true;
+    const mode = line.text.match(/^(old|new) mode ([0-7]{6})\r?$/);
+    if (mode?.[1] === "old") oldMode = mode[2];
+    if (mode?.[1] === "new") newMode = mode[2];
+  }
+  return {
+    renamed: renameFrom && renameTo,
+    modeChange: oldMode !== null && newMode !== null ? `${oldMode} → ${newMode}` : null,
+  };
+}
+
 /**
  * Keep hunk headers and metadata while removing context lines.
  * The original line objects, including their old/new line numbers, are kept.
@@ -112,11 +132,10 @@ export function selectPatchRows(lines, changedOnly) {
  * @returns {PatchMatch[]}
  */
 export function findPatchMatches(sections, query, options) {
-  const needle = query.trim();
-  if (needle === "") return [];
+  if (query === "") return [];
   // Escape literal input, rather than exposing regular-expression syntax. Match
   // against original text so Unicode case folding cannot shift source offsets.
-  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pattern = new RegExp(escaped, options.caseSensitive === true ? "gu" : "giu");
   // Code identifiers include Unicode letters, marks, numbers, connectors and $.
   const wordEnd = /[\p{L}\p{M}\p{N}\p{Pc}$]$/u;

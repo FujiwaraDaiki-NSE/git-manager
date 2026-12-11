@@ -84,6 +84,11 @@ def _parse_inventory(raw: str) -> list[dict[str, str | None]] | None:
     return entries
 
 
+def _read_inventory(repo: str) -> list[dict[str, str | None]] | None:
+    raw, status = gitinfo._run_with_status(repo, ["stash", "list", f"--format={LIST_FORMAT}"])
+    return _parse_inventory(raw) if raw is not None and status == 0 else None
+
+
 def get_stashes(repo: str) -> dict[str, Any] | None:
     """Return the current stash inventory, or ``None`` on a Git error.
 
@@ -93,10 +98,7 @@ def get_stashes(repo: str) -> dict[str, Any] | None:
     or ``None`` otherwise.
     """
 
-    raw, status = gitinfo._run_with_status(repo, ["stash", "list", f"--format={LIST_FORMAT}"])
-    if raw is None or status != 0:
-        return None
-    entries = _parse_inventory(raw)
+    entries = _read_inventory(repo)
     if entries is None:
         return None
     parents = {entry["untracked_parent"] for entry in entries if entry["untracked_parent"] is not None}
@@ -120,6 +122,40 @@ def get_stashes(repo: str) -> dict[str, Any] | None:
             if parent is not None and trees[parent] in EMPTY_TREE_HASHES:
                 entry["untracked_parent"] = None
     return {"stashes": entries, "command": LIST_COMMAND}
+
+
+def search_saved_path(repo: str, hashes: list[str], file: str) -> dict[str, list[str]] | None:
+    """Check one literal path in the selected stash changes and untracked trees."""
+    entries = _read_inventory(repo)
+    if entries is None:
+        return None
+    by_hash = {entry["hash"]: entry for entry in entries}
+    result: dict[str, list[str]] = {"matches": [], "missing": [], "unavailable": []}
+    for fullhash in dict.fromkeys(value.lower() for value in hashes):
+        entry = by_hash.get(fullhash)
+        if entry is None or entry["head_parent"] is None:
+            result["unavailable"].append(fullhash)
+            continue
+        tracked = gitinfo._run(repo, [
+            "--literal-pathspecs", "diff", "--name-only", "-z", "--no-renames",
+            "--no-ext-diff", "--no-textconv", entry["head_parent"], fullhash, "--", file,
+        ])
+        if tracked is None:
+            result["unavailable"].append(fullhash)
+        elif file in tracked.split("\0"):
+            result["matches"].append(fullhash)
+        elif entry["untracked_parent"] is None:
+            result["missing"].append(fullhash)
+        else:
+            untracked = gitinfo._run(repo, [
+                "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree",
+                entry["untracked_parent"], "--", file,
+            ])
+            if untracked is None:
+                result["unavailable"].append(fullhash)
+            else:
+                result["matches" if file in untracked.split("\0") else "missing"].append(fullhash)
+    return result
 
 
 def _parse_numstat(raw: str) -> list[dict[str, Any]] | None:

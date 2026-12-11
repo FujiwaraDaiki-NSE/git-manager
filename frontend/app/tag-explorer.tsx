@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import CommitCompare from "./commit-compare";
+import CommitContainment from "./commit-containment";
 import { comparisonReproductionCommand } from "./commit-compare-tools.mjs";
 import CopyButton from "./copy-button";
 import type { CommitDetail, ProjectLane, ProjectWorktree } from "./types";
@@ -28,6 +29,7 @@ import { TAG_SORTS, TAG_TYPES, tagCreatorIdentity, tagsCsv } from "./tag-explore
 import "./tag-explorer.css";
 
 type TagType = "lightweight" | "annotated";
+type TagMatchMode = "exact" | "prefix" | "contains" | "target-sha";
 
 type TagSummary = {
   name: string;
@@ -72,7 +74,7 @@ function retainTag(tags: TagSummary[], previous: TagSummary | null) {
     && tag.peeled_hash === previous.peeled_hash) ?? null;
 }
 
-function exactDate(value: string | null) {
+function exactDate(value: string | null | undefined) {
   if (!value) return "日付未取得";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "日付未取得" : date.toLocaleString("ja-JP");
@@ -124,9 +126,25 @@ function TagTarget({ detail, commit, state, error }: { detail: TagDetail; commit
   return (
     <div className="tag-explorer-commit">
       <div className="tag-explorer-commit-heading"><strong>{commit.subject || "件名未取得"}</strong><CopyButton value={commit.hash} label="対象コミットのhashをコピー" /></div>
-      <div className="tag-explorer-commit-meta"><code>{commit.hash}</code><span>{commit.author || "作成者未取得"}</span><time dateTime={commit.date}>{exactDate(commit.date)}</time></div>
+      <div className="tag-explorer-commit-meta">
+        <code>{commit.hash}</code>
+        <span>{commit.author || "作成者未取得"}</span>
+        <span>作成日時 <time dateTime={commit.author_date}>{exactDate(commit.author_date)}</time></span>
+        <span>コミット日時 <time dateTime={commit.date}>{exactDate(commit.date)}</time></span>
+      </div>
     </div>
   );
+}
+
+function TagCommitContainment({ detail, path }: { detail: TagDetail; path: string }) {
+  const [open, setOpen] = useState(false);
+  if (!isCommitTag(detail)) return null;
+  return <div className="tag-explorer-target">
+    <button type="button" className="tag-explorer-export" aria-expanded={open} onClick={() => setOpen(!open)}>
+      この版を含むブランチを調べる
+    </button>
+    {open && <CommitContainment path={path} initialRevision={detail.peeled_hash} />}
+  </div>;
 }
 
 function TagWorktreeMatches({ detail, worktrees, lanes }: {
@@ -179,7 +197,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [matchMode, setMatchMode] = useState<"exact" | "prefix">("exact");
+  const [matchMode, setMatchMode] = useState<TagMatchMode>("exact");
   const [type, setType] = useState<"all" | TagType>("all");
   const [creatorFilter, setCreatorFilter] = useState("");
   const [objectType, setObjectType] = useState("");
@@ -431,12 +449,14 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
             </div>
           </section>}
           <div className="tag-explorer-tools" role="group" aria-label="タグ一覧の絞り込みと操作">
-            <label><span>タグ名を検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="例: v2.0" /></label>
+            <label><span>タグ名・対象SHAを検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={matchMode === "target-sha" ? "対象SHAの先頭から入力" : "例: v2.0"} /></label>
             <label>
-              <span>タグ名の一致方法</span>
-              <select value={matchMode} onChange={(event) => setMatchMode(event.target.value as "exact" | "prefix")}>
-                <option value="exact">完全一致</option>
-                <option value="prefix">前方一致</option>
+              <span>一致方法</span>
+              <select value={matchMode} onChange={(event) => setMatchMode(event.target.value as TagMatchMode)}>
+                <option value="exact">タグ名の完全一致</option>
+                <option value="prefix">タグ名の前方一致</option>
+                <option value="contains">タグ名の部分一致</option>
+                <option value="target-sha">対象SHAの前方一致</option>
               </select>
             </label>
             <label><span>種類</span><select value={type} onChange={(event) => setType(event.target.value as "all" | TagType)} aria-label="タグの種類で絞り込み">{TAG_TYPES.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>
@@ -528,6 +548,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
         {selectedTag && (detailState === "error" || commitState === "error") && <button type="button" className="tag-explorer-export" onClick={() => setDetailAttempt((attempt) => attempt + 1)}>タグの詳細を再取得</button>}
         {detail && detail.name === selectedName && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><span>{tagRefHashLabel(detail)}<br /><code>{detail.hash}</code></span><CopyButton value={detail.hash} label={`${detail.name} の${tagRefHashLabel(detail)}をコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div>
           <TagWorktreeMatches detail={detail} worktrees={projectWorktrees} lanes={projectLanes} />
+          <TagCommitContainment key={JSON.stringify([path, detail.name, detail.peeled_hash])} path={path} detail={detail} />
         </section>}
       </div>
     </details>

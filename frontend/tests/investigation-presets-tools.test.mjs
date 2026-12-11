@@ -13,6 +13,7 @@ import {
   readInvestigationStore,
   renameInvestigationPreset,
   serializeInvestigationBackup,
+  validateInvestigationValues,
   writeInvestigationStore,
 } from "../app/investigation-presets-tools.mjs";
 
@@ -24,6 +25,13 @@ class MemoryStorage {
 
 const compareValues = { base: "main", target: "feature", mode: "direct" };
 const historyValues = { revision: "HEAD", file: " spaced.txt ", follow: true };
+
+test("file-history path validation explains missing and oversized inputs in Japanese", () => {
+  const validateFile = (file) => validateInvestigationValues("file-history", { ...historyValues, file });
+  assert.equal(validateFile("").error, "ファイル相対パスを入力してください。");
+  assert.equal(validateFile("a".repeat(512)).ok, true);
+  assert.equal(validateFile("a".repeat(513)).error, "ファイル相対パスは512文字以内で入力してください。");
+});
 
 test("share URLs keep project state and select only the explicit investigation input", () => {
   const href = "https://gitdash.test/project?path=%2Frepo&tab=info&range=7d&investigation=compare&investigationBase=old&investigationTarget=old2&investigationMode=direct#branch-relations-title";

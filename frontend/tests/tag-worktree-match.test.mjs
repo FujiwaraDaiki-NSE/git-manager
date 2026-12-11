@@ -17,6 +17,7 @@ const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
 });
 const dependencies = {
   "./commit-compare": {},
+  "./commit-containment": { default: () => null },
   "./copy-button": {},
   "./commit-compare-tools.mjs": commitCompareTools,
   "./tag-explorer-tools.mjs": tagTools,
@@ -24,7 +25,7 @@ const dependencies = {
   "./worktree-tools.mjs": worktreeTools,
   "./tag-explorer.css": {},
 };
-const TagWorktreeMatches = new Function("require", "exports", `${outputText}\nreturn TagWorktreeMatches;`)(
+const { TagWorktreeMatches } = new Function("require", "exports", `${outputText}\nreturn { TagWorktreeMatches };`)(
   (id) => Object.hasOwn(dependencies, id) ? dependencies[id] : require(id),
   {},
 );
@@ -33,6 +34,27 @@ const hash = "a".repeat(40);
 const detail = { peeled_type: "commit", peeled_hash: hash, hash: "b".repeat(40) };
 const worktree = (path, head, branch) => ({
   path, head, branch, detached: branch === null, state: "ok", git_dir_missing: false,
+});
+
+test("含有ブランチ調査はコミットのタグでのみ開け、操作後に対象SHAを渡す", () => {
+  let open = false;
+  const Containment = () => null;
+  const { TagCommitContainment } = new Function("require", "exports", `${outputText}\nreturn { TagCommitContainment };`)(
+    (id) => {
+      if (id === "react") return { useState: () => [open, (value) => { open = value; }] };
+      if (id === "./commit-containment") return { default: Containment };
+      return Object.hasOwn(dependencies, id) ? dependencies[id] : require(id);
+    },
+    {},
+  );
+  const path = "/repo/main";
+  assert.equal(TagCommitContainment({ detail: { ...detail, peeled_type: "tree" }, path }), null);
+  const [button, unopened] = TagCommitContainment({ detail, path }).props.children;
+  assert.equal(unopened, false);
+  button.props.onClick();
+  const mounted = TagCommitContainment({ detail, path }).props.children[1];
+  assert.equal(mounted.type, Containment);
+  assert.deepEqual(mounted.props, { path, initialRevision: hash });
 });
 const render = (detail, worktrees, lanes) =>
   renderToStaticMarkup(createElement(TagWorktreeMatches, { detail, worktrees, lanes }));

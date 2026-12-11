@@ -185,6 +185,11 @@ def _read_stash_sync(host_path: str, repo: str, commit_hash: str) -> dict[str, A
         return stashes.get_stash(repo, commit_hash)
 
 
+def _search_stash_saved_path_sync(host_path: str, repo: str, hashes: list[str], file: str) -> dict[str, list[str]] | None:
+    with _repo_lock(host_path):
+        return stashes.search_saved_path(repo, hashes, file)
+
+
 def _compare_sync(
     host_path: str, repo: str, base: str, target: str, mode: str,
     read_comparison: Callable[[str, str, str, str], dict[str, Any]],
@@ -1488,6 +1493,29 @@ async def read_repo_stash(path: str, hash: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="stashが見つかりません。一覧を更新してください") from error
     if result is None:
         raise HTTPException(status_code=502, detail="stashの内容を取得できませんでした。一覧を更新して確認してください")
+    return result
+
+
+class StashSavedPathRequest(BaseModel):
+    path: str
+    hashes: list[str]
+    file: str
+
+
+@app.post("/api/repo/stash-saved-path")
+async def search_repo_stash_saved_path(request: StashSavedPathRequest) -> dict[str, list[str]]:
+    repo = _known_repo(request.path)
+    if not request.hashes or not all(stashes.valid_hash(value) for value in request.hashes):
+        raise HTTPException(status_code=422, detail="検索するstashは完全なコミットハッシュで指定してください")
+    try:
+        repository_files.validate_file_path(request.file)
+    except repository_files.RepositoryFilesInputError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    result = await asyncio.get_running_loop().run_in_executor(
+        pool, _search_stash_saved_path_sync, request.path, repo, request.hashes, request.file,
+    )
+    if result is None:
+        raise HTTPException(status_code=502, detail="stash一覧を取得できませんでした")
     return result
 
 

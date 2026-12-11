@@ -40,6 +40,37 @@ def test_empty_inventory_is_distinct_from_git_failure(tmp_path: Path):
     assert stashes.get_stashes(str(tmp_path / "missing")) is None
 
 
+def test_saved_path_search_distinguishes_tracked_untracked_and_dropped_stashes(tmp_path: Path, monkeypatch):
+    repo = make_repo(tmp_path)
+    (repo / "tracked.txt").write_text("dropped\n", encoding="utf-8")
+    git(repo, "stash", "push")
+    dropped = git(repo, "rev-parse", "stash@{0}").strip()
+    git(repo, "stash", "drop")
+
+    (repo / "tracked.txt").unlink()
+    (repo / "saved [1].txt").write_text("untracked\n", encoding="utf-8")
+    git(repo, "stash", "push", "-u")
+    saved = git(repo, "rev-parse", "stash@{0}").strip()
+    (repo / "tracked.txt").write_text("deleted\n", encoding="utf-8")
+    git(repo, "stash", "push")
+    edited = git(repo, "rev-parse", "stash@{0}").strip()
+
+    def unexpected_patch(*_args):
+        pytest.fail("saved path search must not read patches")
+
+    monkeypatch.setattr(stashes.gitinfo, "_run_limited", unexpected_patch)
+    hashes = [edited, saved, dropped]
+    assert stashes.search_saved_path(str(repo), hashes, "saved [1].txt") == {
+        "matches": [saved], "missing": [edited], "unavailable": [dropped],
+    }
+    assert stashes.search_saved_path(str(repo), hashes, "tracked.txt") == {
+        "matches": [edited, saved], "missing": [], "unavailable": [dropped],
+    }
+    assert stashes.search_saved_path(str(repo), hashes, "saved *.txt") == {
+        "matches": [], "missing": [edited, saved], "unavailable": [dropped],
+    }
+
+
 def test_multiple_stashes_preserve_git_order_and_allow_each_detail(tmp_path: Path):
     repo = make_repo(tmp_path)
     for subject in ["older", "newer"]:

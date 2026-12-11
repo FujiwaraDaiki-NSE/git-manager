@@ -2,6 +2,7 @@ import {
   filterTags,
   searchTags,
   sortTags,
+  TAG_MATCH_MODES,
   tagCreatorIdentity,
 } from "./tag-explorer-tools.mjs";
 
@@ -91,7 +92,7 @@ function assertFilterOptions(options) {
     throw new TypeError(`${required.join(", ")} must be provided explicitly; use null or an empty string for no filter`);
   }
   if (typeof options.query !== "string") throw new TypeError("query must be a string; use an empty string for no filter");
-  if (options.matchMode !== "exact" && options.matchMode !== "prefix") throw new TypeError("matchMode must be exact or prefix");
+  if (!TAG_MATCH_MODES.includes(options.matchMode)) throw new TypeError("matchMode must specify a tag name or target SHA match");
   if (options.creatorFilter !== null && typeof options.creatorFilter !== "string") {
     throw new TypeError("creatorFilter must be a string or null; use an empty string for no filter");
   }
@@ -390,7 +391,8 @@ export function tagInvestigationMarkdown(detail, repositoryPath, targetCommit) {
     `- hash: ${markdownExactValue(targetCommit?.hash)}`,
     `- subject: ${markdownValue(targetCommit?.subject)}`,
     `- author: ${markdownValue(targetCommit?.author)}`,
-    `- date: ${markdownExactValue(targetCommit?.date)}`,
+    `- author_date: ${markdownExactValue(targetCommit?.author_date)}`,
+    `- committer_date: ${markdownExactValue(targetCommit?.date)}`,
     "",
     "- read_only: true",
   ].join("\n");

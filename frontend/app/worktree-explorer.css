@@ -467,7 +467,7 @@ button.worktree-explorer-metric {
   border-radius: 10px;
   display: grid;
   gap: 0;
-  grid-template-columns: 4px minmax(0, 1fr) auto;
+  grid-template-columns: 4px minmax(0, 1fr) fit-content(40%);
   min-width: 0;
   overflow: hidden;
   transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -606,6 +606,7 @@ button.worktree-explorer-metric {
   flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
+  min-width: 0;
   padding: 14px 16px;
 }
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import CopyButton from "./copy-button";
-import { buildRepositoryGitHubRangeHref } from "./repository-files-tools.mjs";
+import { buildRepositoryFileRangeHref, buildRepositoryGitHubRangeHref } from "./repository-files-tools.mjs";
 import {
   findRepositoryTextMatches,
   indexRepositoryTextMatches,
@@ -12,6 +12,7 @@ import {
   repositoryTextLineAtOffset,
   repositoryTextMatchRows,
   repositoryTextRange,
+  repositoryTextRangeEndsInPartialLine,
   REPOSITORY_TEXT_PAGE_LINES,
   splitRepositoryText,
   visibleRepositoryWhitespace,
@@ -87,13 +88,15 @@ function renderLineContent(
   return pieces;
 }
 
-export default function RepositoryTextView({ text, truncated, remote, revision, path, blobSize, onBlameRange }: {
+export default function RepositoryTextView({ text, truncated, remote, revision, path, blobSize, fileHref, sharedRange, onBlameRange }: {
   text: string;
   truncated: boolean;
   remote: string | null;
   revision: string;
   path: string;
   blobSize: number | null;
+  fileHref: string | null;
+  sharedRange: { start: number; end: number } | null;
   onBlameRange: ((range: { start: number; end: number }) => void) | null;
 }) {
   const lines = useMemo(() => splitRepositoryText(text), [text]);
@@ -130,9 +133,23 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
   const activeMatchLine = activeMatch === undefined ? null : repositoryTextLineAtOffset(lines, activeMatch.offset);
   const goToLineNumber = useMemo(() => parseRepositoryLineNumber(lineQuery, lineNumber), [lineNumber, lineQuery]);
   const range = useMemo(() => rangeStart !== "" && rangeEnd !== "" ? repositoryTextRange(text, rangeStart, rangeEnd) : null, [text, rangeEnd, rangeStart]);
+  const partialRange = range !== null && repositoryTextRangeEndsInPartialLine(lines, truncated, range.end);
+  const sharedRangeError = sharedRange !== null && sharedRange.end > lineNumber
+    ? lineNumber === 0 ? "表示できる本文がないため、URLの行範囲を選択できません。"
+      : `URLの行範囲が表示できる1〜${lineNumber}行を超えています。`
+    : null;
+  const rangeHref = fileHref !== null && range !== null ? buildRepositoryFileRangeHref(fileHref, range) : null;
   const blameRangeError = onBlameRange ? repositoryTextBlameRangeError(lines, range, blobSize) : null;
   const githubRangeHref = buildRepositoryGitHubRangeHref(remote, revision, path, range);
   const resultsId = `${codeId}-results`;
+
+  useEffect(() => {
+    if (sharedRange === null || sharedRangeError !== null) return;
+    rangeAnchor.current = sharedRange.start;
+    setRangeStart(String(sharedRange.start));
+    setRangeEnd(String(sharedRange.end));
+    setPendingNavigation({ line: sharedRange.start, kind: "line" });
+  }, [sharedRange, sharedRangeError]);
 
   useEffect(() => {
     if (activeMatchLine === null) return;
@@ -177,11 +194,15 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
   };
 
   if (lines.length === 0) {
-    return <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト"><p className="repository-text-empty">{!truncated && blobSize === 0 ? "空のファイルです。" : "表示できる本文はありません。"}</p></section>;
+    return <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト">
+      <p className="repository-text-empty">{!truncated && blobSize === 0 ? "空のファイルです。" : "表示できる本文はありません。"}</p>
+      {sharedRangeError && <p className="repository-text-truncated" role="alert">{sharedRangeError}</p>}
+    </section>;
   }
 
   return (
     <section className="repository-text-view" aria-label="バージョン付きファイルのテキスト">
+      {sharedRangeError && <p className="repository-text-truncated" role="alert">{sharedRangeError}</p>}
       <div className="repository-text-search" role="search" aria-label="本文を検索">
         <label><span>本文検索</span><input ref={searchRef} type="search" value={searchQuery} onChange={(event) => {
           setSearchQuery(event.target.value);
@@ -232,7 +253,8 @@ export default function RepositoryTextView({ text, truncated, remote, revision, 
           }} placeholder="行番号" aria-label="範囲の開始行" /></label>
           <span aria-hidden="true">〜</span>
           <label><span>終了行</span><input type="text" inputMode="numeric" value={rangeEnd} onChange={(event) => setRangeEnd(event.target.value)} placeholder="行番号" aria-label="範囲の終了行" /></label>
-          {range ? <CopyButton value={range.text} label={`${range.start}〜${range.end}行目をコピー`} /> : <button type="button" className="copy-button" disabled aria-label="有効な行範囲を指定するとコピーできます">範囲をコピー</button>}
+          {range ? <CopyButton value={range.text} label={partialRange ? "取得済み部分をコピー" : `${range.start}〜${range.end}行目をコピー`} /> : <button type="button" className="copy-button" disabled aria-label="有効な行範囲を指定するとコピーできます">範囲をコピー</button>}
+          {rangeHref && <CopyButton value={rangeHref} label="行範囲付きの固定版URLをコピー" />}
           {githubRangeHref && <CopyButton value={githubRangeHref} label="GitHub固定リンクをコピー" />}
           {onBlameRange && <button type="button" disabled={range === null || blameRangeError !== null} onClick={() => {
             if (range && blameRangeError === null) onBlameRange({ start: range.start, end: range.end });

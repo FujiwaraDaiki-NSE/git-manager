@@ -85,6 +85,7 @@ export const WORKTREE_ORDER_LABELS = Object.freeze({
   path: "パス順",
   "last-commit": "最終コミットが古い順",
   "upstream-behind": "追跡先からの遅れが多い順",
+  "upstream-ahead": "追跡先より先行している件数が多い順",
   "agent-report": "agent最終報告が新しい順",
 });
 
@@ -647,11 +648,14 @@ export function worktreeReportBeforeHead(row) {
   return commitDate.getTime() > reportDate.getTime() ? reportDate : null;
 }
 
-/** @param {{ lane: import("./types").ProjectLane | null }} row */
-function worktreeBehindCount(row) {
+/**
+ * @param {{ lane: import("./types").ProjectLane | null }} row
+ * @param {"upstream_behind" | "upstream_ahead"} field
+ */
+function worktreeUpstreamCount(row, field) {
   const lane = row.lane;
   if (!lane?.upstream || lane.destinations?.upstream_gone === true) return null;
-  const count = lane.upstream_behind;
+  const count = lane[field];
   return typeof count === "number" && validSyncThreshold(count) ? count : null;
 }
 
@@ -676,12 +680,13 @@ export function sortWorktreeInventory(rows, order) {
         const date = aDate.getTime() - bDate.getTime();
         if (date !== 0) return date;
       }
-    } else if (order === "upstream-behind") {
-      const aBehind = worktreeBehindCount(a);
-      const bBehind = worktreeBehindCount(b);
-      if (aBehind === null && bBehind !== null) return 1;
-      if (aBehind !== null && bBehind === null) return -1;
-      if (aBehind !== null && bBehind !== null && aBehind !== bBehind) return bBehind - aBehind;
+    } else if (order === "upstream-behind" || order === "upstream-ahead") {
+      const field = order === "upstream-behind" ? "upstream_behind" : "upstream_ahead";
+      const aCount = worktreeUpstreamCount(a, field);
+      const bCount = worktreeUpstreamCount(b, field);
+      if (aCount === null && bCount !== null) return 1;
+      if (aCount !== null && bCount === null) return -1;
+      if (aCount !== null && bCount !== null && aCount !== bCount) return bCount - aCount;
     } else if (order === "agent-report") {
       const aDate = worktreeAgentReportDate(a);
       const bDate = worktreeAgentReportDate(b);

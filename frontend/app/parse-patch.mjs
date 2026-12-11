@@ -1,3 +1,9 @@
+/** @param {string} text */
+export function combinedParentCount(text) {
+  const marker = text.match(/^(@{3,}) /);
+  return marker === null ? 0 : marker[1].length - 1;
+}
+
 /**
  * Preserve every patch line; only assign line numbers inside ordinary unified hunks.
  * @param {string} patch
@@ -39,8 +45,7 @@ export function parsePatch(patch) {
       // Combined merge diffs have one column per parent, not a two-file mapping.
       oldLine = newLine = null;
       oldRemaining = newRemaining = 0;
-      const marker = text.match(/^(@{3,}) /);
-      combinedParents = marker === null ? 0 : marker[1].length - 1;
+      combinedParents = combinedParentCount(text);
       line.kind = "hunk";
     } else if (combinedParents > 0) {
       const prefix = text.slice(0, combinedParents);

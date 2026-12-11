@@ -25,10 +25,11 @@ export function repositoryFileQuery(path, revision, file) {
 
 /**
  * @param {Pick<URLSearchParams, "has" | "getAll">} params
- * @returns {{path: string, revision: string, file: string} | {error: string} | null}
+ * @returns {{path: string, revision: string, file: string, range: {start: number, end: number} | null} | {error: string} | null}
  */
 export function readRepositoryFileLink(params) {
-  if (!params.has("fileRevision") && !params.has("filePath")) return null;
+  const hasRange = params.has("fileLineStart") || params.has("fileLineEnd");
+  if (!params.has("fileRevision") && !params.has("filePath") && !hasRange) return null;
   const projects = params.getAll("path");
   const revisions = params.getAll("fileRevision");
   const files = params.getAll("filePath");
@@ -46,7 +47,22 @@ export function readRepositoryFileLink(params) {
     || file.split("\\").includes("..")) {
     return { error: "ファイルの相対パスを1つ指定してください。" };
   }
-  return { path, revision, file };
+  if (!hasRange) return { path, revision, file, range: null };
+  const starts = params.getAll("fileLineStart");
+  const ends = params.getAll("fileLineEnd");
+  if (starts.length !== 1 || ends.length !== 1) {
+    return { error: "開始行と終了行を1つずつ指定してください。" };
+  }
+  const [startValue] = starts;
+  const [endValue] = ends;
+  const start = Number(startValue);
+  const end = Number(endValue);
+  if (![startValue, endValue].every((value) => /^[1-9]\d*$/u.test(value))
+    || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+    return { error: "開始行と終了行には正の整数を指定してください。" };
+  }
+  if (start > end) return { error: "終了行は開始行以降を指定してください。" };
+  return { path, revision, file, range: { start, end } };
 }
 
 /**
@@ -61,6 +77,14 @@ export function buildRepositoryFileHref(origin, path, revision, file) {
   url.searchParams.set("tab", "files");
   url.searchParams.set("fileRevision", requiredString(revision, "revision"));
   url.searchParams.set("filePath", requiredString(file, "file"));
+  return url.href;
+}
+
+/** @param {string} href @param {{start: number, end: number}} range */
+export function buildRepositoryFileRangeHref(href, range) {
+  const url = new URL(href);
+  url.searchParams.set("fileLineStart", String(range.start));
+  url.searchParams.set("fileLineEnd", String(range.end));
   return url.href;
 }
 
@@ -153,14 +177,14 @@ export function listRepositoryDirectoryEntries(entries, directory) {
   return Array.from(children.values()).sort(compareEntries);
 }
 
-/** Search retrieved paths of the requested directory status, with whitespace-separated terms. */
-export function searchRepositoryFileEntries(entries, query, directoriesOnly) {
+/** Search the requested kinds of retrieved paths, with whitespace-separated terms. */
+export function searchRepositoryFileEntries(entries, query, searchKind) {
   if (!Array.isArray(entries)) throw new TypeError("entries must be provided explicitly");
   requiredString(query, "query");
-  if (typeof directoriesOnly !== "boolean") throw new TypeError("directoriesOnly must be provided explicitly");
+  if (searchKind !== "all" && searchKind !== "directory" && searchKind !== "file") throw new TypeError("searchKind must be provided explicitly");
   const terms = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
   return entries
-    .filter((entry) => entryPath(entry) && (entry.type === "tree") === directoriesOnly)
+    .filter((entry) => entryPath(entry) && (searchKind === "all" || (entry.type === "tree") === (searchKind === "directory")))
     .filter((entry) => {
       const path = entry.path.toLocaleLowerCase();
       return terms.every((term) => path.includes(term));
@@ -169,12 +193,12 @@ export function searchRepositoryFileEntries(entries, query, directoriesOnly) {
 }
 
 /** Keep a local directory view tied to the same retrieved inventory. */
-export function filterRepositoryFileEntries(entries, directory, query, directoriesOnly, withinDirectory) {
+export function filterRepositoryFileEntries(entries, directory, query, searchKind, withinDirectory) {
   requiredString(query, "query");
   if (typeof withinDirectory !== "boolean") throw new TypeError("withinDirectory must be provided explicitly");
   const current = normalizedDirectory(directory);
   if (query.trim() === "") return listRepositoryDirectoryEntries(entries, current);
-  const matches = searchRepositoryFileEntries(entries, query, directoriesOnly);
+  const matches = searchRepositoryFileEntries(entries, query, searchKind);
   return withinDirectory && current !== ""
     ? matches.filter((entry) => entry.path.startsWith(`${current}/`))
     : matches;

@@ -72,6 +72,13 @@ test("stash searches use the Git selector from the inventory and retain the full
   assert.deepEqual(filterStashes(records, query, "2026-10-16", null), []);
 });
 
+test("stash searches include only prefixes of the first parent SHA", () => {
+  const shared = [stashes[1], stashes[0]].map((stash) => ({ ...stash, head_parent: "c0123".padEnd(40, "c") }));
+  assert.deepEqual(searchStashes(shared, " C012 "), shared);
+  assert.deepEqual(filterStashes(shared, "c012", null, null), shared);
+  assert.deepEqual(filterStashes(shared, "0123", null, null), []);
+});
+
 test("stash commands use a shell-quoted host path and keep the hash command read-only", () => {
   const command = stashCommand("/tmp/repo with 'quote'", "git -c core.quotepath=false diff HASH^1 HASH --");
   assert.equal(command, "git -C '/tmp/repo with '\\''quote'\\''' -c core.quotepath=false diff HASH^1 HASH --");

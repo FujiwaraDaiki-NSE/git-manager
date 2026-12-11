@@ -44,6 +44,9 @@ function componentHarness(filename, dependencies, fetch, window) {
     if (id === "react") return hooks;
     if (id === "./graph-ancestry.mjs") return graphAncestry;
     if (id === "./investigation-presets-tools.mjs") return investigationPresets;
+    if (filename === "worktree-explorer.tsx" && id === "./repo-detail") {
+      return dependencies[id] ?? { CommitPane: () => null };
+    }
     if (id.endsWith(".css")) return {};
     return dependencies[id] ?? require(id);
   }, exports, fetch, window);
@@ -143,6 +146,33 @@ test("clearing worktree filters with the keyboard returns focus to the search fi
   assert.equal(search().props.value, "");
   assert.equal(clear(), undefined);
   assert.equal(focusCount, 1);
+});
+
+test("worktree only mounts commit detail for the selected unpushed SHA", () => {
+  const CommitPane = () => null;
+  const explorer = componentHarness("worktree-explorer.tsx", {
+    "./copy-button": { default: () => null },
+    "./repo-detail": { CommitPane },
+  });
+  const path = "/worktrees/feature";
+  const hashes = ["a".repeat(40), "b".repeat(40)];
+  const project = {
+    name: "repo", main_path: "/repo",
+    worktrees: [{ path, branch: "feature", state: "ok" }],
+    lanes: [{ path, branch: "feature", upstream: "origin/feature", unpushed_commits: hashes }],
+  };
+  const list = () => {
+    const node = findNode(explorer({ project }), (element) => element.type.name === "WorktreeUnpushedCommits");
+    return node.type(node.props);
+  };
+  const pane = (tree) => findNode(tree, (element) => element.type === CommitPane);
+  assert.equal(pane(list()), undefined);
+  list().props.onToggle({ currentTarget: { open: true } });
+  assert.equal(pane(list()), undefined);
+
+  const row = findNode(list(), (element) => element.type === "li" && element.key === hashes[1]);
+  findNode(row, (element) => element.props.children === "変更を見る").props.onClick();
+  assert.deepEqual(pane(list()).props, { repoPath: project.main_path, hash: hashes[1], fromArrow: false, onCopy: null });
 });
 
 test("graph marks the visible first-parent history in place and extends it when more rows arrive", () => {
@@ -393,6 +423,7 @@ test("tag comparison preserves explicit order across searches and retains unchan
   let tags = [old, next, blob];
   const tagExplorer = componentHarness("tag-explorer.tsx", {
     "./commit-compare": { default: Compare },
+    "./commit-containment": { default: () => null },
     "./copy-button": { default: Copy },
     "./tag-explorer-tools.mjs": tagTools,
     "./tag-investigation-tools.mjs": tagInvestigation,
@@ -454,6 +485,7 @@ test("main worktree HEAD lists all matching commit tags and their selection show
   const nonCommit = { ...alias, name: "tree", peeled_type: "tree" };
   const tagExplorer = componentHarness("tag-explorer.tsx", {
     "./commit-compare": { default: () => null },
+    "./commit-containment": { default: () => null },
     "./copy-button": { default: () => null },
     "./tag-explorer-tools.mjs": tagTools,
     "./tag-investigation-tools.mjs": tagInvestigation,
@@ -495,6 +527,7 @@ test("tag representatives expose selectable aliases and timestamps identify thei
   const next = { ...lightweight, name: "z-after-release", hash: "after", peeled_hash: "after" };
   const tagExplorer = componentHarness("tag-explorer.tsx", {
     "./commit-compare": { default: () => null },
+    "./commit-containment": { default: () => null },
     "./copy-button": { default: () => null },
     "./tag-explorer-tools.mjs": tagTools,
     "./tag-investigation-tools.mjs": tagInvestigation,

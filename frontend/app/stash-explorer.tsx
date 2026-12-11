@@ -19,11 +19,11 @@ const {
   STASH_EXPLORER_ID,
   adjacentStashes,
   filterStashes,
+  matchesStashHeadParent,
   stashCommand,
   stashComparison,
   stashCommittedOverlap,
   stashDateRangeError,
-  stashHasSavedPath,
   stashHashList,
   stashHeadWorktrees,
   stashInventoryCsv,
@@ -186,7 +186,7 @@ function StashSavedPathSearch({ path, stashes, onSelect, resultsRef }: {
 }) {
   const [file, setFile] = useState("");
   const [selected, setSelected] = useState(new Set<string>());
-  const [result, setResult] = useState<{ matches: StashSummary[]; unavailable: StashSummary[] } | null>(null);
+  const [result, setResult] = useState<{ matches: StashSummary[]; missing: number; unavailable: StashSummary[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
   const candidates = stashes.filter(({ hash }) => selected.has(hash));
@@ -205,22 +205,32 @@ function StashSavedPathSearch({ path, stashes, onSelect, resultsRef }: {
     request.current = controller;
     setLoading(true);
     setResult(null);
-    const checks = await Promise.allSettled(candidates.map(async (stash) => {
-      const detail = await fetchStash(path, stash.hash, controller.signal);
-      return stashHasSavedPath(detail, file);
-    }));
-    if (controller.signal.aborted) return;
-    setResult({
-      matches: candidates.filter((_, index) => checks[index].status === "fulfilled" && checks[index].value),
-      unavailable: candidates.filter((_, index) => checks[index].status === "rejected"),
-    });
-    setLoading(false);
+    try {
+      const response = await fetch("/api/repo/stash-saved-path", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, file, hashes: candidates.map(({ hash }) => hash) }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const checks: { matches: string[]; missing: string[]; unavailable: string[] } = await response.json();
+      if (controller.signal.aborted) return;
+      setResult({
+        matches: candidates.filter(({ hash }) => checks.matches.includes(hash)),
+        missing: checks.missing.length,
+        unavailable: candidates.filter(({ hash }) => checks.unavailable.includes(hash)),
+      });
+    } catch {
+      if (!controller.signal.aborted) setResult({ matches: [], missing: 0, unavailable: candidates });
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
   }
 
   return (
     <details className="stash-explorer-part stash-explorer-path-search">
       <summary>保存パスでstashを検索</summary>
-      <p className="stash-explorer-state">選んだstashの詳細にある追跡済みの変更と未追跡ファイルを完全一致で検索します。</p>
+      <p className="stash-explorer-state">選んだstashの追跡済みの変更と未追跡ファイルを完全一致で検索します。</p>
       <form onSubmit={search}>
         <fieldset className="stash-explorer-search-candidates" disabled={loading}>
           <legend>検索対象のstash（{candidates.length}件選択）</legend>
@@ -253,7 +263,7 @@ function StashSavedPathSearch({ path, stashes, onSelect, resultsRef }: {
       {loading && <p className="stash-explorer-state" role="status">選んだstashを検索しています…</p>}
       {result && (
         <div ref={resultsRef} className="stash-explorer-path-search-results stash-explorer-paths">
-          <p className="stash-explorer-state" role="status">一致 {result.matches.length}件</p>
+          <p className="stash-explorer-state" role="status">一致 {result.matches.length}件 · 不一致 {result.missing}件</p>
           {result.matches.length > 0 && (
             <ul>{result.matches.map(({ hash, selector, subject }) => (
               <li key={hash}>
@@ -265,7 +275,7 @@ function StashSavedPathSearch({ path, stashes, onSelect, resultsRef }: {
             ))}</ul>
           )}
           {result.unavailable.length > 0 && (
-            <p className="stash-explorer-error" role="alert">stashの詳細が未取得 · {result.unavailable.map(({ hash }) => shortHash(hash)).join("、")}</p>
+            <p className="stash-explorer-error" role="alert">保存パスを取得できなかったstash · {result.unavailable.map(({ hash }) => shortHash(hash)).join("、")}</p>
           )}
         </div>
       )}
@@ -409,6 +419,7 @@ function StashPartView({
   sourceRevision: string | null;
 }) {
   const command = stashCommand(path, part.command);
+  const fileKind = kind === "tracked" ? "追跡ファイル" : "未追跡ファイル";
   const [sourcePath, setSourcePath] = useState<string | null>(null);
   const sourceFile = part.files.find((file) => file.path === sourcePath);
   return (
@@ -423,19 +434,19 @@ function StashPartView({
       {part.available ? (
         <>
           <CommitFiles key={`${hash}-${kind}-files`} files={part.files} downloadName={`stash-${hash}-${kind}-files.tsv`} />
-          {kind === "untracked" && part.files.length > 0 && (
+          {part.files.length > 0 && (
             sourceRevision ? (
               <div className="stash-explorer-source">
                 <div className="stash-explorer-tools">
                   <label>
-                    <span>原文を読む未追跡ファイル</span>
+                    <span>原文を読む{fileKind}</span>
                     <select value={sourceFile ? sourceFile.path : ""} onChange={(event) => setSourcePath(event.target.value === "" ? null : event.target.value)}>
                       <option value="">ファイルを選択</option>
                       {part.files.map((file) => <option key={file.path} value={file.path}>{file.path}</option>)}
                     </select>
                   </label>
                 </div>
-                {sourceFile && <RepositoryFileSource key={sourceFile.path} label="退避した未追跡ファイル" path={path} revision={sourceRevision} file={sourceFile.path} />}
+                {sourceFile && <RepositoryFileSource key={sourceFile.path} label={`退避した${fileKind}`} path={path} revision={sourceRevision} file={sourceFile.path} />}
               </div>
             ) : <p className="stash-explorer-note">未追跡ファイルの保存元は未取得です。</p>
           )}
@@ -683,7 +694,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
           <>
             <div className="stash-explorer-tools" role="group" aria-label="stash一覧の絞り込みと操作">
               <label>
-                <span>件名・SHA・stash番号</span>
+                <span>件名・SHA・退避元SHA・stash番号</span>
                 <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="例: stash@{1}" />
               </label>
               <label>
@@ -743,6 +754,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                           <button className="stash-explorer-select" type="button" onClick={() => setSelectedHash(stash.hash)} aria-pressed={stash.hash === selectedHash}>
                             <strong>{stash.subject || "subject未取得"}</strong>
                             <span>{stash.selector}</span>
+                            {matchesStashHeadParent(stash, query) && <span>退避元SHAで一致</span>}
                           </button>
                         </td>
                         <td><time dateTime={stash.date}>{exactDate(stash.date)}</time></td>
@@ -876,7 +888,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                     <CopyButton value={detailCommand} label="stash確認コマンドをコピー" />
                   </div>
                 )}
-                <StashPartView hash={detail.hash} path={path} part={detail.tracked} kind="tracked" sourceRevision={null} />
+                <StashPartView key={`${detail.hash}:tracked`} hash={detail.hash} path={path} part={detail.tracked} kind="tracked" sourceRevision={detail.hash} />
                 <StashStagePathComparison key={`${detail.hash}:stage-paths`} path={path} detail={detail} />
                 {detail.head_parent && detail.index_parent && <CommitCompare key={`${detail.hash}:staged`} path={path} laneComparison={{
                   base: detail.head_parent,

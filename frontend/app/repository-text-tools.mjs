@@ -64,6 +64,11 @@ export function splitRepositoryText(text) {
   return lines;
 }
 
+/** @param {ReturnType<typeof splitRepositoryText>} lines @param {boolean} truncated @param {number} end */
+export function repositoryTextRangeEndsInPartialLine(lines, truncated, end) {
+  return truncated && end === lines.length && lines.at(-1)?.ending === "";
+}
+
 /** @param {ReturnType<typeof splitRepositoryText>} lines */
 export function repositoryMarkdownHeadings(lines) {
   const headings = [];

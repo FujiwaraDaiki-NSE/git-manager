@@ -64,10 +64,12 @@ function explorer(fetch) {
 }
 
 test("opening a saved-path result after a list row returns focus to that result", async () => {
-  const { exports, mount } = explorer(async (input) => {
+  const requests = [];
+  const { exports, mount } = explorer(async (input, options) => {
     const url = new URL(input, "http://localhost");
     if (url.pathname === "/api/repo/stashes") return Response.json({ stashes });
-    return Response.json({ tracked: { files: [{ path: "match.txt" }] }, untracked: { files: [] } });
+    requests.push([url.pathname, options.method, JSON.parse(options.body)]);
+    return Response.json({ matches: [stashes[1].hash], missing: [], unavailable: [] });
   });
   const view = mount(exports.default, { path, projectWorktrees: [] });
   const button = (label) => (node) => node.type === "button" && node.props.children === label;
@@ -86,6 +88,7 @@ test("opening a saved-path result after a list row returns focus to that result"
   checkbox.props.children[0].props.onChange({ target: { checked: true } });
   results.get((node) => node.type === "input" && node.props.type === "text").props.onChange({ target: { value: "match.txt" } });
   await results.get((node) => node.type === "form").props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(requests, [["/api/repo/stash-saved-path", "POST", { path, file: "match.txt", hashes: [stashes[1].hash] }]]);
   results.get((node) => node.type === "button" && node.props.children[1]?.props?.children.includes(stashes[1].selector))
     .props.onClick({ currentTarget: result });
   assert.equal(view.get((node) => node.props.id === "stash-explorer-detail-title").props.children, stashes[1].subject);
