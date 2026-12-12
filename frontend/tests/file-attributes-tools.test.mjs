@@ -14,10 +14,12 @@ import {
   fileAttributesExtension,
   fileAttributesJson,
   fileAttributePathsJsonl,
+  fileAttributesRequestBody,
   filterFileAttributeEntries,
   listFileAttributeDirectories,
   listFileAttributeExtensions,
   listFileAttributeEolValues,
+  parseFileAttributePaths,
   searchFileAttributeEntries,
   sortFileAttributeEntries,
   selectDisplayedFileAttributePaths,
@@ -37,6 +39,7 @@ const allFilters = {
   extension: FILE_ATTRIBUTES_EXTENSION_ALL,
   indexEol: FILE_ATTRIBUTES_EOL_VALUE_ALL,
   worktreeEol: FILE_ATTRIBUTES_EOL_VALUE_ALL,
+  attributeEol: FILE_ATTRIBUTES_EOL_VALUE_ALL,
   selectedPaths: [],
   selectedOnly: false,
 };
@@ -81,8 +84,26 @@ test("index and worktree EOL selectors use exact independent Git values", () => 
   assert.deepEqual(filterFileAttributeEntries(entries, { ...allFilters, worktreeEol: "crlf" }).map((entry) => entry.path), ["src/crlf.txt"]);
   assert.deepEqual(filterFileAttributeEntries(entries, { ...allFilters, indexEol: "crlf", worktreeEol: "crlf" }), []);
   assert.deepEqual(filterFileAttributeEntries(entries, { ...allFilters, directory: "src", extension: ".txt", indexEol: "lf", worktreeEol: "mixed", eol: "mixed" }).map((entry) => entry.path), ["src/mixed.txt"]);
-  assert.throws(() => listFileAttributeEolValues(entries, "attribute_eol"), /Unknown EOL field/);
+  assert.throws(() => listFileAttributeEolValues(entries, "path"), /Unknown EOL field/);
   assert.throws(() => filterFileAttributeEntries(entries, { ...allFilters, indexEol: undefined }), /indexEol must be provided explicitly/);
+});
+
+test("EOL rule filter uses the declared value independently of observed line endings", () => {
+  const observedLf = { path: "lf-without-rule.txt", index_eol: "lf", worktree_eol: "lf", attribute_eol: null, flags: [] };
+  const files = [...entries, observedLf];
+  assert.deepEqual(listFileAttributeEolValues(files, "attribute_eol"), ["lf"]);
+  assert.deepEqual(filterFileAttributeEntries(files, { ...allFilters, attributeEol: "lf" }), entries.slice(0, 2));
+  assert.deepEqual(filterFileAttributeEntries(files, { ...allFilters, attributeEol: "lf", worktreeEol: "crlf" }), [entries[0]]);
+  assert.throws(() => filterFileAttributeEntries(files, { ...allFilters, attributeEol: undefined }), /attributeEol must be provided explicitly/);
+});
+
+test("direct paths remove exact duplicates before submission while preserving spaces, order and the request limit", () => {
+  const paths = parseFileAttributePaths("\r\noutside/inventory.txt\r\n report .txt \noutside/inventory.txt\nreport .txt\n report .txt \n");
+  assert.deepEqual(fileAttributesRequestBody("/repo", paths, "worktree"), {
+    path: "/repo", paths: ["outside/inventory.txt", " report .txt ", "report .txt"], mode: "worktree",
+  });
+  const overLimit = parseFileAttributePaths(Array.from({ length: 101 }, (_, i) => `file-${i}`).join("\n"));
+  assert.throws(() => fileAttributesRequestBody("/repo", overLimit, "index"), /too many attribute paths/);
 });
 
 test("bulk selection adds displayed paths in order and caps total selections at 100", () => {
@@ -114,7 +135,7 @@ test("JSON export carries bounded inventory coverage and actual evaluation conte
     command: "git check-attr --cached --all --stdin",
     entries: [{ path: "src/crlf.txt", attributes: { eol: "lf", custom: "unspecified" } }, { path: "binary.bin", attributes: {} }],
   };
-  const filters = { ...allFilters, extension: ".txt", selectedOnly: true, order: "desc" };
+  const filters = { ...allFilters, extension: ".txt", attributeEol: "lf", selectedOnly: true, order: "desc" };
   delete filters.selectedPaths;
   const json = JSON.parse(fileAttributesJson([entries[0]], { repositoryPath: "/repos/example", inventory, filters, selectedPaths: ["src/crlf.txt", "binary.bin"], attributeResult }));
   assert.equal(json.repository_path, "/repos/example");

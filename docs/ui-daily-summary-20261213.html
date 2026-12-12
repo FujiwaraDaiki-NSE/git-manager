@@ -1,0 +1,34 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-13</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>含有参照を種類別に取得・A/B切替・50件ページ化し、Ctrl K・stash・ファイル属性・ignore判定を実データからたどれるように（2026-12-13）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×12 + 5×1 + 2×1 + 1×2 + 1×1) = <strong>100点</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時の確認: <code>/api/project</code> git-manager 0.11秒・design_db 0.26秒・thinkplatform 0.79秒、load 0.47。前回申し送りの「含有調査の初回27秒」は再現せず（v0.1.10/0.1.9/0.1.5 で 0.10〜0.35秒）。</p>
+
+<h2>高速化（+5 × 1）</h2>
+<table><tr><th>改善</th><th>本番での実測</th></tr>
+<tr><td>コミット含有参照の表を50件ずつ描画（検索・件数・CSV/JSONは全件のまま）</td><td>thinkplatform v0.1.10 / v0.1.9（1,000件）、応答受信から表のDOM更新完了まで: 中央値 41.5ms → 6ms（各6回、同じBrowser pane）</td></tr></table>
+
+<h2>機能追加（+5 × 12）</h2>
+<table><tr><th>機能</th><th>実データでの確認</th></tr>
+<tr><td>Ctrl K で「実行中」（調査中・実装中・テスト中・レビュー中の集約）を検索</td><td>design_db 実行中 13件（調査中・テスト中を含む）、実装中 2件</td></tr>
+<tr><td>Ctrl K で「HEAD切り離し」の作業場所を検索</td><td>thinkplatform → feat/UI-improvement などの worktree</td></tr>
+<tr><td>Gitガイドでコピーするコマンドを事前確認</td><td>status + stash list を選び stash で絞り込み → プレビューとコピー内容が一致</td></tr>
+<tr><td>含有参照を種類（ローカル/リモート追跡/タグ）を指定して取得（<code>ref_type</code>）</td><td>thinkplatform v0.1.10: 全種類では1,000件上限でタグ0件 → タグ指定で290件（<code>git for-each-ref refs/tags</code> と一致）</td></tr>
+<tr><td>「今開けるworktreeがある参照のみ」</td><td>git-manager 711c961: 41件 → 9件（<code>git branch --contains --format=%(worktreepath)</code> と一致）</td></tr>
+<tr><td>2コミット比較で A/B の参照一覧を切替</td><td>711c961=41件 / 389f1e3=3件、切替時の追加リクエスト0件</td></tr>
+<tr><td>表示中のstashを保存パス検索の対象にする</td><td>thinkplatform 0e04fe7bd で2件 → 送信hashは2件だけ、2件一致</td></tr>
+<tr><td>2つのstashの未追跡ファイル内容を比較</td><td>a32e80a70 ↔ d440109a9: 4ファイル +32/−352（<code>git diff --shortstat ^3 ^3</code> と一致）</td></tr>
+<tr><td>選択したstashを完全SHA付きURLで共有</td><td>URLを開き直すと a32e80a705 の詳細が開く</td></tr>
+<tr><td>一覧上限外のパスのGit属性を直接調査</td><td>design_db 1,096番目のファイル → <code>linguist-generated: true</code></td></tr>
+<tr><td>改行の属性指定（規則が eol=lf）で抽出</td><td>design_db 12件（shared/admin-schema/migrations/0000_baseline.sql を含む）</td></tr>
+<tr><td>ignore判定の確認コマンドをコピー</td><td>別ディレクトリで実行して .gitignore:2 / .gitignore:13 が画面と一致</td></tr></table>
+
+<h2>リッチ化（+2 × 1）・バグ修正（+1 × 2）・文言（+1 × 1）</h2>
+<table><tr><th>分類</th><th>内容</th></tr>
+<tr><td>リッチ</td><td>Ctrl K のagent報告に報告先の作業場所と報告時刻を表示</td></tr>
+<tr><td>バグ</td><td>含有参照の確認コマンドに <code>git -C &lt;path&gt;</code> を付け、別の端末位置でも同じ結果になるように</td></tr>
+<tr><td>バグ</td><td>stash保存パスの入力エラー（422）を入力欄に表示し、stashの取得失敗と区別</td></tr>
+<tr><td>文言</td><td>ignore判定で正常に判定できた不一致を「該当ルールなし」と表示</td></tr></table>
+
+<h2>レビュー（Codex）</h2>
+<p>採用: 取得範囲変更後に見えないremote絞り込みが残る問題、checkout情報未取得時の0件誤表示、ignoreコピーボタンの範囲明示、属性直接入力の重複パス除去。却下: 旧APIクライアント互換（<code>ref_type</code> は必須、フォールバック禁止）、stash一括検索のバッチ分割（投機的）、同一プロジェクト内のstash URL変化追従。監督者修正: backend の <code>ref_type=None</code> と <code>"all"</code> の二重表現を廃止し必須化。</p>
+<p>テスト: frontend 827/827、tsc OK、backend 509 passed / 7 skipped。GUI: 本番 http://localhost:4412 で全加点項目を確認。</p>

@@ -1,6 +1,7 @@
 """Commit containment snapshots use real local Git refs and objects."""
 from __future__ import annotations
 
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -46,11 +47,12 @@ def repository(tmp_path: Path) -> tuple[Path, str, str, str]:
 
 def test_inventory_contains_local_remote_and_all_commit_tags(repository: tuple[Path, str, str, str]) -> None:
     repo, _root, main, _tree = repository
-    result = commit_containment.get_containment(str(repo), main)
+    result = commit_containment.get_containment(str(repo), main, "all")
 
     assert result is not None
     assert result["pinned_hash"] == main
     assert result["revision"] == main
+    assert result["ref_type"] == "all"
     subprocess.run(["bash", "-n"], input=result["command"], text=True, check=True)
     assert result["truncated"] is False
     assert isinstance(result["observed_at"], float)
@@ -76,13 +78,13 @@ def test_inventory_contains_local_remote_and_all_commit_tags(repository: tuple[P
 
 def test_unrelated_ref_and_tree_tag_are_omitted(repository: tuple[Path, str, str, str]) -> None:
     repo, root, main, _tree = repository
-    result = commit_containment.get_containment(str(repo), main)
+    result = commit_containment.get_containment(str(repo), main, "all")
     assert result is not None
     refs = {item["ref"] for item in result["refs"]}
     assert "refs/heads/unrelated" not in refs
     assert "refs/tags/tree-tag" not in refs
 
-    root_result = commit_containment.get_containment(str(repo), root)
+    root_result = commit_containment.get_containment(str(repo), root, "all")
     assert root_result is not None
     root_refs = {item["ref"] for item in root_result["refs"]}
     assert "refs/heads/unrelated" in root_refs
@@ -90,14 +92,14 @@ def test_unrelated_ref_and_tree_tag_are_omitted(repository: tuple[Path, str, str
 
 def test_ref_move_does_not_mutate_previous_snapshot(repository: tuple[Path, str, str, str]) -> None:
     repo, root, main, _tree = repository
-    before = commit_containment.get_containment(str(repo), main)
+    before = commit_containment.get_containment(str(repo), main, "all")
     assert before is not None
     old_main = next(item for item in before["refs"] if item["ref"] == "refs/heads/main")
     assert old_main["object_hash"] == main
 
     git(repo, "update-ref", "refs/heads/main", root)
     assert old_main["object_hash"] == main
-    after = commit_containment.get_containment(str(repo), main)
+    after = commit_containment.get_containment(str(repo), main, "all")
     assert after is not None
     assert "refs/heads/main" not in {item["ref"] for item in after["refs"]}
     assert before["observed_at"] <= after["observed_at"]
@@ -116,7 +118,7 @@ def test_valid_commit_with_no_refs_is_distinct_from_git_failure(repository: tupl
         "refs/tags/tree-tag",
     ):
         git(repo, "update-ref", "-d", ref)
-    result = commit_containment.get_containment(str(repo), root)
+    result = commit_containment.get_containment(str(repo), root, "all")
     assert result is not None
     assert result["refs"] == []
     assert result["truncated"] is False
@@ -126,9 +128,9 @@ def test_invalid_revision_does_not_reach_git_expression(repository: tuple[Path, 
     repo, _root, _main, _tree = repository
     for value in ("", "--help", "HEAD~1", "main..other", "refs/heads/main:README", "refs/heads/../main"):
         with pytest.raises(commit_containment.CommitContainmentInputError):
-            commit_containment.get_containment(str(repo), value)
+            commit_containment.get_containment(str(repo), value, "all")
 
-    assert commit_containment.get_containment(str(repo), "0" * 40) is None
+    assert commit_containment.get_containment(str(repo), "0" * 40, "all") is None
 
 
 def test_record_and_byte_limits_are_explicitly_truncated(repository: tuple[Path, str, str, str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,15 +139,26 @@ def test_record_and_byte_limits_are_explicitly_truncated(repository: tuple[Path,
         git(repo, "update-ref", f"refs/heads/bounded-{index:02d}-with-a-long-name", main)
 
     monkeypatch.setattr(commit_containment, "MAX_REFS", 3)
-    bounded = commit_containment.get_containment(str(repo), main)
+    bounded = commit_containment.get_containment(str(repo), main, "all")
     assert bounded is not None
     assert len(bounded["refs"]) == 3
     assert bounded["truncated"] is True
     assert bounded["record_limit"] == 3
+    assert all(item["type"] == "local" for item in bounded["refs"])
+
+    tags = commit_containment.get_containment(str(repo), main, "tag")
+    assert tags is not None
+    assert tags["ref_type"] == "tag"
+    assert tags["truncated"] is False
+    assert [item["ref"] for item in tags["refs"]] == [
+        "refs/tags/base-tag", "refs/tags/lightweight", "refs/tags/release",
+    ]
+    command = shlex.split(tags["command"])
+    assert command[4:] == [f"--format={commit_containment.REF_FORMAT}", "refs/tags"]
 
     monkeypatch.setattr(commit_containment, "MAX_REFS", 1_000)
     monkeypatch.setattr(commit_containment, "MAX_OUTPUT_BYTES", 256)
-    output_bounded = commit_containment.get_containment(str(repo), main)
+    output_bounded = commit_containment.get_containment(str(repo), main, "all")
     assert output_bounded is not None
     assert output_bounded["truncated"] is True
     assert len(output_bounded["refs"]) < 12 + 6
@@ -154,7 +167,7 @@ def test_record_and_byte_limits_are_explicitly_truncated(repository: tuple[Path,
 def test_query_is_read_only_and_does_not_create_fetch_side_effect(repository: tuple[Path, str, str, str]) -> None:
     repo, _root, main, _tree = repository
     before = git(repo, "status", "--porcelain", "--untracked-files=all")
-    result = commit_containment.get_containment(str(repo), main)
+    result = commit_containment.get_containment(str(repo), main, "all")
     after = git(repo, "status", "--porcelain", "--untracked-files=all")
     assert result is not None
     assert before == after

@@ -3,6 +3,7 @@
 /** Pure helpers for the read-only commit containment explorer. */
 
 import { buildInvestigationShareUrl } from "./investigation-presets-tools.mjs";
+import { shellQuote } from "./status-file-tools.mjs";
 
 export const CONTAINMENT_TYPES = ["all", "local", "remote", "tag"];
 export const CONTAINMENT_FILTER_TYPES = CONTAINMENT_TYPES;
@@ -57,13 +58,19 @@ export function normalizeContainmentType(value) {
 }
 
 /** Build the only inventory request; the selected revision is mandatory. */
-/** @param {string} path @param {string} revision */
-export function containmentRequestQuery(path, revision) {
+/** @param {string} path @param {string} revision @param {string} refType */
+export function containmentRequestQuery(path, revision, refType) {
   if (typeof path !== "string" || path.length === 0) throw new TypeError("path is required");
   if (typeof revision !== "string" || revision.trim().length === 0) {
     throw new TypeError("revision must be provided explicitly");
   }
-  return new URLSearchParams({ path, revision: revision.trim() }).toString();
+  return new URLSearchParams({ path, revision: revision.trim(), ref_type: normalizeContainmentType(refType) }).toString();
+}
+
+/** @param {string} path @param {string} command */
+export function bindContainmentCommand(path, command) {
+  if (typeof path !== "string" || path.length === 0) throw new TypeError("path is required");
+  return `git -C ${shellQuote(path)} ${command.slice("git ".length)}`;
 }
 
 /**
@@ -174,7 +181,7 @@ export function containmentTypeLabel(type) {
 }
 
 /** @typedef {{ref: string, type: string, object_hash: string, peeled_commit: string}} ContainmentRef */
-/** @typedef {{revision: string, pinned_hash: string, observed_at: number, truncated: boolean, record_limit: number, byte_limit: number}} ContainmentSnapshot */
+/** @typedef {{revision: string, pinned_hash: string, observed_at: number, truncated: boolean, record_limit: number, byte_limit: number, ref_type: string}} ContainmentSnapshot */
 
 /** Return the first namespace component of an exact remote-tracking ref. */
 /** @param {{ref: string, type: string}} item */
@@ -266,19 +273,20 @@ function validateContainmentSnapshot(snapshot) {
     || !Number.isInteger(snapshot.byte_limit) || snapshot.byte_limit < 1) {
     throw new TypeError("complete snapshot metadata is required");
   }
+  normalizeContainmentType(snapshot.ref_type);
 }
 
 /** Export the displayed refs with their original snapshot coverage and explicit view conditions. */
 /**
  * @param {ContainmentRef[]} refs
  * @param {ContainmentSnapshot} snapshot
- * @param {{path: string, query: string, type: string, remote: string | null, tipOnly: boolean, order: string, grouped: boolean}} view
+ * @param {{path: string, query: string, type: string, remote: string | null, tipOnly: boolean, checkoutOnly: boolean, order: string, grouped: boolean}} view
  */
 export function buildContainmentJson(refs, snapshot, view) {
   if (!Array.isArray(refs)) throw new TypeError("refs must be an array");
   validateContainmentSnapshot(snapshot);
   if (!isRecord(view) || typeof view.path !== "string" || view.path.length === 0 || typeof view.query !== "string"
-    || typeof view.tipOnly !== "boolean" || typeof view.grouped !== "boolean"
+    || typeof view.tipOnly !== "boolean" || typeof view.checkoutOnly !== "boolean" || typeof view.grouped !== "boolean"
     || (view.remote !== null && (typeof view.remote !== "string" || view.remote.length === 0))) {
     throw new TypeError("complete view conditions are required");
   }
@@ -293,7 +301,8 @@ export function buildContainmentJson(refs, snapshot, view) {
     truncated: snapshot.truncated,
     record_limit: snapshot.record_limit,
     byte_limit: snapshot.byte_limit,
-    filters: { query: view.query, type: view.type, remote: view.remote, tip_only: view.tipOnly },
+    ref_type: snapshot.ref_type,
+    filters: { query: view.query, type: view.type, remote: view.remote, tip_only: view.tipOnly, checkout_only: view.checkoutOnly },
     order: view.order,
     grouped: view.grouped,
     refs: refs.map(({ ref, type, object_hash, peeled_commit }) => ({ ref, type, object_hash, peeled_commit })),
@@ -322,6 +331,7 @@ export function buildContainmentRefMarkdown(path, item, snapshot) {
     `- 調査revision: ${markdownCode(snapshot.revision)}`,
     `- 固定コミット: ${markdownCode(snapshot.pinned_hash)}`,
     `- 観測日時 (UTC): ${new Date(snapshot.observed_at * 1000).toISOString()}`,
+    `- 取得対象の種類: ${containmentTypeLabel(snapshot.ref_type)}`,
     `- 取得範囲: ${snapshot.truncated ? "上限に達したため一部の参照のみ" : "取得上限内の全参照"}`,
     "",
     "## 選択した参照",

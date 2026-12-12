@@ -5,9 +5,10 @@ import { useRepoStream } from "./repo-stream";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
-import { agentStateLabel, agentTaskState } from "./agent-overview.mjs";
+import { agentStateLabel, agentTaskState, eventTime } from "./agent-overview.mjs";
 import { FAVORITES_STORAGE_KEY, parseFavoriteIds } from "./home-overview.mjs";
 import {
+  DETACHED_HEAD_LABEL,
   PROJECT_SWITCHER_ORDERS,
   RECENT_PROJECT_PATHS_STORAGE_KEY,
   filterProjectSwitcherProjects,
@@ -273,7 +274,7 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
       <div className="project-switch-heading"><div><span className="eyebrow">QUICK SWITCH</span><h2 id="project-switch-title">プロジェクトを切り替え</h2></div><button className="icon-close" type="button" aria-label="プロジェクトの切り替えを閉じる" onClick={closeSwitcher}>×</button></div>
       <div className="project-switch-search">
         <label><span className="sr-only">プロジェクト・ブランチ・作業ディレクトリ・変更ファイル・agent報告を検索</span><input ref={input} type="search" placeholder="プロジェクト名・ブランチ名・変更ファイル・agent報告など" aria-describedby={searchHintId} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} /></label>
-        <p className="project-switch-local-note" id={searchHintId}>検索対象は作業パス・リモート・取得済みの変更パス・最新のagent報告など。agent報告は状態名・要約・質問の語とプロジェクト名・ブランチ名を組み合わせて検索できます。HEADのSHAは先頭4桁から検索できます。</p>
+        <p className="project-switch-local-note" id={searchHintId}>作業パス・リモート・取得済みの変更パスも検索できます。agent報告は「実行中」や個別の状態名・要約・質問の語とプロジェクト名・ブランチ名を組み合わせて検索できます。作業ディレクトリは「{DETACHED_HEAD_LABEL}」やHEADのSHA（先頭4桁から）でも検索できます。</p>
       </div>
       <div className="project-switch-options" role="group" aria-label="プロジェクトの絞り込みと並び順">
         <button className="project-switch-filter" type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly((value) => !value)}>{favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入りのみ"}</button>
@@ -306,7 +307,7 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
           <div key={path} className="project-switch-worktree">
             <Link prefetch={false} href={matchedByFile ? statusHref : href} className="project-switch-worktree-main" data-project-switch-result="worktree" onClick={(event) => handleResultClick(event, project.main_path)} onKeyDown={handleResultKeyDown}>
               <span>
-                <strong>{branch === null ? "HEAD切り離し（ブランチなし）" : branch}</strong><span>{project.name}</span><code>{path}</code>
+                <strong>{branch === null ? `${DETACHED_HEAD_LABEL}（ブランチなし）` : branch}</strong><span>{project.name}</span><code>{path}</code>
                 {matchedHead !== null && <code title={matchedHead}>HEAD {matchedHead.slice(0, 7)}<span className="sr-only">（完全値 {matchedHead}）</span></code>}
                 {matchedEntries.slice(0, CHANGED_FILE_DISPLAY_LIMIT).map((entry) => <code key={entry.xy + entry.path}>{entry.xy} {entry.original_path !== null && `${entry.original_path} → `}{entry.path}</code>)}
                 {matchedEntries.length > CHANGED_FILE_DISPLAY_LIMIT && <span>他 {matchedEntries.length - CHANGED_FILE_DISPLAY_LIMIT} 件</span>}
@@ -317,11 +318,14 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
           </div>
         ))}
         {reportMatches.map(({ key, project, task, href }) => {
-          const branch = task.branch === "(detached)" ? "HEAD切り離し（ブランチなし）" : task.branch;
+          const branch = task.branch === "(detached)" ? `${DETACHED_HEAD_LABEL}（ブランチなし）` : task.branch;
+          const reportedAt = eventTime(task.occurred_at);
           const content = <span>
             <strong>{branch}</strong><span>{project.name} · {agentStateLabel(agentTaskState(task))}</span>
             {task.summary && <span>{task.summary}</span>}
             {task.decision?.question && <span>質問: {task.decision.question}</span>}
+            <small>報告先 <code>{task.worktree ?? "未取得"}</code></small>
+            <small>報告時刻 {reportedAt === null ? "未取得" : <time dateTime={task.occurred_at ?? undefined}>{new Date(reportedAt).toLocaleString("ja-JP")}</time>}</small>
           </span>;
           return href === null
             ? <div key={key} className="project-switch-report project-switch-report-unavailable" aria-disabled="true">{content}<small>報告先の作業パスまたはレーンを特定できません</small></div>

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   IGNORE_DIRECTORY_ROOT,
   IGNORE_PATH_LIMIT,
+  checkIgnoreCommand,
   checkIgnorePayload,
   deduplicateIgnoreCandidates,
   filterIgnoreEntriesByDirectory,
@@ -64,6 +65,13 @@ test("payload validates exact candidate rows and CSV protects formula prefixes",
     { path: "+danger", ignored: false, tracked: true, source: null, line: null, pattern: null, negation: true },
   ]);
   assert.equal(csv, '\uFEFF"path","ignored","tracked","source","line","pattern","negation"\r\n"\'=HYPERLINK(""x"")","true","false",".gitignore","1","*.log","false"\r\n"\'+danger","false","true","","","","true"\r\n');
+});
+
+test("reproduction command quotes the repository and submitted candidates as shell arguments", () => {
+  assert.equal(
+    checkIgnoreCommand("/repo's files", ["-flag", "name's file", ":(top)literal"]),
+    String.raw`git -C '/repo'\''s files' check-ignore -v --no-index --non-matching -- '-flag' 'name'\''s file' './:(top)literal'`,
+  );
 });
 
 test("status text distinguishes tracked rules and negative rules", () => {

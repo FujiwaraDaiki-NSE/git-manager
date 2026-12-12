@@ -131,6 +131,24 @@ test("a pending copy cannot report success for a changed selection", async () =>
   button(guide, `${copy}しました`);
 });
 
+test("the copy preview keeps hidden selections and shows the exact clipboard text", async () => {
+  const path = "/repos/git-manager";
+  const writes = [];
+  const guide = mountGuide(path, { getItem: () => null }, { writeText: async (text) => { writes.push(text); } });
+  for (const title of ["一時退避した変更", "変更の全体像"]) {
+    guide.find(({ type, props }) => type === "input" && props["aria-label"] === `${title}を選択`)
+      .onChange({ target: { checked: true } });
+  }
+  guide.find(({ type, props }) => type === "input" && props.type === "search")
+    .onChange({ target: { value: "stash" } });
+  assert.throws(() => guide.find(({ props }) => props["aria-label"] === "変更の全体像を選択"));
+  const preview = guide.find(({ type, props }) => type === "details" && props.className === "command-guide-selection-preview");
+  const text = preview.children[1].props.children.props.children;
+  assert.equal(text, `git -C '${path}' status --short --branch\ngit -C '${path}' stash list`);
+  await button(guide, "選択したコマンドをコピー").onClick();
+  assert.deepEqual(writes, [text]);
+});
+
 test("read and write failures have distinct guidance and reset only the guide favorites", () => {
   for (const issue of ["read", "write"]) {
     const values = new Map([[key, issue === "read" ? "invalid JSON" : '["status"]'], ["other", "saved"]]);

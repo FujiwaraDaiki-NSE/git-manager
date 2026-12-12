@@ -283,9 +283,11 @@ def _conflict_comparison_sync(
         return conflict_inspector.get_conflict_comparison(repo, file, from_stage, to_stage, from_hash, to_hash)
 
 
-def _containment_sync(host_path: str, repo: str, revision: str) -> dict[str, Any] | None:
+def _containment_sync(
+    host_path: str, repo: str, revision: str, ref_type: commit_containment.ContainmentRefType,
+) -> dict[str, Any] | None:
     with _repo_lock(host_path):
-        return commit_containment.get_containment(repo, revision)
+        return commit_containment.get_containment(repo, revision, ref_type)
 
 
 def _tree_sizes_sync(host_path: str, repo: str, revision: str) -> dict[str, Any] | None:
@@ -1772,10 +1774,12 @@ async def compare_repo_conflict(
 
 
 @app.get("/api/repo/containment")
-async def read_repo_containment(path: str, revision: str) -> dict[str, Any]:
+async def read_repo_containment(
+    path: str, revision: str, ref_type: commit_containment.ContainmentRefType,
+) -> dict[str, Any]:
     repo = _known_repo(path)
     try:
-        result = await asyncio.get_running_loop().run_in_executor(pool, _containment_sync, path, repo, revision)
+        result = await asyncio.get_running_loop().run_in_executor(pool, _containment_sync, path, repo, revision, ref_type)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     if result is None:

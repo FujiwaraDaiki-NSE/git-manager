@@ -32,6 +32,9 @@
 .command-guide-selection-count { margin-right: auto; color: var(--muted); font-size: 13px; }
 .command-guide-operation-status { width: 100%; min-height: 1.4em; color: var(--muted); font-size: 12px; }
 .command-guide-operation-status.is-error { color: var(--c-conflict, #b45309); }
+.command-guide-selection-preview { width: 100%; min-width: 0; }
+.command-guide-selection-preview > summary { cursor: pointer; font-size: 13px; }
+.command-guide-selection-preview pre { margin: 8px 0 0; padding: 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; }
 .command-guide-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 12px; }
 .command-guide-card { padding: 16px; background: var(--hover); border: 1px solid var(--rule); border-radius: 10px; min-width: 0; }
 .command-guide-card-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }

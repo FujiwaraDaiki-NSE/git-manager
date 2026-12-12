@@ -1,5 +1,7 @@
 /** Pure helpers for the bounded Git ignore inventory and rule diagnosis. */
 
+import { shellQuote } from "./status-file-tools.mjs";
+
 export const IGNORE_DIRECTORY_ALL = "/";
 export const IGNORE_DIRECTORY_ROOT = ".";
 export const IGNORE_PATH_LIMIT = 100;
@@ -96,6 +98,12 @@ export function checkIgnorePayload(path, paths) {
     throw new RangeError(`候補パスは1〜${IGNORE_PATH_LIMIT}件で指定してください`);
   }
   return { path, paths: paths.map(validateCandidatePath) };
+}
+
+export function checkIgnoreCommand(path, paths) {
+  const { path: repository, paths: candidates } = checkIgnorePayload(path, paths);
+  const argumentsText = candidates.map((candidate) => shellQuote(candidate.startsWith(":") ? "./" + candidate : candidate)).join(" ");
+  return `git -C ${shellQuote(repository)} check-ignore -v --no-index --non-matching -- ${argumentsText}`;
 }
 
 function csvCell(value) {

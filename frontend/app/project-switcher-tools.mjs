@@ -1,8 +1,10 @@
-import { FAVORITES_STORAGE_KEY, parseFavoriteIds } from "./home-overview.mjs";
-import { agentReportKey, agentStateLabel, agentStatePriority, agentTaskState, compareAgentEvents, projectLatestTime } from "./agent-overview.mjs";
+import { AGENT_SUMMARY_LABELS, FAVORITES_STORAGE_KEY, parseFavoriteIds } from "./home-overview.mjs";
+import { agentReportKey, agentStateLabel, agentStatePriority, agentTaskState, compareAgentEvents, isActiveAgentStatus, projectLatestTime } from "./agent-overview.mjs";
 import { agentReportLaneId, currentAgentTasks } from "./agent-timeline-tools.mjs";
 
 export { FAVORITES_STORAGE_KEY };
+
+export const DETACHED_HEAD_LABEL = "HEAD切り離し";
 
 /** Browser-local order of recently visited project main paths. */
 export const RECENT_PROJECT_PATHS_STORAGE_KEY = "gitdash.project-switcher.recent-paths";
@@ -80,6 +82,7 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
   const query = filters.query.trim().toLocaleLowerCase();
   if (!query) return [];
   const terms = query.split(/\s+/);
+  const detachedTerm = DETACHED_HEAD_LABEL.toLocaleLowerCase();
 
   /** @type {Map<string, import("./types").Repo[]>} */
   const matchesByProject = new Map();
@@ -105,7 +108,8 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
       const normalizedHead = head?.toLowerCase();
       const headTerms = terms.filter((term) => /^[0-9a-f]{4,64}$/.test(term) && normalizedHead?.startsWith(term));
       const fileTerms = terms.filter((term) => !projectName.includes(term) && !checkoutPath.includes(term)
-        && !branchName?.includes(term) && !headTerms.includes(term));
+        && !branchName?.includes(term) && !headTerms.includes(term)
+        && !(repo.detached === true && term === detachedTerm));
       const matchedEntries = repo.entries === undefined ? [] : repo.entries.filter(({ path, original_path }) => {
         const currentPath = path.toLocaleLowerCase();
         const originalPath = original_path?.toLocaleLowerCase();
@@ -151,8 +155,10 @@ export function findProjectSwitcherAgentReports(projects, repos, filters, homeQu
     const branchName = task.branch?.toLocaleLowerCase();
     const state = agentTaskState(task);
     const stateLabel = state === null ? null : agentStateLabel(state).toLocaleLowerCase();
+    const active = isActiveAgentStatus(state);
     const matchesText = (term) => summary?.includes(term) || question?.includes(term)
-      || state?.includes(term) || stateLabel?.includes(term);
+      || state?.includes(term) || stateLabel?.includes(term)
+      || (active && term === AGENT_SUMMARY_LABELS.active);
     if (!terms.some(matchesText) || !terms.every((term) =>
       matchesText(term) || projectName.includes(term) || branchName?.includes(term),
     )) return [];

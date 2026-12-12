@@ -389,7 +389,7 @@ def test_object_investigations_verify_snapshots_and_preserve_conflicts(investiga
     assert result.returncode == 1
     before = (git('status', '--porcelain=v2'), git('show-ref'), git('diff'), git('diff', '--cached'))
     ours, theirs = git('rev-parse', ':2:file.txt'), git('rev-parse', ':3:file.txt')
-    requests = [('conflicts', {'path': path}), ('conflict-stage', {'path': path, 'file': 'file.txt', 'stage': 2, 'expectedHash': ours}), ('conflict-comparison', {'path': path, 'file': 'file.txt', 'fromStage': 2, 'toStage': 3, 'fromHash': ours, 'toHash': theirs}), ('containment', {'path': path, 'revision': base}), ('tree-sizes', {'path': path, 'revision': target})]
+    requests = [('conflicts', {'path': path}), ('conflict-stage', {'path': path, 'file': 'file.txt', 'stage': 2, 'expectedHash': ours}), ('conflict-comparison', {'path': path, 'file': 'file.txt', 'fromStage': 2, 'toStage': 3, 'fromHash': ours, 'toHash': theirs}), ('containment', {'path': path, 'revision': base, 'ref_type': 'all'}), ('tree-sizes', {'path': path, 'revision': target})]
     for endpoint, params in requests:
         response = client.get('/api/repo/' + endpoint, params=params)
         assert response.status_code == 200, (endpoint, response.text)
@@ -417,5 +417,5 @@ def test_object_investigation_git_faults_remain_errors(investigation, monkeypatc
     client, path, base, _, _, _ = investigation
     for module, method in [(main.conflict_inspector, 'get_conflicts'), (main.conflict_inspector, 'get_conflict_stage'), (main.conflict_inspector, 'get_conflict_comparison'), (main.commit_containment, 'get_containment'), (main.tree_sizes, 'get_tree_sizes')]:
         monkeypatch.setattr(module, method, lambda *args: None)
-    for endpoint, params in [('conflicts', {'path': path}), ('conflict-stage', {'path': path, 'file': 'file.txt', 'stage': 2, 'expectedHash': base}), ('conflict-comparison', {'path': path, 'file': 'file.txt', 'fromStage': 2, 'toStage': 3, 'fromHash': base, 'toHash': base}), ('containment', {'path': path, 'revision': base}), ('tree-sizes', {'path': path, 'revision': base})]:
+    for endpoint, params in [('conflicts', {'path': path}), ('conflict-stage', {'path': path, 'file': 'file.txt', 'stage': 2, 'expectedHash': base}), ('conflict-comparison', {'path': path, 'file': 'file.txt', 'fromStage': 2, 'toStage': 3, 'fromHash': base, 'toHash': base}), ('containment', {'path': path, 'revision': base, 'ref_type': 'all'}), ('tree-sizes', {'path': path, 'revision': base})]:
         assert client.get('/api/repo/' + endpoint, params=params).status_code == 502

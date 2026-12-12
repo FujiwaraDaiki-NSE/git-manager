@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import CopyButton from "./copy-button";
 import {
   IGNORE_DIRECTORY_ALL,
   IGNORE_DIRECTORY_ROOT,
   IGNORE_PAGE_SIZES,
   IGNORE_PATH_LIMIT,
+  checkIgnoreCommand,
   checkIgnorePayload,
   deduplicateIgnoreCandidates,
   filterIgnoreEntriesByDirectory,
@@ -88,7 +90,8 @@ async function responseError(response: Response) {
   return "HTTP " + response.status;
 }
 
-function formatRule(entry: Pick<IgnoreEntry, "source" | "line">) {
+function formatRule(entry: Pick<IgnoreEntry, "source" | "line" | "pattern">) {
+  if (entry.source === null && entry.line === null && entry.pattern === null) return "該当ルールなし";
   if (entry.source === null || entry.line === null) return "ルール情報未取得";
   return entry.source + ":" + entry.line;
 }
@@ -438,6 +441,7 @@ export default function IgnoreInspector({ path }: { path: string }) {
           </div>
           <div className="ignore-inspector-outcomes" role="group" aria-label="候補の判定結果で絞り込み">{OUTCOME_LABELS.map((outcome) => <button type="button" key={outcome.value} aria-pressed={checkOutcome === outcome.value} disabled={outcome.value !== "all" && checkCounts[outcome.value] === 0} onClick={() => setCheckOutcome(outcome.value)}>{outcome.label} <strong>{checkCounts[outcome.value]}</strong></button>)}</div>
           <div className="ignore-inspector-summary"><span role="status">{visibleCheck.length} / {checkResult.results.length} 件</span><button type="button" className="subtle-button" disabled={visibleCheck.length === 0} onClick={() => downloadEntries(visibleCheck, "gitdash-ignore-diagnosis.csv", setCheckExportStatus)}>表示中の判定をCSV保存</button><button type="button" className="subtle-button" disabled={visibleCheck.length === 0} onClick={() => { void copyReport(visibleCheck, { repository: path, scope: "候補パスの判定", filters: ["判定: " + outcomeLabel(checkOutcome)], inventoryTruncated: null, inputCurrent: checkInputCurrent }, setCheckExportStatus); }}>判定レポートをコピー</button><span className="ignore-inspector-download" role="status" aria-live="polite">{checkExportStatus}</span></div>
+          {checkedPaths !== null && <CopyButton value={checkIgnoreCommand(path, checkedPaths)} label="無視ルールの一致だけを確認するコマンドをコピー" />}
           <EntryTable entries={visibleCheck} empty="条件に一致する候補パスはありません。" label="候補パスの判定結果" selection={null} />
         </>}
       </section>

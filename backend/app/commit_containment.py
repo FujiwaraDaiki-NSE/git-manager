@@ -18,7 +18,7 @@ import selectors
 import shlex
 import subprocess
 import time
-from typing import Any
+from typing import Any, Literal
 
 from app import config, gitinfo, repository_files
 
@@ -30,6 +30,9 @@ MAX_REFS = 1_000
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 MAX_REVISION_LENGTH = 512
 
+ContainmentRefType = Literal["all", "local", "remote", "tag"]
+_REF_NAMESPACES = {"local": "refs/heads", "remote": "refs/remotes", "tag": "refs/tags"}
+
 _HASH_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$", re.IGNORECASE)
 _REVISION_OPERATOR_RE = re.compile(r"(?:\.\.|~|\^|:|@\{)")
 _REF_DISALLOWED_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
@@ -40,10 +43,6 @@ _REF_DISALLOWED_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
 REF_FORMAT = (
     "%(refname)%00%(objectname)%00%(objecttype)%00"
     "%(*objectname)%00%(*objecttype)%00"
-)
-CONTAINMENT_COMMAND = (
-    "git for-each-ref --contains=<pinned-commit> --sort=refname "
-    f"{shlex.quote(f'--format={REF_FORMAT}')} refs/heads refs/remotes refs/tags"
 )
 
 
@@ -254,6 +253,8 @@ def _inventory(
     pinned_hash: str,
     refs: list[dict[str, str]],
     *,
+    ref_type: ContainmentRefType,
+    args: list[str],
     truncated: bool,
 ) -> dict[str, Any]:
     return {
@@ -264,11 +265,14 @@ def _inventory(
         "truncated": truncated,
         "record_limit": MAX_REFS,
         "byte_limit": MAX_OUTPUT_BYTES,
-        "command": CONTAINMENT_COMMAND.replace("<pinned-commit>", pinned_hash),
+        "ref_type": ref_type,
+        "command": shlex.join(["git", *args]),
     }
 
 
-def get_containment(repo: str, revision: str) -> dict[str, Any] | None:
+def get_containment(
+    repo: str, revision: str, ref_type: ContainmentRefType,
+) -> dict[str, Any] | None:
     """Return the refs containing *revision* as one bounded Git snapshot.
 
     ``None`` means the revision cannot be resolved or Git failed/malformed its
@@ -278,25 +282,23 @@ def get_containment(repo: str, revision: str) -> dict[str, Any] | None:
     """
 
     value = _validate_revision(revision)
+    if ref_type != "all" and ref_type not in _REF_NAMESPACES:
+        raise CommitContainmentInputError("参照の取得範囲が不正です")
+    namespaces = list(_REF_NAMESPACES.values()) if ref_type == "all" else [_REF_NAMESPACES[ref_type]]
     # Reuse the repository-files resolver so all read-only revision endpoints
     # pin a single complete commit hash using the same validation rules.
     pinned_hash = repository_files._resolve_revision(repo, value)
     if pinned_hash is None:
         return None
 
-    bounded = _read_limited(
-        repo,
-        [
-            "for-each-ref",
-            f"--contains={pinned_hash}",
-            "--sort=refname",
-            f"--format={REF_FORMAT}",
-            "refs/heads",
-            "refs/remotes",
-            "refs/tags",
-        ],
-        MAX_OUTPUT_BYTES,
-    )
+    args = [
+        "for-each-ref",
+        f"--contains={pinned_hash}",
+        "--sort=refname",
+        f"--format={REF_FORMAT}",
+        *namespaces,
+    ]
+    bounded = _read_limited(repo, args, MAX_OUTPUT_BYTES)
     if bounded is None:
         return None
     raw, output_truncated = bounded
@@ -308,13 +310,15 @@ def get_containment(repo: str, revision: str) -> dict[str, Any] | None:
         value,
         pinned_hash,
         records[:MAX_REFS],
+        ref_type=ref_type,
+        args=args,
         truncated=output_truncated or record_truncated,
     )
 
 
 __all__ = [
-    "CONTAINMENT_COMMAND",
     "CommitContainmentInputError",
+    "ContainmentRefType",
     "MAX_OUTPUT_BYTES",
     "MAX_REFS",
     "REF_FORMAT",

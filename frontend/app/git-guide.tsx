@@ -213,6 +213,10 @@ export default function GitGuide({ path }: { path: string | null }) {
         <button type="button" onClick={() => void copySelected()} disabled={!selectedItems.length || copyStatus === "working"}>{copyStatus === "success" ? "選択したコマンドをコピーしました" : "選択したコマンドをコピー"}</button>
         <button type="button" onClick={downloadSelected} disabled={!selectedItems.length || downloadStatus === "working"}>{downloadStatus === "success" ? "Markdownをダウンロードしました" : "選択したコマンドをMarkdownでダウンロード"}</button>
         <span className={`command-guide-operation-status${copyStatus === "error" || downloadStatus === "error" ? " is-error" : ""}`} role={copyStatus === "error" || downloadStatus === "error" ? "alert" : "status"} aria-live="polite">{copyStatus === "error" ? "コマンドをコピーできませんでした。" : downloadStatus === "error" ? "Markdownを保存できませんでした。" : ""}</span>
+        {selectedBatch && <details className="command-guide-selection-preview">
+          <summary>コピーするコマンドを確認</summary>
+          <pre><code>{selectedBatch}</code></pre>
+        </details>}
       </div>
       <div className="command-guide-grid">{visible.map((item) => {
         const command = guideCommand(path, guideCommandText(item, historyCounts));

@@ -23,7 +23,7 @@ function find(node, predicate) {
   return React.Children.toArray(node.props.children).map((child) => find(child, predicate)).find(Boolean);
 }
 
-function explorer(fetch) {
+function explorer(fetch, location = new URL("http://localhost/project")) {
   let frame;
   const hooks = {
     useState(initial) {
@@ -44,8 +44,8 @@ function explorer(fetch) {
     "./repo-stream": { useRepoStream: () => ({ repos: new Map(), reposLoading: false }) },
     "./stash-explorer-tools.mjs": stashTools,
   };
-  new Function("require", "exports", "fetch", outputText)(
-    (id) => modules[id] ?? (id.startsWith("./") ? { default: () => null } : require(id)), exports, fetch,
+  new Function("require", "exports", "fetch", "window", outputText)(
+    (id) => modules[id] ?? (id.startsWith("./") ? { default: () => null } : require(id)), exports, fetch, { location },
   );
   function mount(Component, props) {
     const state = [];
@@ -113,4 +113,66 @@ test("stage path comparison requests only files for both direct SHA intervals", 
   ]);
   assert.equal(view.get((node) => node.props.role === "status").props.children.join(""), "ステージ済み 0パス · 未ステージ 1パス");
   cleanup();
+});
+
+test("saved-path search replaces its selection with visible hashes and shows 422 beside the input", async () => {
+  const requests = [];
+  const message = "file に親ディレクトリ参照は指定できません";
+  const { exports, mount } = explorer(async (input, options) => {
+    if (input.startsWith("/api/repo/stashes?")) return Response.json({ stashes });
+    const request = JSON.parse(options.body);
+    requests.push(request);
+    return request.file === "../README.md"
+      ? Response.json({ detail: message }, { status: 422 })
+      : Response.json({ matches: [stashes[0].hash], missing: [], unavailable: [] });
+  });
+  const view = mount(exports.default, { path, projectWorktrees: [] });
+  view.get((node) => node.type === "button" && node.props.children === "一覧を更新").props.onClick();
+  await setImmediate();
+  view.get((node) => node.type === "input" && node.props.type === "search")
+    .props.onChange({ target: { value: stashes[0].hash } });
+  const search = view.get((node) => node.type.name === "StashSavedPathSearch");
+  const form = mount(search.type, search.props);
+  const hiddenStash = () => form.get((node) => node.type === "label" && node.props.children[1]?.props.children?.includes(stashes[1].selector)).props.children[0];
+  hiddenStash().props.onChange({ target: { checked: true } });
+  form.get((node) => node.type === "button" && node.props.className === "subtle-button").props.onClick();
+  assert.equal(hiddenStash().props.checked, false);
+
+  const input = () => form.get((node) => node.type === "input" && node.props.type === "text");
+  const submit = () => form.get((node) => node.type === "form").props.onSubmit({ preventDefault() {} });
+  input().props.onChange({ target: { value: "../README.md" } });
+  await submit();
+  const alert = form.get((node) => node.props.role === "alert");
+  assert.equal(alert.props.children, message);
+  assert.equal(alert.props.id, input().props["aria-describedby"]);
+  assert.equal(form.get((node) => node.props.className?.includes("stash-explorer-path-search-results")), undefined);
+
+  input().props.onChange({ target: { value: "README.md" } });
+  assert.equal(input().props["aria-invalid"], false);
+  await submit();
+  assert.equal(form.get((node) => node.props.role === "status").props.children.join(""), "一致 1件 · 不一致 0件");
+  assert.deepEqual(requests, ["../README.md", "README.md"].map((file) => ({ path, file, hashes: [stashes[0].hash] })));
+});
+
+test("a shared stash URL selects only the exact inventory hash", async () => {
+  for (const hash of [stashes[1].hash, stashes[1].hash.slice(0, 10), "f".repeat(40)]) {
+    const location = new URL(stashTools.stashShareUrl("http://localhost", path, hash));
+    assert.equal(location.searchParams.get("path"), path);
+    const { exports, mount } = explorer(async () => Response.json({ stashes }), location);
+    const view = mount(exports.default, { path, projectWorktrees: [] });
+    view.render();
+    view.effects[0]();
+    assert.equal(view.render().props.open, true);
+    view.get((node) => node.type === "button" && node.props.children === "一覧を更新").props.onClick();
+    await setImmediate();
+    view.render();
+    view.effects[1]();
+    if (hash === stashes[1].hash) {
+      assert.equal(view.get((node) => node.props.id === "stash-explorer-detail-title").props.children, stashes[1].subject);
+      assert.equal(view.get((node) => node.props.label === "選択したstashの共有URLをコピー").props.value, location.href);
+    } else {
+      assert.equal(view.get((node) => node.props.id === "stash-explorer-detail-title"), undefined);
+      assert.match(view.get((node) => node.props.role === "alert").props.children[0], /stashが一覧に見つかりません/);
+    }
+  }
 });

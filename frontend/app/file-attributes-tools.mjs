@@ -88,8 +88,13 @@ export function listFileAttributeExtensions(entries) {
 
 export function listFileAttributeEolValues(entries, field) {
   requireEntries(entries);
-  if (field !== "index_eol" && field !== "worktree_eol") throw new RangeError(`Unknown EOL field: ${field}`);
-  return [...new Set(entries.map((entry) => requireString(entry[field], field)))].sort();
+  if (field !== "index_eol" && field !== "worktree_eol" && field !== "attribute_eol") {
+    throw new RangeError(`Unknown EOL field: ${field}`);
+  }
+  const values = entries.flatMap((entry) => (
+    field === "attribute_eol" && entry[field] === null ? [] : [requireString(entry[field], field)]
+  ));
+  return [...new Set(values)].sort();
 }
 
 export function searchFileAttributeEntries(entries, query) {
@@ -139,7 +144,7 @@ export function filterFileAttributeEntriesByEol(entries, filter) {
   return entries.filter((entry) => fileAttributeEolMatches(entry, filter));
 }
 
-export function filterFileAttributeEntries(entries, { query, directory, eol, extension, indexEol, worktreeEol, selectedPaths, selectedOnly }) {
+export function filterFileAttributeEntries(entries, { query, directory, eol, extension, indexEol, worktreeEol, attributeEol, selectedPaths, selectedOnly }) {
   requireEntries(entries);
   requireString(query, "query");
   requireString(directory, "directory");
@@ -147,6 +152,7 @@ export function filterFileAttributeEntries(entries, { query, directory, eol, ext
   requireString(extension, "extension");
   requireString(indexEol, "indexEol");
   requireString(worktreeEol, "worktreeEol");
+  requireString(attributeEol, "attributeEol");
   requirePaths(selectedPaths);
   if (typeof selectedOnly !== "boolean") throw new TypeError("selectedOnly must be provided explicitly");
   const selected = new Set(selectedPaths);
@@ -156,6 +162,7 @@ export function filterFileAttributeEntries(entries, { query, directory, eol, ext
     (extension === FILE_ATTRIBUTES_EXTENSION_ALL || fileAttributesExtension(entry.path) === extension)
     && (indexEol === FILE_ATTRIBUTES_EOL_VALUE_ALL || entry.index_eol === indexEol)
     && (worktreeEol === FILE_ATTRIBUTES_EOL_VALUE_ALL || entry.worktree_eol === worktreeEol)
+    && (attributeEol === FILE_ATTRIBUTES_EOL_VALUE_ALL || entry.attribute_eol === attributeEol)
     && (!selectedOnly || selected.has(entry.path))
   ));
 }
@@ -249,6 +256,11 @@ export function fileAttributesEolQuery(path) {
 
 export const eolInventoryQuery = fileAttributesEolQuery;
 
+export function parseFileAttributePaths(value) {
+  const paths = requireString(value, "path input").split(/\r?\n/u).filter((path) => path.length > 0);
+  return [...new Set(paths)];
+}
+
 export function fileAttributesRequestBody(path, paths, mode) {
   requireString(path, "path");
   if (!Array.isArray(paths)) throw new TypeError("paths must be provided explicitly");
@@ -313,7 +325,7 @@ export function fileAttributesJson(entries, { repositoryPath, inventory, filters
   if (typeof inventory.truncated !== "boolean" || typeof inventory.limit !== "number" || typeof inventory.byte_limit !== "number") {
     throw new TypeError("inventory coverage must be provided explicitly");
   }
-  for (const field of ["query", "directory", "eol", "extension", "indexEol", "worktreeEol", "order"]) {
+  for (const field of ["query", "directory", "eol", "extension", "indexEol", "worktreeEol", "attributeEol", "order"]) {
     requireString(filters[field], `filters.${field}`);
   }
   if (typeof filters.selectedOnly !== "boolean") throw new TypeError("filters.selectedOnly must be provided explicitly");

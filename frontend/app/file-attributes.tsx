@@ -21,6 +21,7 @@ import {
   listFileAttributeDirectories,
   listFileAttributeExtensions,
   listFileAttributeEolValues,
+  parseFileAttributePaths,
   selectDisplayedFileAttributePaths,
   sortFileAttributeEntries,
 } from "./file-attributes-tools.mjs";
@@ -133,13 +134,15 @@ export default function FileAttributes({ path }: FileAttributesProps) {
   const [extension, setExtension] = useState(FILE_ATTRIBUTES_EXTENSION_ALL);
   const [indexEol, setIndexEol] = useState(FILE_ATTRIBUTES_EOL_VALUE_ALL);
   const [worktreeEol, setWorktreeEol] = useState(FILE_ATTRIBUTES_EOL_VALUE_ALL);
+  const [attributeEol, setAttributeEol] = useState(FILE_ATTRIBUTES_EOL_VALUE_ALL);
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [order, setOrder] = useState<"asc" | "desc">("asc");
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [directPathInput, setDirectPathInput] = useState("");
   const [attributeMode, setAttributeMode] = useState<AttributeMode>("worktree");
   const [attributeResult, setAttributeResult] = useState<AttributeResponse | null>(null);
   const [attributeState, setAttributeState] = useState<LoadState>("idle");
-  const [attributeError, setAttributeError] = useState<string | null>(null);
+  const [attributeError, setAttributeError] = useState<{ message: string; paths: string[] } | null>(null);
   const [compareLeft, setCompareLeft] = useState("");
   const [compareRight, setCompareRight] = useState("");
   const [downloadStatus, setDownloadStatus] = useState<{ format: "CSV" | "JSON"; state: "success" | "error" } | null>(null);
@@ -176,9 +179,11 @@ export default function FileAttributes({ path }: FileAttributesProps) {
     setExtension(FILE_ATTRIBUTES_EXTENSION_ALL);
     setIndexEol(FILE_ATTRIBUTES_EOL_VALUE_ALL);
     setWorktreeEol(FILE_ATTRIBUTES_EOL_VALUE_ALL);
+    setAttributeEol(FILE_ATTRIBUTES_EOL_VALUE_ALL);
     setSelectedOnly(false);
     setOrder("asc");
     setSelectedPaths([]);
+    setDirectPathInput("");
     setAttributeResult(null);
     setAttributeState("idle");
     setAttributeError(null);
@@ -197,7 +202,8 @@ export default function FileAttributes({ path }: FileAttributesProps) {
   const extensions = useMemo(() => listFileAttributeExtensions(entries), [entries]);
   const indexEolValues = useMemo(() => listFileAttributeEolValues(entries, "index_eol"), [entries]);
   const worktreeEolValues = useMemo(() => listFileAttributeEolValues(entries, "worktree_eol"), [entries]);
-  const filters = useMemo(() => ({ query, directory, eol: eolFilter, extension, indexEol, worktreeEol, selectedPaths, selectedOnly }), [directory, eolFilter, extension, indexEol, query, selectedOnly, selectedPaths, worktreeEol]);
+  const attributeEolValues = useMemo(() => listFileAttributeEolValues(entries, "attribute_eol"), [entries]);
+  const filters = useMemo(() => ({ query, directory, eol: eolFilter, extension, indexEol, worktreeEol, attributeEol, selectedPaths, selectedOnly }), [attributeEol, directory, eolFilter, extension, indexEol, query, selectedOnly, selectedPaths, worktreeEol]);
   const visible = useMemo(() => sortFileAttributeEntries(
     filterFileAttributeEntries(entries, filters),
     order,
@@ -210,6 +216,8 @@ export default function FileAttributes({ path }: FileAttributesProps) {
   ), [entries, filters]);
   const unselectedVisibleCount = visible.filter((entry) => !selectedPaths.includes(entry.path)).length;
   const displayedSelectionCount = Math.min(unselectedVisibleCount, FILE_ATTRIBUTES_MAX_ATTRIBUTE_PATHS - selectedPaths.length);
+  const directPaths = parseFileAttributePaths(directPathInput);
+  const directPathsOverLimit = directPaths.length > FILE_ATTRIBUTES_MAX_ATTRIBUTE_PATHS;
 
   useEffect(() => {
     setDownloadStatus(null);
@@ -242,18 +250,16 @@ export default function FileAttributes({ path }: FileAttributesProps) {
     setCompareRight((current) => paths.includes(current) ? current : "");
   }, [attributeResult, inspectedEntries]);
 
-  const inspectSelected = () => {
-    if (selectedPaths.length === 0) return;
+  const inspectPaths = (paths: string[]) => {
     attributeController.current?.abort();
     const controller = new AbortController();
-    const selectedSnapshot = [...selectedPaths];
     const modeSnapshot = attributeMode;
-    const requestKey = JSON.stringify([path, modeSnapshot, selectedSnapshot]);
+    const body = fileAttributesRequestBody(path, paths, modeSnapshot);
+    const requestKey = JSON.stringify([path, modeSnapshot, body.paths]);
     attributeController.current = controller;
     attributeRequestKey.current = requestKey;
     setAttributeState("loading");
     setAttributeError(null);
-    const body = fileAttributesRequestBody(path, selectedSnapshot, modeSnapshot);
     void fetch("/api/repo/attributes", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -270,10 +276,10 @@ export default function FileAttributes({ path }: FileAttributesProps) {
         if (!hasAttributeResponseShape(value)) throw new Error("Git属性調査の応答形式が不正です");
         if (
           value.mode !== modeSnapshot
-          || value.paths.length !== selectedSnapshot.length
-          || value.paths.some((item, index) => item !== selectedSnapshot[index])
+          || value.paths.length !== body.paths.length
+          || value.paths.some((item, index) => item !== body.paths[index])
         ) {
-          throw new Error("Git属性調査の対象が現在の選択と一致しません");
+          throw new Error("Git属性調査の応答が送信した対象と一致しません");
         }
         attributeController.current = null;
         setAttributeResult(value);
@@ -282,7 +288,7 @@ export default function FileAttributes({ path }: FileAttributesProps) {
       .catch((reason: unknown) => {
         if (controller.signal.aborted || attributeRequestKey.current !== requestKey) return;
         attributeController.current = null;
-        setAttributeError(reason instanceof Error ? reason.message : "unknown error");
+        setAttributeError({ message: reason instanceof Error ? reason.message : "unknown error", paths: body.paths });
         setAttributeState("error");
       });
   };
@@ -315,7 +321,7 @@ export default function FileAttributes({ path }: FileAttributesProps) {
         : fileAttributesJson(visible, {
           repositoryPath: path,
           inventory,
-          filters: { query, directory, eol: eolFilter, extension, indexEol, worktreeEol, selectedOnly, order },
+          filters: { query, directory, eol: eolFilter, extension, indexEol, worktreeEol, attributeEol, selectedOnly, order },
           selectedPaths,
           attributeResult,
         });
@@ -345,13 +351,31 @@ export default function FileAttributes({ path }: FileAttributesProps) {
   return (
     <details className="file-attributes" open>
       <summary>改行とGit属性を調べる</summary>
-      <section aria-busy={inventoryState === "loading"} aria-labelledby="file-attributes-title">
+      <section aria-labelledby="file-attributes-title">
         <div className="file-attributes-heading">
           <div>
             <h3 id="file-attributes-title">追跡ファイルの改行と属性</h3>
-            <p>Gitが報告した index / 作業ツリーの改行情報と、選択したパスの有効属性を表示します。</p>
+            <p>Gitが報告した index / 作業ツリーの改行情報と、指定したパスの有効属性を表示します。</p>
           </div>
           <button type="button" className="file-attributes-refresh" onClick={() => setReload((value) => value + 1)} disabled={inventoryState === "loading"}>再取得</button>
+        </div>
+        <div className="file-attributes-inspection" aria-labelledby="file-attributes-inspection-title" aria-busy={attributeState === "loading"}>
+          <div className="file-attributes-inspection-heading"><div><h4 id="file-attributes-inspection-title">ファイルの有効属性</h4><p>属性名が返らなかったパスは「未指定」と表示します。</p></div><div className="file-attributes-inspection-controls"><label><span>評価対象</span><select value={attributeMode} onChange={(event) => { invalidateAttributeRequest(); setAttributeMode(event.target.value as AttributeMode); }} aria-label="Git属性を評価する対象">{FILE_ATTRIBUTE_MODES.map((mode) => <option value={mode} key={mode}>{mode === "worktree" ? "作業ツリー" : "index（ステージ）"}</option>)}</select></label><button type="button" onClick={() => inspectPaths(selectedPaths)} disabled={selectedPaths.length === 0 || attributeState === "loading"}>{`選択した ${selectedPaths.length} 件を調べる`}</button></div></div>
+          <div className="file-attributes-inspection-controls file-attributes-direct-paths">
+            <label>
+              <span>パスを直接入力（リポジトリ相対）</span>
+              <textarea value={directPathInput} onChange={(event) => setDirectPathInput(event.target.value)} rows={2} aria-describedby="file-attributes-direct-note" aria-invalid={directPathsOverLimit} />
+            </label>
+            <button type="button" onClick={() => inspectPaths(directPaths)} disabled={directPaths.length === 0 || directPathsOverLimit || attributeState === "loading"}>入力したパスを調べる</button>
+          </div>
+          <p id="file-attributes-direct-note" className="file-attributes-direct-note" role="status">{directPathsOverLimit ? `入力が ${directPaths.length} 件あります。最大 ${FILE_ATTRIBUTES_MAX_ATTRIBUTE_PATHS} 件です。` : `1行に1パス、最大 ${FILE_ATTRIBUTES_MAX_ATTRIBUTE_PATHS} 件。パスの空白は保持します。`}</p>
+          {attributeError !== null && <div className="file-attributes-error" role="alert">Git属性を取得できませんでした。（{attributeError.message}）<button type="button" onClick={() => inspectPaths(attributeError.paths)}>同じパスで再取得</button>{attributeResult !== null && <span>以下は前回取得した属性です。</span>}</div>}
+          {attributeState === "loading" && <div className="file-attributes-status" role="status">{attributeMode === "worktree" ? "作業ツリー" : "index（ステージ）"}の属性を取得中…</div>}
+          {attributeResult && attributeState !== "loading" && <>
+            <div className="file-attributes-inspection-meta" role="status">{attributeResult.entries.length} 件 · {attributeResult.mode === "worktree" ? "作業ツリー" : "index（ステージ）"}{attributeResult.command && <code>{attributeResult.command}</code>}</div>
+            <div className="file-attributes-attribute-list">{attributeResult.entries.map((entry) => <div className="file-attributes-attribute-card" key={entry.path}><code>{entry.path}</code>{Object.keys(entry.attributes).length === 0 ? <span>--all に記録された属性はありません。</span> : <dl>{Object.entries(entry.attributes).sort(([left], [right]) => left.localeCompare(right)).map(([name, value]) => <div key={name}><dt>{name}</dt><dd><code>{value}</code></dd></div>)}</dl>}</div>)}</div>
+            {attributeResult.entries.length >= 2 && <div className="file-attributes-compare"><h5>2つのパスの属性を比較</h5><div className="file-attributes-compare-controls"><label><span>左</span><select value={compareLeft} onChange={(event) => setCompareLeft(event.target.value)}><option value="">選択してください</option>{attributeResult.entries.map((entry) => <option value={entry.path} key={`left-${entry.path}`}>{entry.path}</option>)}</select></label><label><span>右</span><select value={compareRight} onChange={(event) => setCompareRight(event.target.value)}><option value="">選択してください</option>{attributeResult.entries.map((entry) => <option value={entry.path} key={`right-${entry.path}`}>{entry.path}</option>)}</select></label></div>{compareResult && <div className="file-attributes-compare-result"><p>{compareResult.identical ? "--all が返した属性名と値は同じです。" : `差異 ${compareResult.differences.length} 件。未指定は --all に記録がなかった事実です。`}</p><table><thead><tr><th scope="col">属性</th><th scope="col">{compareResult.leftPath}</th><th scope="col">{compareResult.rightPath}</th></tr></thead><tbody>{compareResult.rows.map((row) => <tr key={row.name} className={row.same ? "is-same" : "is-different"}><th scope="row"><code>{row.name}</code></th><td>{attributeValueLabel(row.left, row.leftPresent)}</td><td>{attributeValueLabel(row.right, row.rightPresent)}</td></tr>)}</tbody></table></div>}</div>}
+          </>}
         </div>
         {inventoryState === "loading" && <div className="file-attributes-status" role="status">改行情報を取得中…</div>}
         {inventoryState === "error" && <div className="file-attributes-error" role="alert">改行情報を取得できませんでした。<button type="button" onClick={() => setReload((value) => value + 1)}>再取得</button>{inventoryError && <span className="sr-only">{inventoryError}</span>}</div>}
@@ -364,6 +388,7 @@ export default function FileAttributes({ path }: FileAttributesProps) {
               <label><span>改行の見方</span><select value={eolFilter} onChange={(event) => setEolFilter(event.target.value as EolFilter)} aria-label="改行情報のフィルター">{EOL_FILTERS.map((item) => <option key={item.key} value={item.key}>{item.label} ({filteredCounts[item.key] ?? 0})</option>)}</select></label>
               <label><span>index の改行（完全一致）</span><select value={indexEol} onChange={(event) => setIndexEol(event.target.value)} aria-label="index の改行で絞り込み"><option value={FILE_ATTRIBUTES_EOL_VALUE_ALL}>すべて</option>{indexEolValues.map((value) => <option value={value} key={value}>{value === "" ? "（空の値）" : eolLabel(value)}</option>)}</select></label>
               <label><span>作業ツリーの改行（完全一致）</span><select value={worktreeEol} onChange={(event) => setWorktreeEol(event.target.value)} aria-label="作業ツリーの改行で絞り込み"><option value={FILE_ATTRIBUTES_EOL_VALUE_ALL}>すべて</option>{worktreeEolValues.map((value) => <option value={value} key={value}>{value === "" ? "（空の値）" : eolLabel(value)}</option>)}</select></label>
+              <label><span>改行の属性指定</span><select value={attributeEol} onChange={(event) => setAttributeEol(event.target.value)}><option value={FILE_ATTRIBUTES_EOL_VALUE_ALL}>すべて</option>{attributeEolValues.map((value) => <option value={value} key={value}>規則が eol={value}</option>)}</select></label>
               <button type="button" className="file-attributes-order" onClick={() => setOrder((value) => value === "asc" ? "desc" : "asc")} aria-label={`パス順を${order === "asc" ? "降順" : "昇順"}に変更`}>パス順 {order === "asc" ? "↑" : "↓"}</button>
             </div>
             <div className="file-attributes-selection">
@@ -383,7 +408,7 @@ export default function FileAttributes({ path }: FileAttributesProps) {
               {copyStatus === "success" && <span>表示パスをJSONLでコピーしました。</span>}
               {copyStatus === "error" && <span role="alert">表示パスをコピーできませんでした。</span>}
             </div>
-            {inventory.truncated && <div className="file-attributes-note" role="status">Gitの一覧は {inventory.limit} 件までです。表示されていない追跡ファイルはこの調査に含まれません。</div>}
+            {inventory.truncated && <div className="file-attributes-note" role="status">改行一覧は {inventory.limit} 件までです。一覧にないパスの有効属性は直接入力で確認できます。</div>}
             <div className="file-attributes-table-wrap">
               <table className="file-attributes-table">
                 <thead><tr><th scope="col">調査</th><th scope="col">パス</th><th scope="col">index</th><th scope="col">作業ツリー</th><th scope="col">属性の eol</th><th scope="col">観測</th><th scope="col">ls-files の属性欄</th></tr></thead>
@@ -396,16 +421,6 @@ export default function FileAttributes({ path }: FileAttributesProps) {
                   {visible.length === 0 && <tr><td colSpan={7} className="file-attributes-empty">条件に一致する追跡ファイルはありません。</td></tr>}
                 </tbody>
               </table>
-            </div>
-            <div className="file-attributes-inspection" aria-labelledby="file-attributes-inspection-title">
-              <div className="file-attributes-inspection-heading"><div><h4 id="file-attributes-inspection-title">選択したファイルの有効属性</h4><p>属性名が返らなかったパスは「未指定」と表示します。値を他のパスやモードから補いません。</p></div><div className="file-attributes-inspection-controls"><label><span>評価対象</span><select value={attributeMode} onChange={(event) => { invalidateAttributeRequest(); setAttributeMode(event.target.value as AttributeMode); }} aria-label="Git属性を評価する対象">{FILE_ATTRIBUTE_MODES.map((mode) => <option value={mode} key={mode}>{mode === "worktree" ? "作業ツリー" : "index（ステージ）"}</option>)}</select></label><button type="button" onClick={inspectSelected} disabled={selectedPaths.length === 0 || attributeState === "loading"}>{attributeState === "loading" ? "属性を取得中…" : `選択した ${selectedPaths.length} 件を調べる`}</button></div></div>
-              {attributeState === "error" && <div className="file-attributes-error" role="alert">Git属性を取得できませんでした。<button type="button" onClick={inspectSelected} disabled={selectedPaths.length === 0}>再取得</button>{attributeError && <span className="sr-only">{attributeError}</span>}</div>}
-              {attributeState === "loading" && <div className="file-attributes-status" role="status">{attributeMode === "worktree" ? "作業ツリー" : "index（ステージ）"}の属性を取得中…</div>}
-              {attributeResult && attributeState !== "loading" && <>
-                <div className="file-attributes-inspection-meta" role="status">{attributeResult.entries.length} 件 · {attributeResult.mode === "worktree" ? "作業ツリー" : "index（ステージ）"}{attributeResult.command && <code>{attributeResult.command}</code>}</div>
-                <div className="file-attributes-attribute-list">{attributeResult.entries.map((entry) => <div className="file-attributes-attribute-card" key={entry.path}><code>{entry.path}</code>{Object.keys(entry.attributes).length === 0 ? <span>--all に記録された属性はありません。</span> : <dl>{Object.entries(entry.attributes).sort(([left], [right]) => left.localeCompare(right)).map(([name, value]) => <div key={name}><dt>{name}</dt><dd><code>{value}</code></dd></div>)}</dl>}</div>)}</div>
-                {attributeResult.entries.length >= 2 && <div className="file-attributes-compare"><h5>2つのパスの属性を比較</h5><div className="file-attributes-compare-controls"><label><span>左</span><select value={compareLeft} onChange={(event) => setCompareLeft(event.target.value)}><option value="">選択してください</option>{attributeResult.entries.map((entry) => <option value={entry.path} key={`left-${entry.path}`}>{entry.path}</option>)}</select></label><label><span>右</span><select value={compareRight} onChange={(event) => setCompareRight(event.target.value)}><option value="">選択してください</option>{attributeResult.entries.map((entry) => <option value={entry.path} key={`right-${entry.path}`}>{entry.path}</option>)}</select></label></div>{compareResult && <div className="file-attributes-compare-result"><p>{compareResult.identical ? "--all が返した属性名と値は同じです。" : `差異 ${compareResult.differences.length} 件。未指定は --all に記録がなかった事実です。`}</p><table><thead><tr><th scope="col">属性</th><th scope="col">{compareResult.leftPath}</th><th scope="col">{compareResult.rightPath}</th></tr></thead><tbody>{compareResult.rows.map((row) => <tr key={row.name} className={row.same ? "is-same" : "is-different"}><th scope="row"><code>{row.name}</code></th><td>{attributeValueLabel(row.left, row.leftPresent)}</td><td>{attributeValueLabel(row.right, row.rightPresent)}</td></tr>)}</tbody></table></div>}</div>}
-              </>}
             </div>
           </>
         )}

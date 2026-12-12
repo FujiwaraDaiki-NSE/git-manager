@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  bindContainmentCommand,
   buildContainmentCompareUrl,
   buildContainmentCsv,
   buildContainmentJson,
@@ -35,6 +36,7 @@ const snapshot = {
   truncated: true,
   record_limit: 1000,
   byte_limit: 4194304,
+  ref_type: "all",
 };
 
 test("containment comparison joins complete ref names even when the same ref has moved", () => {
@@ -98,8 +100,14 @@ test("revision validation accepts HEAD, refs, and complete hashes while rejectin
   for (const value of ["", "--help", "HEAD~1", "main..feature", "refs/heads/main:README", "refs/heads/../main", "refs/heads/main lock"]) {
     assert.equal(isValidContainmentRevision(value), false);
   }
-  assert.equal(containmentRequestQuery("/tmp/a repo", " HEAD "), "path=%2Ftmp%2Fa+repo&revision=HEAD");
-  assert.throws(() => containmentRequestQuery("/tmp/repo", ""), TypeError);
+  assert.equal(containmentRequestQuery("/tmp/a repo", " HEAD ", "tag"), "path=%2Ftmp%2Fa+repo&revision=HEAD&ref_type=tag");
+  assert.throws(() => containmentRequestQuery("/tmp/repo", "", "all"), TypeError);
+  assert.throws(() => containmentRequestQuery("/tmp/repo", "HEAD", "refs/tags"), RangeError);
+});
+
+test("copied commands quote the selected worktree and retain the pinned scope and format", () => {
+  const args = `for-each-ref --contains=${pinned} '--format=%(refname)%00' refs/tags`;
+  assert.equal(bindContainmentCommand("/tmp/O'Reilly repo", `git ${args}`), `git -C '/tmp/O'\\''Reilly repo' ${args}`);
 });
 
 test("name search and type selector operate only on the retrieved snapshot", () => {
@@ -206,13 +214,13 @@ test("visible ref navigation respects list order, endpoints, and excluded select
 });
 
 test("JSON export retains selected view conditions, full hashes, and original snapshot truncation", () => {
-  const view = { path: "/tmp/repo", query: "main", type: "remote", remote: "origin", tipOnly: true, order: "type", grouped: true };
+  const view = { path: "/tmp/repo", query: "main", type: "remote", remote: "origin", tipOnly: true, checkoutOnly: false, order: "type", grouped: true };
   const result = JSON.parse(buildContainmentJson([refs[1]], snapshot, view));
   assert.deepEqual(result, {
     schema_version: 1,
     path: "/tmp/repo",
     ...snapshot,
-    filters: { query: "main", type: "remote", remote: "origin", tip_only: true },
+    filters: { query: "main", type: "remote", remote: "origin", tip_only: true, checkout_only: false },
     order: "type",
     grouped: true,
     refs: [refs[1]],

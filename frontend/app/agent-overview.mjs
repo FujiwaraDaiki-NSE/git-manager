@@ -52,8 +52,12 @@ export function agentStateLabel(state) {
   return state ? AGENT_STATE_LABELS[state] || state : "agent報告なし";
 }
 
+export function isActiveAgentStatus(state) {
+  return activeStatuses.has(state);
+}
+
 export function agentStatePriority(state) {
-  if (activeStatuses.has(state)) return priority.get("active");
+  if (isActiveAgentStatus(state)) return priority.get("active");
   return state && priority.has(state) ? priority.get(state) : AGENT_STATE_PRIORITY.length;
 }
 
@@ -153,7 +157,7 @@ export function latestAgentTask(tasks) {
 }
 
 function counterBucket(state) {
-  if (activeStatuses.has(state)) return "active";
+  if (isActiveAgentStatus(state)) return "active";
   if (state === "active") return "active";
   if (state === "waiting_for_user" || state === "blocked" || state === "review_required" || state === "merge_ready" || state === "completed") return state;
   return null;

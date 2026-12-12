@@ -2,6 +2,11 @@ import { isContainmentHash } from "./commit-containment-tools.mjs";
 
 export const STASH_EXPLORER_ID = "stash-explorer";
 
+export function stashShareUrl(origin, path, hash) {
+  const params = new URLSearchParams({ path, tab: "info", range: "current", stash: hash });
+  return new URL(`/project?${params}#${STASH_EXPLORER_ID}`, origin).href;
+}
+
 /**
  * Pure helpers for the read-only stash explorer.
  *
@@ -359,6 +364,17 @@ export function stashComparison(base, target) {
     target: target.hash,
     baseLabel: `${base.hash.slice(0, 10)} → ${target.hash.slice(0, 10)}`,
     directLabel: "追跡済みの変更を比較",
+    supportsMergeBase: false,
+  };
+}
+
+export function stashUntrackedComparison(base, target) {
+  if (base.untracked_parent === null || target.untracked_parent === null) return null;
+  return {
+    base: base.untracked_parent,
+    target: target.untracked_parent,
+    baseLabel: `${base.untracked_parent.slice(0, 10)} → ${target.untracked_parent.slice(0, 10)}`,
+    directLabel: "未追跡ファイルの内容を比較",
     supportsMergeBase: false,
   };
 }

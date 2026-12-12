@@ -25,7 +25,7 @@ test('a linked worktree visit passes the main path returned by the project API t
   assert.equal(props.currentPath, '/main');
 });
 
-function loadSwitcher({ react, projects, projectsError, window }) {
+function loadSwitcher({ react, projects, projectsError, window, repos = new Map() }) {
   const source = readFileSync(new URL('../app/project-switcher.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions });
   const React = require('react');
@@ -39,7 +39,7 @@ function loadSwitcher({ react, projects, projectsError, window }) {
       if (name.endsWith('.css')) return {};
       if (name === 'react') return react;
       if (name === './repo-stream') return { useRepoStream: () => ({
-        repos: new Map(), projectSummaries: projects, projectsLoading: false, projectsError,
+        repos, projectSummaries: projects, projectsLoading: false, projectsError,
         refreshProjects() {}, subscribeProjectsLiveUpdates() {},
       }) };
       if (name === 'next/link') return { default: ({ prefetch, ...props }) => React.createElement('a', props) };
@@ -49,11 +49,11 @@ function loadSwitcher({ react, projects, projectsError, window }) {
   return exports.default;
 }
 
-function renderSwitcher({ open, query, projects, projectsError, currentPath = null, recentPaths = [] }) {
+function renderSwitcher({ open, query, projects, projectsError, repos, currentPath = null, recentPaths = [] }) {
   const React = require('react');
   const initialState = [open, query, new Set(), false, recentPaths];
   const Switcher = loadSwitcher({
-    projects, projectsError,
+    projects, projectsError, repos,
     react: { ...React, useState: (initial) => React.useState(initialState.length > 0 ? initialState.shift() : initial) },
   });
   return renderToStaticMarkup(React.createElement(Switcher, { currentPath, homeQuery: null }));
@@ -257,6 +257,8 @@ test("worktree search keeps same-name branches in their own projects and links t
     ["/a-task", { path: "/a-task", common_dir: "/a", branch: "feature/shared" }],
     ["/a-detached #1", { path: "/a-detached #1", common_dir: "/a", branch: "(detached)", detached: true }],
     ["/a-removed", { path: "/a-removed", common_dir: "/a", branch: "feature/shared", worktree_state: "prunable" }],
+    ["/a-detached-removed", { path: "/a-detached-removed", common_dir: "/a", detached: true, worktree_state: "prunable" }],
+    ["/a-detached-pending", { path: "/a-detached-pending", common_dir: "/a", detached: true, pending: true }],
   ]);
   const filters = { query: " FEATURE/SHARED ", favoritesOnly: false, recentOnly: false, favoriteIds: new Set(["/a"]), recentPaths: ["/b"] };
   const search = (options) => findProjectSwitcherWorktrees(projects, repos, { ...filters, ...options }, "git=dirty");
@@ -278,6 +280,8 @@ test("worktree search keeps same-name branches in their own projects and links t
   assert.deepEqual(search({ query: " " }), []);
   const [detached] = search({ query: "detached #1" });
   assert.equal(detached.branch, null);
+  assert.deepEqual(search({ query: "Alpha HEAD切り離し" }), [detached]);
+  assert.equal(detached.matchedByFile, false);
   assert.equal(new URL(detached.href, "http://localhost").searchParams.get("lane"), "worktree:/a-detached #1");
   assert.equal(new URL(detached.statusHref, "http://localhost").searchParams.get("gitPath"), "/a-detached #1");
 });
@@ -339,6 +343,10 @@ test("report search matches canonical states and their Japanese names", () => {
   const id = "/home/solution2024/git-manager";
   const agent_tasks = [
     { status: "implementing", branch: "main", occurred_at: "2026-10-26T23:06:15.742149+00:00" },
+    { status: "investigating", branch: "investigate" },
+    { status: "testing", branch: "test" },
+    { status: "reviewing", branch: "review" },
+    { status: "review_required", branch: "review-requested" },
     { status: "merge_ready", branch: "codex/agent-timeline", occurred_at: "2026-10-19T06:48:37.844625+00:00" },
   ].map((task) => ({ ...task, kind: "status", project_id: id }));
   const search = (query) => findProjectSwitcherAgentReports([{ id, name: "git-manager", main_path: id, agent_tasks }], new Map(), {
@@ -346,8 +354,22 @@ test("report search matches canonical states and their Japanese names", () => {
   }, null).map(({ href }) => new URL(href, "http://localhost").searchParams.get("lane"));
 
   assert.deepEqual(search("git-manager 実装中"), ["branch:main"]);
+  assert.deepEqual(search("git-manager 実行中"), ["branch:main", "branch:investigate", "branch:test", "branch:review"]);
   assert.deepEqual(search("git-manager マージ準備完了"), ["branch:codex/agent-timeline"]);
   assert.deepEqual(search("git-manager IMPLEMENTING"), ["branch:main"]);
+});
+
+test("report rows display the report's own worktree and occurrence time after a checkout change", () => {
+  const id = "/design_db/.git";
+  const path = "/worktrees/design_db/reported";
+  const occurredAt = "2026-12-12T01:02:03Z";
+  const task = { project_id: id, kind: "status", status: "waiting_for_user", branch: "reported", worktree: path, occurred_at: occurredAt };
+  const projects = [{ id, name: "design_db", main_path: "/design_db", agent_tasks: [task] }];
+  const repos = new Map([[path, { path, common_dir: id, branch: "current", detached: false }]]);
+  const markup = renderSwitcher({ open: true, query: "design_db 入力待ち", projects, projectsError: null, repos });
+  assert.ok(markup.includes('lane=branch%3Areported"'));
+  assert.ok(markup.includes(`報告先 <code>${path}</code>`));
+  assert.ok(markup.includes(`報告時刻 <time dateTime="${occurredAt}">${new Date(occurredAt).toLocaleString("ja-JP")}</time>`));
 });
 
 test("report search matches summaries and questions, preserving the reported branch after a checkout change", () => {

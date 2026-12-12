@@ -1,6 +1,7 @@
 import type { ProjectWorktree } from "./types";
 
 export const STASH_EXPLORER_ID: "stash-explorer";
+export function stashShareUrl(origin: string, path: string, hash: string): string;
 
 export type StashSummary = {
   hash: string;
@@ -54,6 +55,15 @@ export function adjacentStashes(stashes: StashSummary[], selectedHash: string | 
 };
 export function stashInvestigationMarkdown(detail: StashDetail, path: string): string;
 export function stashHeadWorktrees(headParent: string | null, projectWorktrees: ProjectWorktree[]): ProjectWorktree[] | null;
+type StashComparison = {
+  base: string;
+  target: string;
+  baseLabel: string;
+  directLabel: string;
+  supportsMergeBase: false;
+};
+export function stashComparison(base: StashSummary, target: StashSummary): StashComparison | null;
+export function stashUntrackedComparison(base: StashSummary, target: StashSummary): StashComparison | null;
 export function stashPathComparison(base: StashDetail, target: StashDetail): {
   common: string[];
   baseOnly: string[];

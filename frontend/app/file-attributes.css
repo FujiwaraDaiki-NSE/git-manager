@@ -95,6 +95,7 @@
 .file-attributes-controls input,
 .file-attributes-controls select,
 .file-attributes-inspection-controls select,
+.file-attributes-inspection-controls textarea,
 .file-attributes-compare-controls select {
   min-width: 0;
   border: 1px solid var(--rule);
@@ -278,6 +279,24 @@
 
 .file-attributes-inspection-controls button {
   min-height: 32px;
+}
+
+.file-attributes-direct-paths {
+  margin-top: 10px;
+}
+
+.file-attributes-direct-paths label {
+  flex: 1 1 260px;
+}
+
+.file-attributes-direct-paths textarea {
+  resize: vertical;
+}
+
+.file-attributes-direct-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-aux);
 }
 
 .file-attributes-attribute-list {

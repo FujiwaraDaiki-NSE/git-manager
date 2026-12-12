@@ -53,7 +53,12 @@
   min-width: 0;
 }
 
+.commit-containment-run .commit-containment-scope {
+  flex: 0 1 250px;
+}
+
 .commit-containment-run input,
+.commit-containment-run select,
 .commit-containment-tools input,
 .commit-containment-tools select {
   min-width: 0;
@@ -108,6 +113,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--muted);
+}
+
+.commit-containment-navigation button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .commit-containment-export-preview {
@@ -330,6 +340,7 @@
   }
 
   .commit-containment-run > *,
+  .commit-containment-run .commit-containment-scope,
   .commit-containment-tools > * {
     flex: 1 1 100%;
     min-width: 0;

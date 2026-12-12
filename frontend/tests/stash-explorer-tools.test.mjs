@@ -18,6 +18,7 @@ import {
   stashPartLabel,
   stashPathComparison,
   stashStagePaths,
+  stashUntrackedComparison,
   stashWorktreeOverlap,
 } from "../app/stash-explorer-tools.mjs";
 
@@ -238,6 +239,20 @@ test("stash comparison requires the same HEAD and preserves full hashes in eithe
   assert.equal(stashComparison(target, base).target, base.hash);
   assert.equal(stashComparison(base, { ...target, head_parent: "d".repeat(40) }), null);
   assert.equal(stashComparison(base, base), null);
+});
+
+test("untracked comparisons use both third-parent hashes even when HEADs differ", () => {
+  const base = { ...stashes[0], head_parent: "c".repeat(40), untracked_parent: "e".repeat(40) };
+  const target = { ...stashes[1], head_parent: "d".repeat(40), untracked_parent: "f".repeat(40) };
+  assert.deepEqual(stashUntrackedComparison(base, target), {
+    base: base.untracked_parent,
+    target: target.untracked_parent,
+    baseLabel: "eeeeeeeeee → ffffffffff",
+    directLabel: "未追跡ファイルの内容を比較",
+    supportsMergeBase: false,
+  });
+  assert.equal(stashUntrackedComparison(base, { ...target, untracked_parent: null }), null);
+  assert.equal(stashUntrackedComparison({ ...base, untracked_parent: null }, target), null);
 });
 
 test("stash HEAD matching includes all existing worktrees at the full hash", () => {
