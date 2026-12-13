@@ -274,7 +274,7 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
       <div className="project-switch-heading"><div><span className="eyebrow">QUICK SWITCH</span><h2 id="project-switch-title">プロジェクトを切り替え</h2></div><button className="icon-close" type="button" aria-label="プロジェクトの切り替えを閉じる" onClick={closeSwitcher}>×</button></div>
       <div className="project-switch-search">
         <label><span className="sr-only">プロジェクト・ブランチ・作業ディレクトリ・変更ファイル・agent報告を検索</span><input ref={input} type="search" placeholder="プロジェクト名・ブランチ名・変更ファイル・agent報告など" aria-describedby={searchHintId} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKeyDown} /></label>
-        <p className="project-switch-local-note" id={searchHintId}>作業パス・リモート・取得済みの変更パスも検索できます。agent報告は「実行中」や個別の状態名・要約・質問の語とプロジェクト名・ブランチ名を組み合わせて検索できます。作業ディレクトリは「{DETACHED_HEAD_LABEL}」やHEADのSHA（先頭4桁から）でも検索できます。</p>
+        <p className="project-switch-local-note" id={searchHintId}>作業パス・リモート・取得済みの変更パスも検索できます。agent報告は「実行中」や個別の状態名・要約・質問の語を、プロジェクト名・ブランチ名・報告先の絶対パスと組み合わせて検索できます。空白を含む絶対パスは半角の二重引用符で囲みます。作業ディレクトリは「{DETACHED_HEAD_LABEL}」やHEADのSHA（先頭4桁から）でも検索できます。</p>
       </div>
       <div className="project-switch-options" role="group" aria-label="プロジェクトの絞り込みと並び順">
         <button className="project-switch-filter" type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly((value) => !value)}>{favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入りのみ"}</button>

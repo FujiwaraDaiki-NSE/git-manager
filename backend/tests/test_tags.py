@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app import tags
+from app import detail, tags
 
 
 def git(repo: Path, *args: str) -> str:
@@ -25,7 +25,7 @@ def make_repo(tmp_path: Path) -> Path:
     git(repo, "config", "user.email", "tag@example.invalid")
     (repo / "tracked.txt").write_text("base\n", encoding="utf-8")
     git(repo, "add", ".")
-    git(repo, "commit", "-qm", "base")
+    git(repo, "commit", "-qm", "base", "--date=2025-01-01T12:00:00+09:00")
     return repo
 
 
@@ -82,6 +82,7 @@ def test_inventory_captures_direct_hash_peeled_target_type_and_creator(tmp_path:
     assert by_name["nested/tag"]["peeled_hash"] == head
     assert by_name["nested/tag"]["peeled_type"] == "commit"
     assert by_name["tree-target"]["peeled_type"] == "tree"
+    assert all("target_commit" not in item for item in by_name.values())
 
 
 def test_detail_requires_exact_name_and_reads_annotation_without_mutation(tmp_path: Path):
@@ -103,6 +104,11 @@ def test_detail_requires_exact_name_and_reads_annotation_without_mutation(tmp_pa
     assert tree is not None
     assert tree["peeled_type"] == "tree"
     assert tree["annotation"]["object_type"] == "tree"
+    commit = detail.get_commit(str(repo), head)
+    assert commit is not None
+    expected = {key: commit[key] for key in ("hash", "subject", "author", "author_date", "date")}
+    assert annotated["target_commit"] == lightweight["target_commit"] == expected
+    assert tree["target_commit"] is None
     assert git(repo, "show-ref") == before
 
     with pytest.raises(tags.TagNotFound):

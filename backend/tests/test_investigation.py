@@ -107,6 +107,56 @@ def test_message_search_returns_multiline_body_and_empty_body(repo):
     assert [(c['subject'], c['body']) for c in all_messages['commits']] == [('Subject', body + '\n'), ('base', '')]
 
 
+def test_fixed_message_search_applies_to_body_and_author_on_each_page(repo):
+    git(repo, 'commit', '--allow-empty', '--author=Investigator [bot] <test@example.com>',
+        '-m', 'First match', '-m', 'Body [codex]')
+    literal_author = git(repo, 'rev-parse', 'HEAD')
+    for i in range(50):
+        git(repo, 'commit', '--allow-empty', '-m', f'Subject [codex] {i}')
+    git(repo, 'commit', '--allow-empty', '-m', 'Regex match only')
+
+    regex = investigation.search(str(repo), 'HEAD', '[codex]', '', '', '', '', 0, 'message')
+    first = investigation.search(str(repo), 'HEAD', '[codex]', '', '', '', '', 0, 'message-fixed')
+    second = investigation.search(str(repo), 'HEAD', '[codex]', '', '', '', '', 50, 'message-fixed', first['fixed_shas'])
+    author = investigation.search(str(repo), 'HEAD', '', '[bot]', '', '', '', 0, 'message-fixed')
+
+    assert regex['commits'][0]['subject'] == 'Regex match only'
+    assert len(first['commits']) == 50 and first['has_more']
+    assert not second['has_more']
+    assert [(c['hash'], c['body']) for c in second['commits']] == [(literal_author, 'Body [codex]\n')]
+    assert [c['hash'] for c in author['commits']] == [literal_author]
+    for page in (first, second, author):
+        command = shlex.split(page['command'])
+        assert '--fixed-strings' in command
+        assert len(git(repo, *command[1:]).splitlines()) == len(page['commits'])
+
+
+def test_pickaxe_matching_paths_respect_mode_pathspec_and_selected_commit(repo):
+    (repo / 'frontend').mkdir()
+    first = repo / 'frontend' / 'first.txt'
+    second = repo / 'frontend' / 'second\nline.txt'
+    outside = repo / 'outside.txt'
+    for path in (first, second, outside):
+        path.write_text('flag [1]\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'add flags')
+    first.write_text('rewritten flag [1]\n')
+    for path in (second, outside, repo / 'shared.txt'):
+        path.write_text('other\n')
+    git(repo, 'commit', '-am', 'rewrite and remove flags')
+    selected = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'commit', '--allow-empty', '-m', 'other commit')
+
+    pattern = r'flag \[1\]$'
+    assert investigation.search_matching_paths(str(repo), selected, 'content', 'flag [1]', 'frontend') == {
+        'paths': ['frontend/second\nline.txt'],
+    }
+    assert investigation.search_matching_paths(str(repo), selected, 'diff-regex', pattern, 'frontend') == {
+        'paths': ['frontend/first.txt', 'frontend/second\nline.txt'],
+    }
+    assert investigation.search_matching_paths(str(repo), 'HEAD', 'diff-regex', pattern, '') == {'paths': []}
+
+
 def test_search_returns_committer_date_used_for_period(repo, monkeypatch):
     author_date = '2026-11-01T12:00:00+09:00'
     committer_date = '2026-11-20T12:00:00+09:00'
@@ -167,6 +217,7 @@ def test_recovery_marks_both_unreachable_tips(repo):
 
     commits = investigation.recovery(str(repo))['commits']
     assert {c['hash']: c['is_tip'] for c in commits} == {ancestor: False, left: True, right: True}
+    assert {c['hash']: c['parents'] for c in commits} == {ancestor: [], left: [ancestor], right: [ancestor]}
 
 
 def test_cherry_patch_equivalence(repo):
@@ -233,6 +284,14 @@ def test_routes_require_explicit_inputs_and_reject_unknown_repo(repo):
             response = client.get('/api/repo/commit-search', params={**params, 'fixed_shas': json.dumps([sha])})
             assert response.status_code == 200
             assert response.json()['fixed_shas'] == [sha]
+            fixed = {**params, 'mode': 'message-fixed', 'grep': 'base'}
+            assert client.get('/api/repo/commit-search', params=fixed).status_code == 200
+            assert client.post('/api/repo/commit-search', json={**fixed, 'fixed_shas': [sha]}).status_code == 200
+            endpoint = '/api/repo/commit-search-matching-paths'
+            match = dict(path=str(repo), hash=sha, mode='content', grep='base', file='')
+            assert client.get(endpoint, params=match).json() == {'paths': ['shared.txt']}
+            assert client.get(endpoint, params={**match, 'mode': 'message'}).status_code == 422
+            assert client.get(endpoint, params={**match, 'grep': ''}).status_code == 422
 
 
 

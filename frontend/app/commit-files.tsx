@@ -221,6 +221,7 @@ export default function CommitFiles({ files, downloadName, renderFileSource, fil
         <div>
           <h4 id={titleId}>変更ファイルの一覧</h4>
           <p>絞り込みに一致する全ページのファイルを保存・コピーできます。</p>
+          {selectedFileDiffContext && <p>差分コマンドは第1親と比較します。親がないコミットでは追加内容を表示します。</p>}
         </div>
         <button
           className="commit-files-export"

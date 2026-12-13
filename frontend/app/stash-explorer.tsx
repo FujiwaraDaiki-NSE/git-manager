@@ -30,12 +30,14 @@ const {
   stashInvestigationMarkdown,
   stashPartLabel,
   stashPathComparison,
+  stashSavedFileDiffCommand,
   stashShareUrl,
   stashStagePaths,
   stashUntrackedComparison,
   stashWorktreeOverlap,
   sortStashes,
 } = stashTools as typeof stashTools & {
+  stashSavedFileDiffCommand(path: string, base: StashDetail, target: StashDetail, file: string): string | null;
   stashWorktreeOverlap(stash: StashDetail, worktree: Repo, reposLoading: boolean): {
     matches: { path: string; statuses: string[] }[];
     hasUnexpandedPaths: boolean;
@@ -65,6 +67,7 @@ type StashDetail = StashSummary & {
 };
 
 type StashOrder = "git" | "newest" | "oldest" | "subject";
+type StashKind = "tracked" | "untracked";
 
 function exactDate(value: string) {
   const date = new Date(value);
@@ -106,13 +109,23 @@ async function fetchComparedFiles(path: string, base: string, target: string, si
   return result.files;
 }
 
-function StashPathList({ label, paths }: { label: string; paths: string[] }) {
+function StashPathList({ label, paths, commandForPath }: {
+  label: string;
+  paths: string[];
+  commandForPath?: (file: string) => string | null;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <details className="stash-explorer-paths" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{label} · {paths.length}件</summary>
       {open && (paths.length > 0 ? (
-        <ul>{paths.map((file) => <li key={file}><code>{file}</code></li>)}</ul>
+        <ul>{paths.map((file) => {
+          const command = commandForPath?.(file);
+          return <li key={file}>
+            <code>{file}</code>
+            {command && <CopyButton value={command} label="保存内容の比較コマンドをコピー" />}
+          </li>;
+        })}</ul>
       ) : <p className="stash-explorer-state">該当するパスはありません。</p>)}
     </details>
   );
@@ -188,7 +201,11 @@ function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, results
 }) {
   const [file, setFile] = useState("");
   const [selected, setSelected] = useState(new Set<string>());
-  const [result, setResult] = useState<{ matches: StashSummary[]; missing: number; unavailable: StashSummary[] } | null>(null);
+  const [result, setResult] = useState<{
+    matches: (StashSummary & { kind: StashKind })[];
+    missing: number;
+    unavailable: StashSummary[];
+  } | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -225,10 +242,22 @@ function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, results
         return;
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const checks: { matches: string[]; missing: string[]; unavailable: string[] } = await response.json();
+      const checks: {
+        tracked_matches: string[];
+        untracked_matches: string[];
+        missing: string[];
+        unavailable: string[];
+      } = await response.json();
       if (controller.signal.aborted) return;
+      const kinds = new Map<string, StashKind>([
+        ...checks.tracked_matches.map((hash) => [hash, "tracked"] as const),
+        ...checks.untracked_matches.map((hash) => [hash, "untracked"] as const),
+      ]);
       setResult({
-        matches: candidates.filter(({ hash }) => checks.matches.includes(hash)),
+        matches: candidates.flatMap((stash) => {
+          const kind = kinds.get(stash.hash);
+          return kind === undefined ? [] : [{ ...stash, kind }];
+        }),
         missing: checks.missing.length,
         unavailable: candidates.filter(({ hash }) => checks.unavailable.includes(hash)),
       });
@@ -284,11 +313,12 @@ function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, results
         <div ref={resultsRef} className="stash-explorer-path-search-results stash-explorer-paths">
           <p className="stash-explorer-state" role="status">一致 {result.matches.length}件 · 不一致 {result.missing}件</p>
           {result.matches.length > 0 && (
-            <ul>{result.matches.map(({ hash, selector, subject }) => (
+            <ul>{result.matches.map(({ hash, selector, subject, kind }) => (
               <li key={hash}>
                 <button className="stash-explorer-select" type="button" disabled={!stashes.some((stash) => stash.hash === hash)} onClick={(event) => onSelect(hash, event.currentTarget)}>
                   <strong><code>{shortHash(hash)}</code> · {subject}</strong>
                   <span>{selector}の詳細を開く</span>
+                  <span>{kind === "tracked" ? "追跡ファイルの変更" : "退避した未追跡ファイル"}</span>
                 </button>
               </li>
             ))}</ul>
@@ -352,7 +382,7 @@ function StashComparisonResult({ path, baseHash, targetHash }: { path: string; b
           退避元が異なります（比較元 <code title={base.head_parent}>{shortHash(base.head_parent)}</code> · 比較先 <code title={target.head_parent}>{shortHash(target.head_parent)}</code>）。
           作業ツリー側の追跡済み変更と未追跡ファイルを対象に、保存パスの完全一致を表示します。インデックスだけに保存された変更は含みません。
         </p>
-        <StashPathList label="共通のパス" paths={common} />
+        <StashPathList label="共通のパス" paths={common} commandForPath={(file) => stashSavedFileDiffCommand(path, base, target, file)} />
         <StashPathList label="比較元のみにあるパス" paths={baseOnly} />
         <StashPathList label="比較先のみにあるパス" paths={targetOnly} />
       </div>
@@ -366,7 +396,11 @@ function StashComparisonResult({ path, baseHash, targetHash }: { path: string; b
   );
 }
 
-function StashHeadWorktrees({ headParent, worktrees }: { headParent: string; worktrees: ProjectWorktree[] }) {
+function StashHeadWorktrees({ headParent, worktrees, onSelect }: {
+  headParent: string;
+  worktrees: ProjectWorktree[];
+  onSelect: (path: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const matches = stashHeadWorktrees(headParent, worktrees);
   return (
@@ -384,6 +418,7 @@ function StashHeadWorktrees({ headParent, worktrees }: { headParent: string; wor
                   <li key={worktree.path}>
                     <code>{worktree.path}</code>
                     {worktree.detached ? " · detached HEAD" : worktree.branch !== null && <> · <code>{worktree.branch}</code></>}
+                    {" "}<button className="subtle-button" type="button" onClick={() => onSelect(worktree.path)}>適用先に指定</button>
                   </li>
                 ))}</ul>
               )}
@@ -438,17 +473,28 @@ function StashPartView({
   part,
   kind,
   sourceRevision,
+  trackedParents,
 }: {
   hash: string;
   path: string;
   part: StashPart;
-  kind: "tracked" | "untracked";
+  kind: StashKind;
   sourceRevision: string | null;
+  trackedParents: { head: string; index: string } | null;
 }) {
   const command = stashCommand(path, part.command);
   const fileKind = kind === "tracked" ? "追跡ファイル" : "未追跡ファイル";
   const [sourcePath, setSourcePath] = useState<string | null>(null);
+  const [sourceVersion, setSourceVersion] = useState<"head" | "index" | "saved">("saved");
   const sourceFile = part.files.find((file) => file.path === sourcePath);
+  const trackedVersions = trackedParents === null ? null : {
+    head: { label: "退避元", revision: trackedParents.head },
+    index: { label: "ステージ時点", revision: trackedParents.index },
+    saved: { label: "退避後", revision: sourceRevision },
+  };
+  const source = trackedVersions === null
+    ? { label: `退避した${fileKind}`, revision: sourceRevision }
+    : trackedVersions[sourceVersion];
   return (
     <section className="stash-explorer-part" aria-labelledby={`stash-${kind}-title`}>
       <div className="stash-explorer-part-heading">
@@ -472,8 +518,19 @@ function StashPartView({
                       {part.files.map((file) => <option key={file.path} value={file.path}>{file.path}</option>)}
                     </select>
                   </label>
+                  {sourceFile && trackedVersions !== null && (
+                    <label>
+                      <span>原文の版</span>
+                      <select value={sourceVersion} onChange={(event) => setSourceVersion(event.target.value as typeof sourceVersion)}>
+                        {Object.entries(trackedVersions).map(([version, { label }]) => <option key={version} value={version}>{label}</option>)}
+                      </select>
+                    </label>
+                  )}
                 </div>
-                {sourceFile && <RepositoryFileSource key={sourceFile.path} label={`退避した${fileKind}`} path={path} revision={sourceRevision} file={sourceFile.path} />}
+                {sourceFile && source.revision !== null && <RepositoryFileSource
+                  key={JSON.stringify([sourceFile.path, source.revision])}
+                  label={source.label} path={path} revision={source.revision} file={sourceFile.path}
+                />}
               </div>
             ) : <p className="stash-explorer-note">未追跡ファイルの保存元は未取得です。</p>
           )}
@@ -851,7 +908,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
             )}
             {detail && (
               <>
-                <StashHeadWorktrees key={`${detail.hash}:head-worktrees`} headParent={detail.head_parent} worktrees={projectWorktrees} />
+                <StashHeadWorktrees key={`${detail.hash}:head-worktrees`} headParent={detail.head_parent} worktrees={projectWorktrees} onSelect={setWorktreePath} />
                 <section className="stash-explorer-part" aria-labelledby="stash-containment-title">
                   <div className="stash-explorer-part-heading">
                     <h4 id="stash-containment-title">退避元を含むブランチ</h4>
@@ -934,7 +991,8 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                     <CopyButton value={detailCommand} label="stash確認コマンドをコピー" />
                   </div>
                 )}
-                <StashPartView key={`${detail.hash}:tracked`} hash={detail.hash} path={path} part={detail.tracked} kind="tracked" sourceRevision={detail.hash} />
+                <StashPartView key={`${detail.hash}:tracked`} hash={detail.hash} path={path} part={detail.tracked} kind="tracked" sourceRevision={detail.hash}
+                  trackedParents={{ head: detail.head_parent, index: detail.index_parent }} />
                 <StashStagePathComparison key={`${detail.hash}:stage-paths`} path={path} detail={detail} />
                 {detail.head_parent && detail.index_parent && <CommitCompare key={`${detail.hash}:staged`} path={path} laneComparison={{
                   base: detail.head_parent,
@@ -950,7 +1008,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                   directLabel: "index → 作業ツリー（未ステージ）",
                   supportsMergeBase: false,
                 }} />}
-                <StashPartView key={`${detail.hash}:untracked`} hash={detail.hash} path={path} part={detail.untracked} kind="untracked" sourceRevision={detail.untracked_parent} />
+                <StashPartView key={`${detail.hash}:untracked`} hash={detail.hash} path={path} part={detail.untracked} kind="untracked" sourceRevision={detail.untracked_parent} trackedParents={null} />
               </>
             )}
           </section>

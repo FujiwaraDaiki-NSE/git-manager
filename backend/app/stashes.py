@@ -130,7 +130,9 @@ def search_saved_path(repo: str, hashes: list[str], file: str) -> dict[str, list
     if entries is None:
         return None
     by_hash = {entry["hash"]: entry for entry in entries}
-    result: dict[str, list[str]] = {"matches": [], "missing": [], "unavailable": []}
+    result: dict[str, list[str]] = {
+        "matches": [], "tracked_matches": [], "untracked_matches": [], "missing": [], "unavailable": [],
+    }
     for fullhash in dict.fromkeys(value.lower() for value in hashes):
         entry = by_hash.get(fullhash)
         if entry is None or entry["head_parent"] is None:
@@ -144,6 +146,7 @@ def search_saved_path(repo: str, hashes: list[str], file: str) -> dict[str, list
             result["unavailable"].append(fullhash)
         elif file in tracked.split("\0"):
             result["matches"].append(fullhash)
+            result["tracked_matches"].append(fullhash)
         elif entry["untracked_parent"] is None:
             result["missing"].append(fullhash)
         else:
@@ -153,8 +156,11 @@ def search_saved_path(repo: str, hashes: list[str], file: str) -> dict[str, list
             ])
             if untracked is None:
                 result["unavailable"].append(fullhash)
+            elif file in untracked.split("\0"):
+                result["matches"].append(fullhash)
+                result["untracked_matches"].append(fullhash)
             else:
-                result["matches" if file in untracked.split("\0") else "missing"].append(fullhash)
+                result["missing"].append(fullhash)
     return result
 
 

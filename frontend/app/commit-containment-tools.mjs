@@ -174,9 +174,9 @@ export function containmentRefDisplayName(ref) {
 /** @param {string} type */
 export function containmentTypeLabel(type) {
   if (type === "all") return "すべて";
-  if (type === "local") return "local";
-  if (type === "remote") return "remote";
-  if (type === "tag") return "tag";
+  if (type === "local") return "ローカルブランチ";
+  if (type === "remote") return "リモート追跡ブランチ";
+  if (type === "tag") return "タグ";
   throw new RangeError(`Unknown containment type: ${String(type)}`);
 }
 
@@ -337,7 +337,7 @@ export function buildContainmentRefMarkdown(path, item, snapshot) {
     "## 選択した参照",
     "",
     `- 参照: ${markdownCode(item.ref)}`,
-    `- 種類: ${containmentTypeLabel(item.type)}`,
+    `- 種類：${containmentTypeLabel(item.type)}`,
     `- ref object: ${markdownCode(item.object_hash)}`,
     `- 固定先コミット: ${markdownCode(item.peeled_commit)}`,
     "",
@@ -381,23 +381,24 @@ export const containmentCsv = buildContainmentCsv;
 
 /**
  * Create a compare URL that fills the existing compare form without running
- * it.  The investigated commit is base and the immutable ref tip is target.
+ * it. Both inputs are immutable commit hashes.
  * @param {string} href
- * @param {string} pinnedHash
+ * @param {string} baseHash
  * @param {string} targetHash
  */
-export function buildContainmentCompareUrl(href, pinnedHash, targetHash) {
+export function buildContainmentCompareUrl(href, baseHash, targetHash) {
   if (typeof href !== "string" || href.length === 0) throw new TypeError("href is required");
-  if (!isContainmentHash(pinnedHash) || !isContainmentHash(targetHash)) {
+  if (!isContainmentHash(baseHash) || !isContainmentHash(targetHash)) {
     throw new TypeError("compare hashes must be complete commit hashes");
   }
   const compareHref = buildInvestigationShareUrl(href, "compare", {
-    base: pinnedHash,
+    base: baseHash,
     target: targetHash,
     mode: "direct",
   });
   const url = new URL(compareHref, "http://localhost");
   url.searchParams.set("tab", "info");
+  url.hash = "commit-compare";
   return compareHref.startsWith("/") ? `${url.pathname}${url.search}${url.hash}` : url.href;
 }
 

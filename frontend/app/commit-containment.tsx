@@ -218,6 +218,9 @@ function ContainmentComparison({ path, first, second, checkouts }: {
           </span>
         ))}
       </div>
+      {typeof window !== "undefined" && <div>
+        <a className="table-action" href={buildContainmentCompareUrl(window.location.href, first.pinned_hash, second.pinned_hash)}>AからBのファイル差分</a>
+      </div>}
       <ComparisonGroup label="両方を含む" rows={groups.both} checkouts={checkouts} />
       <ComparisonGroup label="A だけを含む" rows={groups.firstOnly} checkouts={checkouts} />
       <ComparisonGroup label="B だけを含む" rows={groups.secondOnly} checkouts={checkouts} />

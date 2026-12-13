@@ -79,7 +79,7 @@ export function timelineWorktreeLocation(path, projectId, reportedBranch, repos)
  * @param {ReadonlyMap<string, import("./types").Repo> | null} repos
  */
 function reportedWorktree({ project_id, worktree }, repos) {
-  if (!project_id || !worktree) return null;
+  if (!project_id || !worktree?.startsWith("/")) return null;
   const repo = repos?.get(worktree);
   return repo?.common_dir === project_id && repo.path === worktree ? repo : null;
 }
@@ -181,6 +181,22 @@ export function applyBufferedAgentEvents(projects, events) {
 // Freshness affects presentation only, never the explicit status.
 export const AGENT_REPORT_RECENT_MS = 24 * 60 * 60 * 1000;
 export const AGENT_DECISION_STATUSES = ["waiting_for_user", "review_required", "merge_ready", "blocked"];
+
+/**
+ * @template {{task: import("./types").AgentTask}} Row
+ * @param {Row[]} rows
+ * @param {"all" | "registered" | "missing"} filter
+ * @param {ReadonlyMap<string, import("./types").Repo> | null} repos
+ */
+export function filterTimelineDecisionWorktrees(rows, filter, repos) {
+  if (filter === "all") return rows;
+  return rows.filter(({ task }) => {
+    if (!AGENT_DECISION_STATUSES.includes(agentTaskState(task))) return true;
+    if (repos === null) return false;
+    return (reportedWorktree(task, repos) !== null) === (filter === "registered");
+  });
+}
+
 export function agentReportFreshness(occurredAt, now) {
   const time = typeof occurredAt === "string" ? Date.parse(occurredAt) : NaN;
   return !Number.isFinite(time) ? "unknown"

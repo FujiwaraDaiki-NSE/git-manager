@@ -15,7 +15,7 @@ import {
 import { workspaceSnapshot } from "../app/workspace-snapshot.mjs";
 
 test("guide search combines purpose/command and category", () => {
-  assert.deepEqual(gitGuide.filter((item) => guideMatches(item, "WORKTREE", "ブランチ")).map((item) => item.id), ["worktrees"]);
+  assert.deepEqual(gitGuide.filter((item) => guideMatches(item, "WORKTREE", "ブランチ")).map((item) => item.id), ["worktrees", "worktree-shared-directory"]);
   assert.equal(gitGuide.filter((item) => guideMatches(item, "worktree", "変更")).length, 0);
   assert.equal(gitGuide.filter((item) => guideMatches(item, "競合", "変更"))[0].id, "conflict");
 });
@@ -37,6 +37,15 @@ test("the branch guide finds both upstream counts and builds the repo-scoped com
 test("repo paths are shell-quoted without expanding metacharacters", () => {
   assert.equal(guideCommand("/tmp/a'b $(secret)", "status"), "git -C '/tmp/a'\\''b $(secret)' status");
   assert.equal(guideCommand(null, "status"), "git status");
+});
+test("the shared directory guide names both output lines in the Markdown export", () => {
+  const item = gitGuide.find((item) => item.id === "worktree-shared-directory");
+  const path = "/repos/git-manager.worktree/codex/agent-timeline";
+  const command = `git -C '${path}' rev-parse --show-toplevel --path-format=absolute --git-common-dir`;
+  assert.deepEqual(guideCommands(path, [item], GUIDE_DEFAULT_HISTORY_COUNTS), [command]);
+  const markdown = guideMarkdown([item], path, GUIDE_DEFAULT_HISTORY_COUNTS);
+  assert.match(markdown, /1行目は作業場所、2行目は共有Git管理ディレクトリ/);
+  assert.ok(markdown.includes(command));
 });
 test("history counts are explicit, bounded, and reflected in all guide output", () => {
   const history = gitGuide.find((item) => item.id === "history");

@@ -24,6 +24,7 @@ import {
   agentReportFreshness,
   createTimelineProjectLabel,
   currentAgentTasks,
+  filterTimelineDecisionWorktrees,
   hasNoCurrentReports,
   mergeAgentEvents,
   timelineDecisionCopy,
@@ -637,6 +638,7 @@ export default function AgentTimelineSidebar({
   };
   const [query, setQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
+  const [decisionWorktreeFilter, setDecisionWorktreeFilter] = useState<Parameters<typeof filterTimelineDecisionWorktrees>[1]>("all");
   const [requestedHistory, setRequestedHistory] = useState<ScopedHistory | null>(null);
   const scopedHistory = requestedHistory !== null
     && ("asOf" in requestedHistory.target || "readWorktree" in requestedHistory.target || "worktrees" in requestedHistory.target)
@@ -790,8 +792,10 @@ export default function AgentTimelineSidebar({
   }), [query, projectFilter, scoped, scopedProjectId, historyLocation, historySession, statusFilter, kindFilter, lifecycleAction, startDate, endDate, historySort]);
 
   const filteredCurrentRows = useMemo(
-    () => scoped && scopedProjectId === null ? [] : filterTimelineCurrentRows(currentRows, filterOptions),
-    [currentRows, filterOptions, scoped, scopedProjectId],
+    () => scoped && scopedProjectId === null ? [] : filterTimelineDecisionWorktrees(
+      filterTimelineCurrentRows(currentRows, filterOptions), decisionWorktreeFilter, reposLoading ? null : repos,
+    ),
+    [currentRows, filterOptions, scoped, scopedProjectId, decisionWorktreeFilter, reposLoading, repos],
   );
   const acknowledgedRows = useMemo(() => filteredCurrentRows.filter(({ task }) =>
     AGENT_DECISION_STATUSES.includes(agentTaskState(task)) && isAcknowledged(task, acknowledgements)), [filteredCurrentRows, acknowledgements]);
@@ -871,6 +875,7 @@ export default function AgentTimelineSidebar({
   const history = historyInSequenceOrder
     ? sortTimelineBySequence(filteredHistory, TIMELINE_SORT_OLDEST) : filteredHistory;
   const currentLoading = displaySnapshot.projectsLoading && projects.length === 0;
+  const decisionWorktreePending = reposLoading && decisionWorktreeFilter !== "all";
   const currentEmptyMessage = scoped && scopedProjectId === null
     ? null
     : hasNoCurrentReports(projects, filterOptions.projectId)
@@ -897,7 +902,7 @@ export default function AgentTimelineSidebar({
     openHistory({ projectId: asOfProjectId, worktrees: [firstWorktree, secondWorktree], through });
   };
 
-  const hasFilters = Boolean(scoped || query.trim() || projectFilter || historyTarget || historySession || onlyStatusChanges || onlyDecisionChanges || onlyWorkResumptions || statusFilter !== TIMELINE_STATUS_ALL || kindFilter !== TIMELINE_KIND_ALL || startDate || endDate || historySort !== TIMELINE_SORT_NEWEST);
+  const hasFilters = Boolean(scoped || query.trim() || projectFilter || decisionWorktreeFilter !== "all" || historyTarget || historySession || onlyStatusChanges || onlyDecisionChanges || onlyWorkResumptions || statusFilter !== TIMELINE_STATUS_ALL || kindFilter !== TIMELINE_KIND_ALL || startDate || endDate || historySort !== TIMELINE_SORT_NEWEST);
   const [filtersOpen, setFiltersOpen] = useState(hasFilters);
   useEffect(() => {
     if (hasFilters) setFiltersOpen(true);
@@ -919,6 +924,7 @@ export default function AgentTimelineSidebar({
     if (scoped) toggleProjectScope();
     setQuery("");
     setProjectFilter("");
+    setDecisionWorktreeFilter("all");
     setRequestedHistory(null);
     setHistoryDateTime("");
     setHistoryProjectId("");
@@ -964,6 +970,11 @@ export default function AgentTimelineSidebar({
             <label className="agent-timeline-filter-search"><span>検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="プロジェクト・要約・履歴のセッションIDなど" aria-label="プロジェクト、ブランチ、要約、worktree、判断依頼の質問・選択肢、履歴のセッションIDを検索" /></label>
             <label><span>プロジェクト</span><select disabled={scoped} value={scoped ? (scopedProjectId === null ? "" : scopedProjectId) : projectFilter} onChange={(event) => setProjectFilter(event.target.value)} aria-label="プロジェクトを完全一致で絞り込み"><option value="">{scoped ? "現在のプロジェクト情報は未取得です" : "すべてのプロジェクト"}</option>{projectOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
             <label><span>明示状態</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="明示されたagent状態で絞り込み"><option value={TIMELINE_STATUS_ALL}>すべての状態</option>{TIMELINE_STATUS_VALUES.map((status) => <option key={status} value={status}>{statusLabels[status] || status}</option>)}<option value={TIMELINE_STATUS_UNKNOWN}>明示状態なし</option></select></label>
+            <label><span>判断待ちの報告先</span><select aria-label="判断待ちの報告先" disabled={reposLoading} value={decisionWorktreeFilter} onChange={(event) => setDecisionWorktreeFilter(event.target.value as typeof decisionWorktreeFilter)}>
+              <option value="all">{reposLoading ? "現在の台帳を取得中…" : "すべての報告先"}</option>
+              <option value="registered">台帳にある</option>
+              <option value="missing">台帳にない</option>
+            </select></label>
             <label><span>履歴種別</span><select value={kindFilter} onChange={(event) => {
               const kind = event.target.value as "all" | "status" | "lifecycle";
               setKindFilter(kind);
@@ -985,7 +996,8 @@ export default function AgentTimelineSidebar({
           <div className="agent-timeline-section-heading"><h3 id="agent-timeline-current-title" tabIndex={-1}>現在の注意・状態</h3><span>{filteredCurrentRows.length}件</span></div>
           <p className="agent-timeline-caption">最新の明示状態を表示。直近は24時間未満です。確認済みはこのブラウザでの閲覧記録で、報告の状態は変えません。タイトル・ホーム集計・上部の件数は確認済みを含みます。</p>
           {currentLoading && <p className="agent-timeline-empty" role="status">現在の状態を取得中…</p>}
-          {!currentLoading && !displaySnapshot.projectsError && filteredCurrentRows.length === 0 && currentEmptyMessage !== null && <p className="agent-timeline-empty" role="status">{currentEmptyMessage}</p>}
+          {decisionWorktreePending && <p className="agent-timeline-empty" role="status">現在の台帳を取得中です。報告先の判定を保留しています。</p>}
+          {!currentLoading && !decisionWorktreePending && !displaySnapshot.projectsError && filteredCurrentRows.length === 0 && currentEmptyMessage !== null && <p className="agent-timeline-empty" role="status">{currentEmptyMessage}</p>}
           {filteredCurrentRows.length > 0 && <>
             <div className="agent-timeline-current-group">
               <h4>未確認の判断待ち · {decisionCount}件<span className="agent-timeline-decision-counts">{AGENT_DECISION_STATUSES.map((status) => `${statusLabels[status]} ${currentGroups.decisionCounts[status]}件`).join(" · ")}</span></h4>

@@ -6,7 +6,8 @@ from app import investigation, compare
 from pydantic import BaseModel, Field
 
 
-CommitSearchMode = Literal["message", "content", "diff-regex"]
+PickaxeMode = Literal["content", "diff-regex"]
+CommitSearchMode = Literal["message", "message-fixed", PickaxeMode]
 
 
 class CommitSearchPage(BaseModel):
@@ -67,6 +68,10 @@ def create_router(known_repo, repo_lock, pool):
     async def search_page(body: CommitSearchPage):
         return await execute(body.path, investigation.search, body.scope, body.grep, body.author,
                              body.since_at, body.until_at, body.file, body.offset, body.mode, body.fixed_shas)
+
+    @router.get("/commit-search-matching-paths")
+    async def matching_paths(path: str, hash: str, mode: PickaxeMode, file: str, grep: str = Query(..., min_length=1)):
+        return await execute(path, investigation.search_matching_paths, hash, mode, grep, file)
 
     @router.get("/recovery-candidates")
     async def recovery(path: str):

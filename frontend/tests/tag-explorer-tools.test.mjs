@@ -29,6 +29,14 @@ test("prefix search matches the start of the tag name and requires an explicit m
   assert.deepEqual(searchTags(tags, "v"), []);
 });
 
+test("tag ref and target SHA searches match only the requested field", () => {
+  assert.deepEqual(searchTags(tags, " TAG-HA ", "tag-ref-sha"), [tags[0]]);
+  assert.deepEqual(searchTags(tags, "TAG-HA", "target-sha"), []);
+  assert.deepEqual(searchTags(tags, "COMMIT-2", "target-sha"), [tags[0]]);
+  assert.deepEqual(searchTags(tags, "COMMIT-2", "tag-ref-sha"), []);
+  assert.deepEqual(searchTags(tags, "COMMIT-1", "tag-ref-sha"), [tags[1]]);
+});
+
 test("type filter keeps lightweight and annotated facts explicit", () => {
   assert.deepEqual(filterTags(tags, "lightweight").map((tag) => tag.name), ["v1.0"]);
   assert.deepEqual(filterTags(tags, "annotated").map((tag) => tag.name), ["v2.0", "odd"]);

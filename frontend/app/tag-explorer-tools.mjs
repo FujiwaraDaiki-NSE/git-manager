@@ -19,16 +19,20 @@ function knownTag(tag) {
   return tag !== null && typeof tag === "object";
 }
 
-export const TAG_MATCH_MODES = ["exact", "prefix", "contains", "target-sha"];
+export const TAG_MATCH_MODES = ["exact", "prefix", "contains", "target-sha", "tag-ref-sha"];
 
-/** Search tag names or the peeled target SHA. */
+/** Search tag names, the peeled target SHA, or the direct tag ref SHA. */
 export function searchTags(tags, query, matchMode) {
   if (typeof query !== "string" || !TAG_MATCH_MODES.includes(matchMode)) return [];
   const needle = query.trim();
   if (needle === "") return tags.filter(knownTag);
-  if (matchMode === "target-sha") {
+  if (matchMode === "target-sha" || matchMode === "tag-ref-sha") {
     const sha = needle.toLowerCase();
-    return tags.filter((tag) => typeof tag?.peeled_hash === "string" && tag.peeled_hash.toLowerCase().startsWith(sha));
+    const field = matchMode === "target-sha" ? "peeled_hash" : "hash";
+    return tags.filter((tag) => {
+      const hash = tag?.[field];
+      return typeof hash === "string" && hash.toLowerCase().startsWith(sha);
+    });
   }
   return tags.filter((tag) => {
     if (typeof tag?.name !== "string") return false;

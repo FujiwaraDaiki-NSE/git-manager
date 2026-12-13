@@ -1,4 +1,5 @@
 import { isContainmentHash } from "./commit-containment-tools.mjs";
+import { shellQuote } from "./status-file-tools.mjs";
 
 export const STASH_EXPLORER_ID = "stash-explorer";
 
@@ -294,6 +295,27 @@ function stashSavedPaths(stash) {
 /** Partition the exact saved paths, regardless of how they were tracked. */
 export function stashPathComparison(base, target) {
   return partitionPaths(stashSavedPaths(base), stashSavedPaths(target));
+}
+
+function stashSavedRevision(stash, file) {
+  // A tracked deletion can share its path with a saved untracked replacement.
+  if (stash.untracked.files.some(({ path }) => path === file)) {
+    return stash.untracked_parent === null ? null : `${stash.hash}^3`;
+  }
+  return stash.tracked.files.some(({ path }) => path === file) ? stash.hash : null;
+}
+
+export function stashSavedFileDiffCommand(path, base, target, file) {
+  // A lossy decoded path would quote a different literal pathspec.
+  if (file.includes("\uFFFD")) return null;
+  const baseRevision = stashSavedRevision(base, file);
+  const targetRevision = stashSavedRevision(target, file);
+  if (baseRevision === null || targetRevision === null) return null;
+
+  // A saved file on one side can be replaced by a directory in the other tree.
+  const pathspec = shellQuote(`:(top,literal)${file}`);
+  const excludeChildren = shellQuote(`:(top,literal,exclude)${file}/`);
+  return `git -C ${shellQuote(path)} diff --no-ext-diff --no-textconv --no-renames ${shellQuote(baseRevision)} ${shellQuote(targetRevision)} -- ${pathspec} ${excludeChildren}`;
 }
 
 function partitionPaths(basePaths, targetPaths) {

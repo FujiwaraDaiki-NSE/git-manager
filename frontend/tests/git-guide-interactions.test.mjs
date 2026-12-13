@@ -13,10 +13,14 @@ const source = readFileSync(new URL("../app/git-guide.tsx", import.meta.url), "u
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });
+const linkedPath = "/repos/git-manager.worktree/codex/agent-timeline";
+const CopyButton = () => null;
 
 function mountGuide(path, localStorage, clipboard) {
   const hooks = [];
   const effects = [];
+  const downloads = [];
+  const worktrees = [{ path, branch: "main" }, { path: linkedPath, branch: "codex/agent-timeline" }];
   let index = 0;
   let storageListener;
   const react = {
@@ -43,21 +47,28 @@ function mountGuide(path, localStorage, clipboard) {
     require(name) {
       if (name === "react") return react;
       if (name === "./git-guide-data.mjs") return guideData;
-      if (name === "./copy-button") return { default: () => null };
+      if (name === "./copy-button") return { default: CopyButton };
       if (name === "./git-guide.css") return {};
       return require(name);
     },
-    window: { localStorage, addEventListener: (_, listener) => { storageListener = listener; } },
+    window: { localStorage, addEventListener: (_, listener) => { storageListener = listener; }, setTimeout },
     navigator: { clipboard },
+    Blob,
+    URL,
+    document: {
+      body: { appendChild() {} },
+      createElement: () => ({ click() { downloads.push(fetch(this.href).then((response) => response.text())); }, remove() {} }),
+    },
   });
   function render() {
     index = 0;
-    const tree = exports.default({ path });
+    const tree = exports.default({ path, worktrees });
     effects.splice(0).forEach((effect) => effect());
     return tree;
   }
   render();
   return {
+    downloads,
     find(predicate) {
       function search(node) {
         if (Array.isArray(node)) return node.map(search).find(Boolean);
@@ -108,6 +119,28 @@ test("checkboxes are named by their command purpose and select the corresponding
   }
   button(guide, "選択したコマンドをコピー").onClick();
   assert.deepEqual(writes, [`git -C '${path}' diff --cached --`]);
+});
+
+test("changing the worktree updates the displayed command and every output", async () => {
+  const path = "/repos/git-manager";
+  const writes = [];
+  const guide = mountGuide(path, { getItem: () => null }, { writeText: async (text) => { writes.push(text); } });
+  const selector = guide.find(({ type, props }) => type === "select" && props.value === path);
+  assert.equal(guide.find(({ type, props }) => type === "option" && props.value === linkedPath).children, "codex/agent-timeline");
+  const singleCopy = () => guide.find(({ type, props }) => type === CopyButton && props.label === "変更の全体像のコマンドをコピー");
+  assert.equal(singleCopy().value, `git -C '${path}' status --short --branch`);
+  guide.find(({ type, props }) => type === "input" && props["aria-label"] === "変更の全体像を選択")
+    .onChange({ target: { checked: true } });
+
+  selector.onChange({ target: { value: linkedPath } });
+  const command = `git -C '${linkedPath}' status --short --branch`;
+  guide.find(({ type, props }) => type === "code" && props.children === command);
+  assert.equal(singleCopy().value, command);
+  await button(guide, "選択したコマンドをコピー").onClick();
+  assert.deepEqual(writes, [command]);
+  button(guide, "選択したコマンドをMarkdownでダウンロード").onClick();
+  const [markdown] = await Promise.all(guide.downloads);
+  assert.ok(markdown.includes(command));
 });
 
 test("a pending copy cannot report success for a changed selection", async () => {

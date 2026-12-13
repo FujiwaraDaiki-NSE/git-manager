@@ -35,7 +35,7 @@ const textFile = (path, additions, deletions, old_path) => ({
 test("file diff commands pin the checkout and full commit hash and quote literal paths", () => {
   const repoPath = "/work/it's a repo";
   const hash = "5cd944291a922c2afd5bea0bfc051c73dc12f8bc";
-  const prefix = `git -C '/work/it'\\''s a repo' --literal-pathspecs show --format= --cc --no-ext-diff --no-textconv '${hash}' --`;
+  const prefix = `git -C '/work/it'\\''s a repo' --literal-pathspecs show --format= --diff-merges=first-parent --no-ext-diff --no-textconv '${hash}' --`;
   assert.equal(buildCommitFileDiffCommand(repoPath, hash, textFile("-file.ts", 1, 0)), `${prefix} '-file.ts'`);
   assert.equal(
     buildCommitFileDiffCommand(repoPath, hash, textFile(":(glob)*.ts", 1, 1, "old's file.ts")),
@@ -50,13 +50,13 @@ test("file diff commands reject replacement characters in either path", () => {
   }
 });
 
-test("selected files share one diff command with both sides of a rename", () => {
+test("selected files share one first-parent diff command with both sides of a rename", () => {
   const hash = "5cd944291a922c2afd5bea0bfc051c73dc12f8bc";
   const renamed = textFile("new's file.ts", 1, 1, "old.ts");
   const other = textFile("src/app.ts", 2, 1);
   assert.equal(
     buildCommitFilesDiffCommand("/repo", hash, [other, renamed]),
-    `git -C '/repo' --literal-pathspecs show --format= --cc --no-ext-diff --no-textconv '${hash}' -- 'src/app.ts' 'old.ts' 'new'\\''s file.ts'`,
+    `git -C '/repo' --literal-pathspecs show --format= --diff-merges=first-parent --no-ext-diff --no-textconv '${hash}' -- 'src/app.ts' 'old.ts' 'new'\\''s file.ts'`,
   );
   assert.equal(buildCommitFilesDiffCommand("/repo", hash, []), null);
   assert.equal(buildCommitFilesDiffCommand("/repo", hash, [other, textFile("bad\uFFFD.ts", 1, 0)]), null);

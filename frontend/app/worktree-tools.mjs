@@ -222,6 +222,15 @@ export function groupWorktreesByDirectory(rows) {
   return groups;
 }
 
+/** @param {ReturnType<typeof buildWorktreeInventory>} rows */
+export function summarizeWorktreeDirectory(rows) {
+  return {
+    count: rows.length,
+    decisionCount: rows.filter((row) => worktreeAgentMatches(row, "decision")).length,
+    dirtyCount: rows.filter((row) => worktreeHealthMatches(row, "dirty")).length,
+  };
+}
+
 /**
  * Keep the upstream-only SHA list in API order and enrich it from exact matches.
  * @param {import("./types").ProjectLane | null} lane

@@ -5,12 +5,13 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import React from "react";
 import ts from "typescript";
+import * as fileStatus from "../app/file-status.mjs";
 import * as stashTools from "../app/stash-explorer-tools.mjs";
 
 const source = new URL("../app/stash-explorer.tsx", import.meta.url);
 const require = createRequire(source);
-const { outputText } = ts.transpileModule(readFileSync(source, "utf8") + "\nexport { StashStagePathResult };", {
-  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+const { outputText } = ts.transpileModule(readFileSync(source, "utf8") + "\nexport { StashPartView, StashStagePathResult };", {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });
 const path = "/repos/stash + project";
 const stashes = ["a", "b"].map((letter, index) => ({
@@ -25,6 +26,7 @@ function find(node, predicate) {
 
 function explorer(fetch, location = new URL("http://localhost/project")) {
   let frame;
+  const repos = new Map();
   const hooks = {
     useState(initial) {
       const { state } = frame;
@@ -41,7 +43,8 @@ function explorer(fetch, location = new URL("http://localhost/project")) {
   const modules = {
     react: hooks,
     "react-dom": { flushSync: (callback) => callback() },
-    "./repo-stream": { useRepoStream: () => ({ repos: new Map(), reposLoading: false }) },
+    "./repo-stream": { useRepoStream: () => ({ repos, reposLoading: false }) },
+    "./file-status.mjs": fileStatus,
     "./stash-explorer-tools.mjs": stashTools,
   };
   new Function("require", "exports", "fetch", "window", outputText)(
@@ -60,7 +63,7 @@ function explorer(fetch, location = new URL("http://localhost/project")) {
     };
     return view;
   }
-  return { exports, mount };
+  return { exports, mount, repos };
 }
 
 test("opening a saved-path result after a list row returns focus to that result", async () => {
@@ -69,7 +72,7 @@ test("opening a saved-path result after a list row returns focus to that result"
     const url = new URL(input, "http://localhost");
     if (url.pathname === "/api/repo/stashes") return Response.json({ stashes });
     requests.push([url.pathname, options.method, JSON.parse(options.body)]);
-    return Response.json({ matches: [stashes[1].hash], missing: [], unavailable: [] });
+    return Response.json({ tracked_matches: [], untracked_matches: [stashes[1].hash], missing: [], unavailable: [] });
   });
   const view = mount(exports.default, { path, projectWorktrees: [] });
   const button = (label) => (node) => node.type === "button" && node.props.children === label;
@@ -89,6 +92,7 @@ test("opening a saved-path result after a list row returns focus to that result"
   results.get((node) => node.type === "input" && node.props.type === "text").props.onChange({ target: { value: "match.txt" } });
   await results.get((node) => node.type === "form").props.onSubmit({ preventDefault() {} });
   assert.deepEqual(requests, [["/api/repo/stash-saved-path", "POST", { path, file: "match.txt", hashes: [stashes[1].hash] }]]);
+  assert.ok(results.get((node) => node.type === "span" && node.props.children === "退避した未追跡ファイル"));
   results.get((node) => node.type === "button" && node.props.children[1]?.props?.children.includes(stashes[1].selector))
     .props.onClick({ currentTarget: result });
   assert.equal(view.get((node) => node.props.id === "stash-explorer-detail-title").props.children, stashes[1].subject);
@@ -124,7 +128,7 @@ test("saved-path search replaces its selection with visible hashes and shows 422
     requests.push(request);
     return request.file === "../README.md"
       ? Response.json({ detail: message }, { status: 422 })
-      : Response.json({ matches: [stashes[0].hash], missing: [], unavailable: [] });
+      : Response.json({ tracked_matches: [stashes[0].hash], untracked_matches: [], missing: [], unavailable: [] });
   });
   const view = mount(exports.default, { path, projectWorktrees: [] });
   view.get((node) => node.type === "button" && node.props.children === "一覧を更新").props.onClick();
@@ -151,7 +155,71 @@ test("saved-path search replaces its selection with visible hashes and shows 422
   assert.equal(input().props["aria-invalid"], false);
   await submit();
   assert.equal(form.get((node) => node.props.role === "status").props.children.join(""), "一致 1件 · 不一致 0件");
+  assert.ok(form.get((node) => node.type === "span" && node.props.children === "追跡ファイルの変更"));
   assert.deepEqual(requests, ["../README.md", "README.md"].map((file) => ({ path, file, hashes: [stashes[0].hash] })));
+});
+
+test("a tracked file keeps its path while switching between the stash and its two parents", () => {
+  const { exports, mount } = explorer(() => assert.fail("the source viewer owns the request"));
+  const hash = stashes[0].hash;
+  const head = "c".repeat(40);
+  const index = "d".repeat(40);
+  const file = "deleted.tsv";
+  const part = { available: true, files: [{ path: file, additions: 0, deletions: 1 }], command: null };
+  const view = mount(exports.StashPartView, { hash, path, part, kind: "tracked", sourceRevision: hash, trackedParents: { head, index } });
+  const selectFile = view.get((node) => node.type === "select");
+  selectFile.props.onChange({ target: { value: file } });
+  const viewer = () => view.get((node) => node.props.revision !== undefined);
+  const savedKey = viewer().key;
+  assert.equal(viewer().props.revision, hash);
+
+  const selectVersion = () => view.get((node) => node.type === "select" && node.props.value !== file);
+  selectVersion().props.onChange({ target: { value: "head" } });
+  assert.equal(viewer().props.revision, head);
+  assert.equal(viewer().props.file, file);
+  assert.notEqual(viewer().key, savedKey);
+  selectVersion().props.onChange({ target: { value: "index" } });
+  assert.equal(viewer().props.label, "ステージ時点");
+  assert.equal(viewer().props.revision, index);
+});
+
+test("selecting a matching HEAD row changes the application worktree and its overlap", async () => {
+  const savedFile = "saved.txt";
+  const head = "c".repeat(40);
+  const matchingPath = `${path}.worktree/matching`;
+  const worktree = { path: matchingPath, head, state: "ok", detached: true };
+  const repo = { path, common_dir: `${path}/.git`, entries: [] };
+  const detail = {
+    ...stashes[0],
+    head_parent: head,
+    index_parent: "d".repeat(40),
+    untracked_parent: null,
+    tracked: { files: [{ path: savedFile }], command: null },
+    untracked: { files: [], command: null },
+  };
+  const { exports, mount, repos } = explorer(
+    async (input) => Response.json(input.startsWith("/api/repo/stashes?") ? { stashes } : detail),
+  );
+  repos.set(path, repo);
+  repos.set(matchingPath, { ...repo, path: matchingPath, head, entries: [{ path: savedFile, xy: ".M" }] });
+  const view = mount(exports.default, { path, projectWorktrees: [worktree] });
+  const button = (label) => (node) => node.type === "button" && node.props.children === label;
+  view.get(button("一覧を更新")).props.onClick();
+  await setImmediate();
+  view.get(button("調べる")).props.onClick({ currentTarget: null });
+  view.render();
+  const cleanup = view.effects[5]();
+  await setImmediate();
+
+  const matches = view.get((node) => node.type.name === "StashHeadWorktrees");
+  const rows = mount(matches.type, matches.props);
+  rows.get((node) => node.type === "details").props.onToggle({ currentTarget: { open: true } });
+  assert.equal(view.get((node) => node.type === "select" && node.props.value === matchingPath), undefined);
+  rows.get(button("適用先に指定")).props.onClick();
+  assert.ok(view.get((node) => node.type === "select" && node.props.value === matchingPath));
+  const overlap = view.get((node) => node.type === "section" && node.props["aria-labelledby"] === "stash-worktree-overlap-title");
+  assert.ok(find(overlap, (node) => node.type === "code" && node.props.children === savedFile));
+  cleanup();
 });
 
 test("a shared stash URL selects only the exact inventory hash", async () => {

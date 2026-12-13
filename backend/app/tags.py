@@ -195,15 +195,25 @@ def _parse_tag_object(raw: str, summary: dict[str, Any]) -> dict[str, Any] | Non
     }
 
 
+def _get_target_commit(repo: str, commit_hash: str) -> dict[str, str] | None:
+    raw = gitinfo._run(repo, ["show", "-s", "--format=%H%x00%s%x00%an%x00%aI%x00%cI", commit_hash, "--"])
+    if raw is None:
+        return None
+    fields = raw.removesuffix("\n").split("\0")
+    if len(fields) != 5:
+        return None
+    hash_, subject, author, author_date, date = fields
+    return {"hash": hash_, "subject": subject, "author": author, "author_date": author_date, "date": date}
+
+
 def get_tag(repo: str, name: str) -> dict[str, Any] | None:
-    """Return one exact tag and its bounded annotation, if present.
+    """Return one exact tag, its bounded annotation, and target commit metadata.
 
     Membership in the just-read inventory prevents this endpoint from
     becoming an arbitrary object viewer.  A lightweight tag has
     ``annotation: None``; an annotated tag has its fixed ``cat-file tag``
-    metadata and message.  The peeled target is returned in the same summary
-    fields as the inventory so callers can reuse the existing commit endpoint
-    only when ``peeled_type == "commit"``.
+    metadata and message.  Only a commit target can have ``target_commit``
+    metadata.
     """
 
     if not _valid_tag_name(name):
@@ -216,23 +226,25 @@ def get_tag(repo: str, name: str) -> dict[str, Any] | None:
         raise TagNotFound("tag is not present")
 
     result = {**summary, "annotation": None}
-    if summary["type"] == "lightweight":
-        return result
+    if summary["type"] == "annotated":
+        raw = gitinfo._run_limited(
+            repo,
+            ["cat-file", "tag", "--", summary["hash"]],
+            TAG_OBJECT_READ_MAX_BYTES,
+        )
+        if raw is None:
+            # A ref may disappear between inventory and detail reads.  Recheck
+            # membership so the API can distinguish that race from Git failure.
+            refreshed = get_tags(repo)
+            if refreshed is not None and not any(item["name"] == name for item in refreshed["tags"]):
+                raise TagNotFound("tag is no longer present")
+            return None
+        annotation = _parse_tag_object(raw, summary)
+        if annotation is None:
+            return None
+        result["annotation"] = annotation
 
-    raw = gitinfo._run_limited(
-        repo,
-        ["cat-file", "tag", "--", summary["hash"]],
-        TAG_OBJECT_READ_MAX_BYTES,
+    result["target_commit"] = (
+        _get_target_commit(repo, summary["peeled_hash"]) if summary["peeled_type"] == "commit" else None
     )
-    if raw is None:
-        # A ref may disappear between inventory and detail reads.  Recheck
-        # membership so the API can distinguish that race from Git failure.
-        refreshed = get_tags(repo)
-        if refreshed is not None and not any(item["name"] == name for item in refreshed["tags"]):
-            raise TagNotFound("tag is no longer present")
-        return None
-    annotation = _parse_tag_object(raw, summary)
-    if annotation is None:
-        return None
-    result["annotation"] = annotation
     return result

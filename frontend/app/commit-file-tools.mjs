@@ -32,7 +32,7 @@ export function buildCommitFileDiffCommand(repoPath, hash, file) {
 export function buildCommitFilesDiffCommand(repoPath, hash, files) {
   const paths = [...new Set(files.flatMap(commitFilePaths))];
   if (paths.length === 0 || paths.some((path) => path.includes("\uFFFD"))) return null;
-  return `git -C ${shellQuote(repoPath)} --literal-pathspecs show --format= --cc --no-ext-diff --no-textconv ${shellQuote(hash)} -- ${paths.map(shellQuote).join(" ")}`;
+  return `git -C ${shellQuote(repoPath)} --literal-pathspecs show --format= --diff-merges=first-parent --no-ext-diff --no-textconv ${shellQuote(hash)} -- ${paths.map(shellQuote).join(" ")}`;
 }
 
 export function matchesCommitFileQuery(file, query) {

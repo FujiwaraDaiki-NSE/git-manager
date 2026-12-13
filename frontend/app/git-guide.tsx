@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import CopyButton from "./copy-button";
+import type { ProjectWorktree } from "./types";
 import {
   GUIDE_DEFAULT_HISTORY_COUNTS,
   GUIDE_FAVORITES_STORAGE_KEY,
@@ -23,6 +24,8 @@ type HistoryCounts = Record<HistoryKey, number>;
 type HistoryInputs = Record<HistoryKey, string>;
 type HistoryErrors = Record<HistoryKey, string>;
 type OperationStatus = "idle" | "working" | "success" | "error";
+type GitGuideProps = { path: null; worktrees?: never }
+  | { path: string; worktrees: ProjectWorktree[] };
 
 const historyFields: Array<{ key: HistoryKey; label: string; description: string }> = [
   { key: "log", label: "git log", description: "分岐と合流を見る件数" },
@@ -36,7 +39,8 @@ function selectedSetWith(set: Set<string>, id: string, selected: boolean) {
   return next;
 }
 
-export default function GitGuide({ path }: { path: string | null }) {
+export default function GitGuide({ path: mainPath, worktrees }: GitGuideProps) {
+  const [path, setPath] = useState(mainPath);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("すべて");
   const [favoriteOnly, setFavoriteOnly] = useState(false);
@@ -181,7 +185,16 @@ export default function GitGuide({ path }: { path: string | null }) {
   return <details className="command-guide">
     <summary><span>Gitコマンドを調べる</span><span className="command-guide-caption">目的から探して、ターミナルで確認</span></summary>
     <div className="command-guide-body">
-      <p>{path === null ? "対象のリポジトリでターミナルを開いて実行してください。" : "コピーするコマンドには、このプロジェクトのパスを含みます。"} ここにあるコマンドは状態確認用です。</p>
+      <p>{path === null ? "対象のリポジトリでターミナルを開いて実行してください。" : "コマンドには、選択した作業場所のパスを含みます。"} ここにあるコマンドは状態確認用です。</p>
+      {mainPath !== null && path !== null && <div className="command-guide-tools">
+        <label style={{ minWidth: 0, gridTemplateColumns: "minmax(0, 1fr)" }}>コマンドの実行先（worktree）
+          <select value={path} onChange={(event) => setPath(event.target.value)}>
+            {!worktrees.some((worktree) => worktree.path === mainPath) && <option value={mainPath}>メインの作業場所</option>}
+            {path !== mainPath && !worktrees.some((worktree) => worktree.path === path) && <option value={path} disabled>選択した作業場所（一覧にありません）</option>}
+            {worktrees.map((worktree) => <option key={worktree.path} value={worktree.path} disabled={worktree.state === "prunable" || worktree.git_dir_missing}>{worktree.branch === null ? worktree.path : worktree.branch}</option>)}
+          </select>
+        </label>
+      </div>}
       {path !== null && <code className="command-guide-path">{path}</code>}
       {favoritesStorageIssue && <div className="command-guide-storage-error" role="alert">
         <span>{favoritesStorageIssue === "read" ? "ブラウザに保存したガイドのお気に入りを読み込めません。" : "ガイドのお気に入りの変更をブラウザに保存できません。"}変更はこの画面にのみ保持されます。</span>

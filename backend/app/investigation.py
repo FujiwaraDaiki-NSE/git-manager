@@ -14,6 +14,7 @@ PAGE_SIZE = 50
 FORMAT = "%H%x00%s%x00%aI%x00%an%x00"
 COMMIT_FIELDS = ("hash", "subject", "date", "author")
 OVERLAP_STATUS_WORKERS = 4
+PICKAXE_OPTIONS = {"content": "-S", "diff-regex": "-G"}
 
 
 def run(repo, args):
@@ -143,6 +144,12 @@ def _search_boundary(value: str) -> datetime | None:
     return boundary
 
 
+def _pickaxe_args(repo, mode, pattern):
+    if mode == "diff-regex":
+        _validate_diff_regex(repo, pattern)
+    return ["--no-textconv", f"{PICKAXE_OPTIONS[mode]}{pattern}"]
+
+
 def search(repo, scope, grep, author, since_at, until_at, file, offset, mode, fixed_shas=None):
     if offset < 0:
         raise ValueError("offset は0以上で指定してください")
@@ -180,12 +187,11 @@ def search(repo, scope, grep, author, since_at, until_at, file, offset, mode, fi
             if checked.stdout.splitlines() != ["commit"] * len(revision):
                 raise InvalidSearchSnapshot("fixed_shas に存在しない、またはcommitではないSHAがあります")
     args = ["log", *revision]
-    pickaxe = mode in ("content", "diff-regex") and grep != ""
+    if mode == "message-fixed":
+        args.append("--fixed-strings")
+    pickaxe = mode in PICKAXE_OPTIONS and grep != ""
     if pickaxe:
-        if mode == "diff-regex":
-            _validate_diff_regex(repo, grep)
-        option = "-S" if mode == "content" else "-G"
-        args.extend(["--no-textconv", f"{option}{grep}"])
+        args.extend(_pickaxe_args(repo, mode, grep))
     elif grep:
         args.append(f"--grep={grep}")
     if author:
@@ -204,7 +210,7 @@ def search(repo, scope, grep, author, since_at, until_at, file, offset, mode, fi
     if revision:
         log_format = f"{FORMAT}%cI%x00"
         columns = (*COMMIT_FIELDS, "committer_date")
-        if mode == "message":
+        if mode in ("message", "message-fixed"):
             log_format += "%b%x00"
             columns += ("body",)
         raw = run(repo, [*args, f"--format={log_format}", f"--max-count={limit + 1}", *paths_filter])
@@ -215,6 +221,14 @@ def search(repo, scope, grep, author, since_at, until_at, file, offset, mode, fi
             command += f" | tail -n +{offset + 1}"
     return {"scope": scope, "fixed_shas": revision, "offset": offset, "has_more": len(values) > PAGE_SIZE,
             "commits": values[:PAGE_SIZE], "command": command}
+
+
+def search_matching_paths(repo, commit_hash, mode, grep, file):
+    sha = compare._resolve_commit(repo, commit_hash, "コミット")
+    paths_filter = ["--", file] if file else ["--"]
+    raw = run(repo, ["log", "--no-walk", "--format=", "--name-only", "-z",
+                     *_pickaxe_args(repo, mode, grep), sha, *paths_filter])
+    return {"paths": raw.split("\0")[:-1]}
 
 
 def recovery(repo):
@@ -237,7 +251,8 @@ def recovery(repo):
     for sha in sorted(candidates):
         raw = run(repo, ["show", "-s", f"--format={FORMAT}%P%x00", sha])
         item = records(raw, (*COMMIT_FIELDS, "parents"))[0]
-        parent_shas.update(item.pop("parents").split())
+        item["parents"] = [parent for parent in item["parents"].split() if parent in candidates]
+        parent_shas.update(item["parents"])
         item["sources"] = sources[sha]
         item["command"] = f"git branch recover/{sha[:12]} {sha}"
         commits.append(item)

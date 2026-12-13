@@ -29,7 +29,7 @@ import { TAG_SORTS, TAG_TYPES, tagCreatorIdentity, tagsCsv } from "./tag-explore
 import "./tag-explorer.css";
 
 type TagType = "lightweight" | "annotated";
-type TagMatchMode = "exact" | "prefix" | "contains" | "target-sha";
+type TagMatchMode = "exact" | "prefix" | "contains" | "target-sha" | "tag-ref-sha";
 
 type TagSummary = {
   name: string;
@@ -59,6 +59,7 @@ type TagAnnotation = {
 
 type TagDetail = TagSummary & {
   annotation: TagAnnotation | null;
+  target_commit: Pick<CommitDetail, "hash" | "subject" | "author" | "author_date" | "date"> | null;
 };
 
 type LoadState = "idle" | "loading" | "ready" | "error";
@@ -116,13 +117,12 @@ async function responseError(response: Response) {
   return `HTTP ${response.status}`;
 }
 
-function TagTarget({ detail, commit, state, error }: { detail: TagDetail; commit: CommitDetail | null; state: LoadState; error: string | null }) {
+function TagTarget({ detail }: { detail: TagDetail }) {
   if (detail.peeled_type !== "commit") {
     return <p className="tag-explorer-note" role="status">このタグの対象は {detail.peeled_type || "不明なオブジェクト"} です。コミット詳細はこの画面では表示できません。</p>;
   }
-  if (state === "loading") return <p className="tag-explorer-state" role="status">対象コミットを読み込んでいます…</p>;
-  if (state === "error") return <p className="tag-explorer-error" role="alert">対象コミットを取得できませんでした。{error && <span className="sr-only">{error}</span>}</p>;
-  if (!commit) return <p className="tag-explorer-note" role="status">対象コミットの情報はありません。</p>;
+  const commit = detail.target_commit;
+  if (commit === null) return <p className="tag-explorer-error" role="alert">対象コミットを取得できませんでした。</p>;
   return (
     <div className="tag-explorer-commit">
       <div className="tag-explorer-commit-heading"><strong>{commit.subject || "件名未取得"}</strong><CopyButton value={commit.hash} label="対象コミットのhashをコピー" /></div>
@@ -217,9 +217,6 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
   const [detailError, setDetailError] = useState<string | null>(null);
   // Bumped by the retry button: a kept selection does not restart the request.
   const [detailAttempt, setDetailAttempt] = useState(0);
-  const [commit, setCommit] = useState<CommitDetail | null>(null);
-  const [commitState, setCommitState] = useState<LoadState>("idle");
-  const [commitError, setCommitError] = useState<string | null>(null);
   const [downloadStatus, setDownloadStatus] = useState<"idle" | "csv-success" | "json-success" | "error">("idle");
   const inventoryControllerRef = useRef<AbortController | null>(null);
   const detailControllerRef = useRef<AbortController | null>(null);
@@ -265,9 +262,6 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
     setDetail(null);
     setDetailState("idle");
     setDetailError(null);
-    setCommit(null);
-    setCommitState("idle");
-    setCommitError(null);
   }, [path]);
 
   useEffect(() => {
@@ -283,9 +277,6 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
     detailControllerRef.current?.abort();
     setDetail(null);
     setDetailError(null);
-    setCommit(null);
-    setCommitError(null);
-    setCommitState("idle");
     if (!selectedName) {
       setDetailState("idle");
       return undefined;
@@ -294,7 +285,6 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
     const controller = new AbortController();
     detailControllerRef.current = controller;
     setDetailState("loading");
-    let loadedDetail = false;
     void (async () => {
       try {
         const params = new URLSearchParams({ path, name: selectedName });
@@ -304,25 +294,10 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
         if (controller.signal.aborted) return;
         setDetail(result);
         setDetailState("ready");
-        loadedDetail = true;
-        if (result.peeled_type !== "commit" || !result.peeled_hash) return;
-        setCommitState("loading");
-        const commitParams = new URLSearchParams({ path, hash: result.peeled_hash });
-        const commitResponse = await fetch(`/api/repo/commit?${commitParams.toString()}`, { cache: "no-store", signal: controller.signal });
-        if (!commitResponse.ok) throw new Error(await responseError(commitResponse));
-        const commitResult = await commitResponse.json() as CommitDetail;
-        if (controller.signal.aborted) return;
-        setCommit(commitResult);
-        setCommitState("ready");
       } catch (caught) {
         if (controller.signal.aborted) return;
-        if (!loadedDetail) {
-          setDetailError(caught instanceof Error ? caught.message : "タグの詳細を取得できませんでした。");
-          setDetailState("error");
-        } else {
-          setCommitError(caught instanceof Error ? caught.message : "対象コミットを取得できませんでした。");
-          setCommitState("error");
-        }
+        setDetailError(caught instanceof Error ? caught.message : "タグの詳細を取得できませんでした。");
+        setDetailState("error");
       } finally {
         if (detailControllerRef.current === controller) detailControllerRef.current = null;
       }
@@ -362,7 +337,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
     return adjacentTags(visible, group ? group[0].name : null);
   }, [groups, selectedName, visible]);
   const selectionVisibility = useMemo(() => tagSelectionVisibility(filtered, visible, selectedName), [filtered, selectedName, visible]);
-  const tagReport = useMemo(() => detail ? tagInvestigationMarkdown(detail, path, commit) : null, [commit, detail, path]);
+  const tagReport = useMemo(() => detail ? tagInvestigationMarkdown(detail, path, detail.target_commit) : null, [detail, path]);
   const mainWorktree = projectWorktrees.find((worktree) => worktree.is_main);
   const headTags = inventory?.tags.filter((tag) => isCommitTag(tag) && tag.peeled_hash === mainWorktree?.head);
   const canSetBase = isCommitTag(selectedTag) && selectedTag.name !== comparisonBase?.name;
@@ -449,7 +424,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
             </div>
           </section>}
           <div className="tag-explorer-tools" role="group" aria-label="タグ一覧の絞り込みと操作">
-            <label><span>タグ名・対象SHAを検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={matchMode === "target-sha" ? "対象SHAの先頭から入力" : "例: v2.0"} /></label>
+            <label><span>検索語</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={matchMode === "target-sha" || matchMode === "tag-ref-sha" ? "SHAの先頭から入力" : "例: v2.0"} /></label>
             <label>
               <span>一致方法</span>
               <select value={matchMode} onChange={(event) => setMatchMode(event.target.value as TagMatchMode)}>
@@ -457,6 +432,7 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
                 <option value="prefix">タグ名の前方一致</option>
                 <option value="contains">タグ名の部分一致</option>
                 <option value="target-sha">対象SHAの前方一致</option>
+                <option value="tag-ref-sha">タグ参照のSHAの前方一致</option>
               </select>
             </label>
             <label><span>種類</span><select value={type} onChange={(event) => setType(event.target.value as "all" | TagType)} aria-label="タグの種類で絞り込み">{TAG_TYPES.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>
@@ -545,8 +521,8 @@ export default function TagExplorer({ path, projectWorktrees, projectLanes }: {
 
         {selectedTag && detailState === "loading" && <p className="tag-explorer-state" role="status">選択したタグを読み込んでいます…</p>}
         {selectedTag && detailError && <p className="tag-explorer-error" role="alert">{detailError}</p>}
-        {selectedTag && (detailState === "error" || commitState === "error") && <button type="button" className="tag-explorer-export" onClick={() => setDetailAttempt((attempt) => attempt + 1)}>タグの詳細を再取得</button>}
-        {detail && detail.name === selectedName && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><span>{tagRefHashLabel(detail)}<br /><code>{detail.hash}</code></span><CopyButton value={detail.hash} label={`${detail.name} の${tagRefHashLabel(detail)}をコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} commit={commit} state={commitState} error={commitError} /></div>
+        {selectedTag && (detailState === "error" || (detail?.name === selectedName && detail.peeled_type === "commit" && detail.target_commit === null)) && <button type="button" className="tag-explorer-export" onClick={() => setDetailAttempt((attempt) => attempt + 1)}>タグの詳細を再取得</button>}
+        {detail && detail.name === selectedName && <section className="tag-explorer-detail" aria-labelledby="tag-explorer-detail-title"><div className="tag-explorer-detail-heading"><div><h3 id="tag-explorer-detail-title">{detail.name}</h3><p><span className={`tag-explorer-type tag-explorer-type-${detail.type}`}>{typeLabel(detail.type)}</span><TagCreator tag={detail} /></p></div><div className="tag-explorer-detail-actions"><div className="tag-explorer-detail-hash"><span>{tagRefHashLabel(detail)}<br /><code>{detail.hash}</code></span><CopyButton value={detail.hash} label={`${detail.name} の${tagRefHashLabel(detail)}をコピー`} /></div>{tagReport && <CopyButton value={tagReport} label="選択したタグのMarkdownレポートをコピー" />}</div></div>{detail.annotation ? <div className="tag-explorer-annotation"><h4>注釈</h4><dl><div><dt>tag</dt><dd>{detail.annotation.tag}</dd></div><div><dt>tagger</dt><dd>{detail.annotation.tagger || "作成者未取得"}</dd></div><div><dt>object</dt><dd><code>{detail.annotation.object_hash}</code>（{detail.annotation.object_type}）</dd></div></dl><pre>{detail.annotation.message || "メッセージはありません。"}</pre>{detail.annotation.message_truncated && <p className="tag-explorer-note" role="status">メッセージが大きいため、一部を省略しています。</p>}</div> : <p className="tag-explorer-note" role="status">軽量タグには注釈メッセージがありません。</p>}<div className="tag-explorer-target"><h4>{detail.peeled_type === "commit" ? "対象コミット" : "対象オブジェクト"}</h4><TagTarget detail={detail} /></div>
           <TagWorktreeMatches detail={detail} worktrees={projectWorktrees} lanes={projectLanes} />
           <TagCommitContainment key={JSON.stringify([path, detail.name, detail.peeled_hash])} path={path} detail={detail} />
         </section>}

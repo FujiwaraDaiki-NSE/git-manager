@@ -141,9 +141,9 @@ export function findProjectSwitcherWorktrees(projects, repos, filters, homeQuery
  * @param {string | null} homeQuery
  */
 export function findProjectSwitcherAgentReports(projects, repos, filters, homeQuery) {
-  const query = filters.query.trim().toLocaleLowerCase();
+  const query = filters.query.trim();
   if (!query) return [];
-  const terms = query.split(/\s+/);
+  const terms = [...query.matchAll(/"(\/[^"]+)"|(\S+)/g)].map(([, quotedPath, word]) => quotedPath ?? word);
   const filteredProjects = filterProjectSwitcherProjects(projects, { ...filters, query: "" });
   const projectRanks = new Map(filteredProjects.map((project, index) => [project.id, index]));
   /** @type {{ project: import("./types").ProjectSummary, task: import("./types").AgentTask }[]} */
@@ -159,9 +159,11 @@ export function findProjectSwitcherAgentReports(projects, repos, filters, homeQu
     const matchesText = (term) => summary?.includes(term) || question?.includes(term)
       || state?.includes(term) || stateLabel?.includes(term)
       || (active && term === AGENT_SUMMARY_LABELS.active);
-    if (!terms.some(matchesText) || !terms.every((term) =>
-      matchesText(term) || projectName.includes(term) || branchName?.includes(term),
-    )) return [];
+    // An absolute path term matches the reporting worktree exactly, or text that mentions it.
+    if (!terms.some((term) => matchesText(term.toLocaleLowerCase())) || !terms.every((term) => {
+      const text = term.toLocaleLowerCase();
+      return task.worktree === term || matchesText(text) || projectName.includes(text) || branchName?.includes(text);
+    })) return [];
     const lane = agentReportLaneId(project.id, task, repos);
     let href = null;
     if (project.main_path !== null && lane !== null) {

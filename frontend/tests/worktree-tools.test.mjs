@@ -17,6 +17,7 @@ import {
   shellQuote,
   sharedWorktreeUpstreams,
   sortWorktreeInventory,
+  summarizeWorktreeDirectory,
   summarizeWorktreeInventory,
   worktreeCdCommand,
   worktreeHealth,
@@ -172,6 +173,25 @@ test("directory groups use the full parent path and preserve filtered row order"
     ["/", [rows[5]]],
     [null, [rows[6]]],
   ]);
+});
+
+test("ディレクトリ見出しは絞り込み後の判断待ちと未コミット変更を数える", () => {
+  const rows = [
+    ["ready", "merge_ready", true, true],
+    ["waiting", "waiting_for_user", false, false],
+    ["active", "implementing", true, false],
+    ["unknown", "blocked", null, null],
+  ].map(([branch, status, dirty, conflict]) => {
+    const path = `/repo/codex/${branch}`;
+    const agent = { worktree: branch === "unknown" ? "/removed" : path, kind: "status", status };
+    return { worktree: worktree({ path, branch }), lane: lane(path, { agent, dirty, conflict }) };
+  });
+  const summary = (filters) => summarizeWorktreeDirectory(
+    groupWorktreesByDirectory(filterWorktreeInventory(rows, filterOptions(filters))).get("/repo/codex"),
+  );
+  assert.deepEqual(summary({}), { count: 4, decisionCount: 2, dirtyCount: 2 });
+  assert.deepEqual(summary({ health: "dirty" }), { count: 2, decisionCount: 1, dirtyCount: 2 });
+  assert.deepEqual(summary({ agent: "decision" }), { count: 2, decisionCount: 2, dirtyCount: 1 });
 });
 
 test("report dates require an exact path and the HEAD-newer filter compares both absolute times", () => {

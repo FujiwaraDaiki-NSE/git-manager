@@ -366,10 +366,35 @@ test("report rows display the report's own worktree and occurrence time after a 
   const task = { project_id: id, kind: "status", status: "waiting_for_user", branch: "reported", worktree: path, occurred_at: occurredAt };
   const projects = [{ id, name: "design_db", main_path: "/design_db", agent_tasks: [task] }];
   const repos = new Map([[path, { path, common_dir: id, branch: "current", detached: false }]]);
-  const markup = renderSwitcher({ open: true, query: "design_db 入力待ち", projects, projectsError: null, repos });
+  const markup = renderSwitcher({ open: true, query: `design_db 入力待ち ${path}`, projects, projectsError: null, repos });
   assert.ok(markup.includes('lane=branch%3Areported"'));
   assert.ok(markup.includes(`報告先 <code>${path}</code>`));
   assert.ok(markup.includes(`報告時刻 <time dateTime="${occurredAt}">${new Date(occurredAt).toLocaleString("ja-JP")}</time>`));
+});
+
+test("報告本文の語と報告先の絶対パスを組み合わせて検索できる", () => {
+  const id = "/repo/.git";
+  const path = "/worktrees/Feature";
+  const summary = "PR #41";
+  const task = { project_id: id, kind: "status", status: "merge_ready", branch: "reported", worktree: path, summary };
+  const other = { ...task, branch: "other", worktree: `${path}-other` };
+  const spaced = { ...task, branch: "spaced", worktree: `${path} copy` };
+  const projects = [{ id, name: "git-manager", main_path: "/repo", agent_tasks: [task, other, spaced] }];
+  const search = (query) => findProjectSwitcherAgentReports(projects, new Map(), {
+    query, favoritesOnly: false, recentOnly: false, favoriteIds: new Set(), recentPaths: [],
+  }, null).map(({ task }) => task.branch);
+
+  assert.deepEqual(search(`pr #41 ${path}`), ["reported"]);
+  assert.deepEqual(search(`"${spaced.worktree}" PR`), ["spaced"]);
+  assert.deepEqual(search(`reported PR ${other.worktree}`), []);
+  assert.deepEqual(search(`PR ${path.toLowerCase()}`), []);
+  assert.deepEqual(search(`PR ${path}/removed`), []);
+
+  const mention = { ...task, branch: "mention", worktree: "/repo", summary: "Fix /api/orders" };
+  const mentionProjects = [{ ...projects[0], agent_tasks: [mention] }];
+  assert.deepEqual(findProjectSwitcherAgentReports(mentionProjects, new Map(), {
+    query: "/api/orders", favoritesOnly: false, recentOnly: false, favoriteIds: new Set(), recentPaths: [],
+  }, null).map(({ task }) => task.branch), ["mention"]);
 });
 
 test("report search matches summaries and questions, preserving the reported branch after a checkout change", () => {

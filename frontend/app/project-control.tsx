@@ -1365,7 +1365,7 @@ export default function ProjectControl() {
         {hasSelection && <PaneSeparator width={detailWidth} onChange={setDetailWidth} minimum={320} label="選択詳細の幅" />}
         {hasSelection && <SelectionPane onClose={closeSelection} onOpenGit={openGit} project={project} selectedEvent={selectedEvent} selectedHash={selectedHash} selectedLane={selectedLane} />}
       </div>
-      {panelReady && <GitGuide key={project.main_path} path={project.main_path} />}
+      {panelReady && <GitGuide key={project.main_path} path={project.main_path} worktrees={project.worktrees} />}
       {gitDetail && (legacyRepo
         ? <LegacyGitModal repos={repos} onOpenLane={gitLane === null ? null : () => updateUrl({ tab: "lanes", lane: gitLane.id, event: null, branchRow: null, relationRef: null, gitPath: null, gitTab: null })} onOpenWorktree={openWorktreeGit} copied={copied} copyError={copyError} onClose={closeGit} onCopy={copy} onCopyUrl={copyCurrentProjectUrl} onTabChange={(gitTab) => updateUrl({ gitTab }, "replace")} repo={legacyRepo} tab={gitDetail.tab} urlCopyState={projectUrlCopyState} />
         : <LegacyUnavailableModal onClose={closeGit} />)}

@@ -1,0 +1,36 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-14</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>agent報告と作業場所の対応、stashの版・保存内容比較、コミット調査（固定文字列・一致パス・range-diff・復旧祖先）、タグ詳細の軽量化（2026-12-14）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×14 + 5×1 + 2×2 + 1×1 + 1×1) = 111 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時: <code>/api/project</code> git-manager 0.10秒・design_db 0.31秒・thinkplatform 0.76秒、load 0.53。</p>
+
+<h2>高速化（+5 × 1）</h2>
+<table><tr><th>改善</th><th>実測</th></tr>
+<tr><td>タグ詳細の応答に対象コミットの件名・作者・日時・SHAを含め、画面からの追加 <code>/api/repo/commit</code>（ファイル統計・パッチ込み）を廃止</td><td>thinkplatform <code>v0.2.123</code>、画面が待つAPI合計: 中央値 89.7ms（tag+commit、各9回）→ 19.3ms（tagのみ、9回）。GUIで <code>/api/repo/commit</code> 0件を確認</td></tr></table>
+
+<h2>機能追加（+5 × 14）</h2>
+<table><tr><th>改善</th><th>本番GUIでの確認</th></tr>
+<tr><td>agentタイムライン「判断待ちの報告先」台帳にある／ない</td><td>判断待ち 111件 = 台帳にある 21 + ない 90（入力待ち 2+5=7）</td></tr>
+<tr><td>Ctrl K で報告本文の語＋報告先の絶対パス</td><td>「PR #41」1件 → agent-timeline のパス併記 1件 → 別パス 0件</td></tr>
+<tr><td>含有参照のA/B結果から「AからBのファイル差分」</td><td>711c961→389f1e3 の完全SHAが比較元・先にこの順で入る（git diff: 440ファイル）</td></tr>
+<tr><td>タグ検索「タグ参照のSHAの前方一致」</td><td><code>f534f8cf4f</code> → v0.1.10</td></tr>
+<tr><td>stash追跡ファイル原文の版（退避元／ステージ時点／退避後）</td><td>design_db a292a0c434 canonical_area.tsv: 退避後「ファイルなし」、退避元 a7006ad4f5・ステージ時点 cec915feeb の原文</td></tr>
+<tr><td>2つのstashの共通パスで保存内容の比較コマンド</td><td>a32e80a705↔12d95a6282、コピーしたコマンドで1ファイル +229/−219</td></tr>
+<tr><td>「退避元と同じHEADのworktree」から適用先に指定</td><td>personal-bot-mixed-reply-before が適用先に入る</td></tr>
+<tr><td>保存パス検索の一致種別（追跡ファイルの変更／退避した未追跡ファイル）</td><td>test_…postgres.py=未追跡、inventory.v1.json=追跡</td></tr>
+<tr><td>Gitガイドの実行先worktree選択</td><td>codex/agent-timeline を選ぶと全コマンドが <code>git -C '…/agent-timeline'</code></td></tr>
+<tr><td>Gitガイド「worktreeの共有先を確認」</td><td>実行結果: 作業場所 / <code>…/git-manager/.git</code></td></tr>
+<tr><td>コミット検索「固定文字列で検索」</td><td>thinkplatform <code>[codex]</code>: 117件（最終ページ 101〜117）、コマンドに <code>--fixed-strings</code></td></tr>
+<tr><td>差分検索（-S/-G）で選択コミットの一致パス</td><td>2970de9 containmentTypeLabel / frontend: 29ファイル中2件。検索後にフォームを変えても送信済み条件を使用</td></tr>
+<tr><td>パッチ同等判定に range-diff コマンド</td><td>b4c3110 / 2dfeedf: <code>1: b4c3110 ! 1: 2dfeedf</code></td></tr>
+<tr><td>復旧候補の先端で「一緒に保全される候補」</td><td>8823b56 → cfc3ac3（tmp: unpushed check 1）</td></tr></table>
+
+<h2>UIリッチ化（+2 × 2）・バグ修正（+1）・文言修正（+1）</h2>
+<table><tr><th>分類</th><th>改善</th><th>確認</th></tr>
+<tr><td>リッチ</td><td>worktree台帳のディレクトリ見出しに判断待ち・未コミット変更の件数</td><td>codex 30件: 判断待ち1・変更4。全見出しの合計14 = 上部「変更あり14」</td></tr>
+<tr><td>リッチ</td><td>HEAD比較で両側の未コミット状態</td><td>main 変更あり ／ agent-timeline 変更なし</td></tr>
+<tr><td>バグ</td><td>マージコミットの選択ファイル差分コマンドが空だった（<code>--cc</code>）→ 第1親と比較し、画面に明示</td><td>4f5e8ca scanner.py: 旧 0バイト → 新 1,339バイト（10行追加・6行削除）</td></tr>
+<tr><td>文言</td><td>含有参照の種類 local/remote/tag を日本語化（機械用の値は維持）</td><td>v0.1.10 タグ指定: 「取得対象 タグ」・各行「タグ」・290件</td></tr></table>
+
+<h2>レビュー</h2>
+<p>Codexレビュー7件のうち3件を修正（Ctrl K でパスを含む要約語が検索できなくなる退行、Gitガイドで prunable / git_dir_missing のworktreeを選択不可、文字化けパスでstash比較コマンドを出さない）。4件は不採用（<code>rm --cached</code> 併用時の両種別表示、一時停止・再接続中の一時的表示、1万パス規模の性能）。レビュー修正は加点していません。</p>
+<p>テスト: frontend 839/839、tsc OK、backend 518 passed。</p>

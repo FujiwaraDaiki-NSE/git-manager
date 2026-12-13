@@ -58,17 +58,39 @@ def test_saved_path_search_distinguishes_tracked_untracked_and_dropped_stashes(t
     def unexpected_patch(*_args):
         pytest.fail("saved path search must not read patches")
 
+    calls = []
+    run = stashes.gitinfo._run
+    run_with_status = stashes.gitinfo._run_with_status
+
+    def recorded_run(repo, args):
+        calls.append(args[1])
+        return run(repo, args)
+
+    def recorded_inventory(repo, args):
+        calls.append(args[0])
+        return run_with_status(repo, args)
+
+    monkeypatch.setattr(stashes.gitinfo, "_run", recorded_run)
+    monkeypatch.setattr(stashes.gitinfo, "_run_with_status", recorded_inventory)
     monkeypatch.setattr(stashes.gitinfo, "_run_limited", unexpected_patch)
     hashes = [edited, saved, dropped]
     assert stashes.search_saved_path(str(repo), hashes, "saved [1].txt") == {
-        "matches": [saved], "missing": [edited], "unavailable": [dropped],
+        "matches": [saved], "tracked_matches": [], "untracked_matches": [saved],
+        "missing": [edited], "unavailable": [dropped],
     }
+    assert calls == ["stash", "diff", "diff", "ls-tree"]
+    calls.clear()
     assert stashes.search_saved_path(str(repo), hashes, "tracked.txt") == {
-        "matches": [edited, saved], "missing": [], "unavailable": [dropped],
+        "matches": [edited, saved], "tracked_matches": [edited, saved], "untracked_matches": [],
+        "missing": [], "unavailable": [dropped],
     }
+    assert calls == ["stash", "diff", "diff"]
+    calls.clear()
     assert stashes.search_saved_path(str(repo), hashes, "saved *.txt") == {
-        "matches": [], "missing": [edited, saved], "unavailable": [dropped],
+        "matches": [], "tracked_matches": [], "untracked_matches": [],
+        "missing": [edited, saved], "unavailable": [dropped],
     }
+    assert calls == ["stash", "diff", "diff", "ls-tree"]
 
 
 def test_multiple_stashes_preserve_git_order_and_allow_each_detail(tmp_path: Path):

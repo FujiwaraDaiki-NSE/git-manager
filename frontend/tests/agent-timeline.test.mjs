@@ -180,7 +180,7 @@ test("freshness partitions explicit reports at 24h without changing status", asy
   assert.deepEqual(rows, before);
 });
 
-function loadTimeline(react, browser) {
+function loadTimeline(react, browser, repoStream) {
   const source = new URL("../app/agent-timeline.tsx", import.meta.url);
   const require = createRequire(source);
   const exports = {};
@@ -194,7 +194,7 @@ function loadTimeline(react, browser) {
     require(name) {
       if (name === "react" && react !== null) return { ...require(name), ...react };
       if (name === "./agent-decision") return { AgentDecisionDetails: () => null };
-      if (name === "./repo-stream") return { useRepoStream: () => ({ repos: new Map() }) };
+      if (name === "./repo-stream") return { useRepoStream: () => repoStream };
       if (name === "next/navigation") return { usePathname: () => "/", useSearchParams: () => new URLSearchParams() };
       if (name === "./copy-button" || name === "./desktop-notifications") return { default: () => null };
       if (name.endsWith(".css")) return {};
@@ -205,7 +205,7 @@ function loadTimeline(react, browser) {
 }
 
 function renderTimeline(tasks) {
-  const exports = loadTimeline(null, {});
+  const exports = loadTimeline(null, {}, { repos: new Map(), reposLoading: false });
   return renderToStaticMarkup(createElement(exports.default, {
     agentEvents: [],
     projectSummaries: [{ id: tasks[0].project_id, name: "project", main_path: null, agent_tasks: tasks }],
@@ -223,7 +223,7 @@ test("a closed old decision group shows its count without rendering its cards", 
   assert.match(html, /<span>recent<\/span>/);
 });
 
-function mountTimeline(tasks, acknowledgements = {}) {
+function mountTimeline(tasks, acknowledgements = {}, repoStream = { repos: new Map(), reposLoading: false }) {
   const props = {
     agentEvents: [],
     projectSummaries: [{ id: tasks[0].project_id, name: "project", main_path: null, agent_tasks: tasks }],
@@ -249,7 +249,7 @@ function mountTimeline(tasks, acknowledgements = {}) {
     window, Event,
     localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     document: { getElementById: (id) => ({ focus() { focusedId = id; } }) },
-  });
+  }, repoStream);
   const render = () => { cursor = 0; return Timeline(props); };
   render();
   for (const effect of effects) effect();
@@ -273,6 +273,44 @@ function toggleDetails(details, open) {
   const target = { open };
   details.props.onToggle({ target, currentTarget: target });
 }
+
+test("判断待ちの報告先をプロジェクトIDと絶対パスで絞り込み、読込中は判定を保留する", () => {
+  const now = new Date().toISOString();
+  const report = (branch, worktree) => event(branch, now, { branch, worktree, status: "waiting_for_user" });
+  const registered = report("registered", "/worktrees/registered");
+  const removed = report("removed", "/worktrees/removed");
+  const reused = report("reused", "/worktrees/reused");
+  const inconsistent = report("inconsistent", "/worktrees/inconsistent");
+  const repoStream = {
+    reposLoading: true,
+    repos: new Map([
+      [registered.worktree, { path: registered.worktree, common_dir: registered.project_id }],
+      [reused.worktree, { path: reused.worktree, common_dir: "/other/.git" }],
+      [inconsistent.worktree, { path: "/another", common_dir: inconsistent.project_id }],
+    ]),
+  };
+  const { render } = mountTimeline([registered, removed, reused, inconsistent], {}, repoStream);
+  const filter = (value) => find(render(), (node) => node.type === "select" && node.props.value === value
+    && Children.toArray(node.props.children).some((option) => option.props.value === "registered"));
+  const checkVisible = (expected) => {
+    const tree = render();
+    assert.match(find(tree, (node) => node.type === "h4").props.children.at(-1).props.children, new RegExp(`入力待ち ${expected.length}件`));
+    for (const task of [registered, removed, reused, inconsistent]) {
+      assert.equal(Boolean(find(tree, (node) => node.props.task === task)), expected.includes(task));
+    }
+  };
+
+  assert.equal(filter("all").props.disabled, true);
+  repoStream.reposLoading = false;
+  filter("all").props.onChange({ target: { value: "registered" } });
+  checkVisible([registered]);
+  repoStream.reposLoading = true;
+  assert.ok(find(render(), (node) => node.props.children === "現在の台帳を取得中です。報告先の判定を保留しています。"));
+  assert.equal(find(render(), (node) => node.props.task === registered), undefined);
+  repoStream.reposLoading = false;
+  filter("registered").props.onChange({ target: { value: "missing" } });
+  checkVisible([removed, reused, inconsistent]);
+});
 
 test("restoring an old decision focuses the closed group heading or the open card", () => {
   const old = event("old", "2020-01-01T00:00:00Z", { branch: "old", status: "waiting_for_user" });

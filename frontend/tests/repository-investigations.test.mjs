@@ -7,25 +7,20 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
-test("patch equivalence displays the compared refs and short SHAs with the reproduction command", () => {
+test("patch equivalence displays the compared refs and copies range-diff with the full SHAs and repository path", async () => {
   const left = "1234567890abcdef1234567890abcdef12345678";
   const right = "abcdef1234567890abcdef1234567890abcdef12";
   const command = `git log --cherry-mark --left-right ${left}...${right}`;
   const result = { left: "topic-a", right: "topic-b", left_sha: left, right_sha: right, command, commits: [] };
-  const source = readFileSync(new URL("../app/repository-investigations.tsx", import.meta.url), "utf8").replace(/^import .*\.css";$/gm, "");
-  const compiled = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
-  const module = { exports: {} };
-  const baseRequire = createRequire(import.meta.url);
-  let state = 0;
-  runInNewContext(compiled.outputText, {
-    exports: module.exports,
-    require: id => id === "react" ? { ...React, useState: initial => [state++ === 1 ? result : initial, () => {}] }
-      : id.startsWith("./") ? { __esModule: true, default: () => null } : baseRequire(id),
-  });
-  const html = renderToStaticMarkup(React.createElement(module.exports.PatchEquivalence, { path: "/repo" }));
+  const h = await investigationHarness("PatchEquivalence", [{ ...searchFields, left: "topic-a", right: "topic-b" }, result], undefined, { path: "/it's a repo" });
+  const html = h.html();
   assert.match(html, /A: topic-a @ 1234567890ab ／ B: topic-b @ abcdef123456/);
   assert.ok(html.includes(command));
   assert.match(html, /パッチ同等＝安全な重複とは限りません/);
+  assert.match(html, /<code>!<\/code> は、Gitが対応候補としたコミット間に内容の差がある/);
+  const copy = h.nodes(h.render(), "p").flatMap(p => React.Children.toArray(p.props.children))
+    .find(node => node.props?.label === "range-diff コマンドをコピー");
+  assert.equal(copy.props.value, `git -C '/it'\\''s a repo' range-diff ${left}...${right}`);
 });
 
 test("commit search pages send large SHA arrays in POST bodies and refresh with GET", async () => {
@@ -124,6 +119,71 @@ async function investigationHarness(kind, initial, fetchResult, props = {}) {
   return { render, nodes, calls, states, html: () => renderToStaticMarkup(render()) };
 }
 const searchFields = { scope: "--all", mode: "message", grep: "", author: "", since: "", until: "", file: "" };
+
+test("fixed string search is an explicit mode and remains applied while paging", async () => {
+  const sha = "a".repeat(40);
+  const result = { commits: [], offset: 0, has_more: true, fixed_shas: [sha], command: "git log --fixed-strings" };
+  const h = await investigationHarness("CommitSearch", [{ ...searchFields, grep: "[codex]" }],
+    async () => ({ ok: true, json: async () => result }));
+  const mode = h.nodes(h.render(), "select")[0];
+  assert.equal(mode.props.value, "message");
+  assert.match(h.html(), /option value="message-fixed">件名・本文・作成者を固定文字列で検索/u);
+  mode.props.onChange({ target: { value: "message-fixed" } });
+  h.nodes(h.render(), "form")[0].props.onSubmit({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  const params = new URLSearchParams(h.calls[0][0].split("?")[1]);
+  assert.equal(params.get("mode"), "message-fixed");
+  assert.equal(params.get("grep"), "[codex]");
+  assert.match(h.html(), /適用した条件: 件名・本文・作成者を固定文字列で検索「\[codex\]」.*git log --fixed-strings/u);
+  h.nodes(h.render(), "button").find(node => node.props.children === "次の50件").props.onClick();
+  const body = JSON.parse(h.calls[1][1].body);
+  assert.equal(body.mode, "message-fixed");
+  assert.deepEqual(body.fixed_shas, [sha]);
+});
+
+test("only the selected commit detail uses the submitted pickaxe filters for matching paths", async () => {
+  const submitted = { ...searchFields, mode: "diff-regex", grep: "containmentTypeLabel", file: "frontend" };
+  const commit = { hash: "a".repeat(40), subject: "検索結果", date: "2026-01-01", author: "author" };
+  const result = { commits: [commit], offset: 0 };
+  const h = await investigationHarness("CommitSearch", [searchFields], async () => ({ ok: true, json: async () => result }));
+  const change = (id, value) => h.nodes(h.render(), id === "mode" ? "select" : "input")
+    .find(node => node.props.id === `test-${id}`).props.onChange({ target: { value } });
+  for (const field of ["mode", "grep", "file"]) change(field, submitted[field]);
+  h.nodes(h.render(), "form")[0].props.onSubmit({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  for (const field of ["mode", "grep", "file"]) change(field, searchFields[field]);
+  assert.equal(h.calls.length, 1);
+  assert.doesNotMatch(h.html(), /検索に一致した変更パス/u);
+
+  h.nodes(h.render(), "button").find(node => node.props.className === "tag-explorer-select").props.onClick();
+  assert.match(h.html(), /検索に一致した変更パス/u);
+  const selectedDetail = h.nodes(h.render(), React.Fragment).flatMap(fragment => React.Children.toArray(fragment.props.children))
+    .find(node => node.props?.matchingPathsUrl);
+  const url = new URL(selectedDetail.props.matchingPathsUrl, "http://localhost");
+  assert.equal(url.pathname, "/api/repo/commit-search-matching-paths");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    path: "/repo", hash: commit.hash, mode: submitted.mode, grep: submitted.grep, file: submitted.file,
+  });
+});
+
+test("selecting a recovery tip lists its transitive candidate ancestors with the tips-only filter on", async () => {
+  const candidate = (hash, subject, parents, is_tip = false) => ({ hash, subject, parents, is_tip, date: "2026-01-01", author: "author" });
+  const commits = [
+    candidate("tip", "選択する先端", ["parent", "grandparent"], true),
+    candidate("parent", "親候補", ["grandparent"]),
+    candidate("grandparent", "祖父母候補", ["earlier"]),
+    candidate("earlier", "さらに前の祖先候補", []),
+    candidate("other", "別系列の先端", [], true),
+  ];
+  const h = await investigationHarness("RecoveryCandidates", [searchFields, { commits }]);
+  h.nodes(h.render(), "input")[0].props.onChange({ target: { checked: true } });
+  assert.doesNotMatch(h.html(), /親候補|祖父母候補|さらに前の祖先候補/u);
+  h.nodes(h.render(), "button").find(node => node.props.className === "tag-explorer-select").props.onClick();
+  const [preserved] = h.html().match(/<h4>この先端にブランチを付けると一緒に保全される候補<\/h4>.*?<\/section>/u);
+  assert.match(preserved, /親候補.*祖父母候補.*さらに前の祖先候補/u);
+  assert.equal((preserved.match(/祖父母候補/gu)).length, 1);
+  assert.doesNotMatch(preserved, /選択する先端|別系列の先端/u);
+});
 
 test("diff regex input errors appear in the existing search alert", async () => {
   const detail = "正規表現を確認してください";

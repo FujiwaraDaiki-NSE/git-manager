@@ -13,6 +13,7 @@ import {
   containmentRemoteNamespaces,
   containmentRequestQuery,
   containmentSnapshotKey,
+  containmentTypeLabel,
   defaultCommitContainment,
   filterContainmentRefs,
   filterContainmentRemoteRefs,
@@ -128,7 +129,7 @@ test("tip-only filtering uses the peeled commit for annotated tags", () => {
   assert.deepEqual(filterContainmentRefs(refs, "", "tag", refs[2].object_hash), []);
 });
 
-test("compare URL places the immutable investigated commit in base and ref tip in target without execution", () => {
+test("compare URL opens direct comparison with the complete hashes in input order", () => {
   const url = buildContainmentCompareUrl("/project?path=%2Ftmp%2Frepo&tab=flow", pinned, target);
   const parsed = new URL(url, "http://localhost");
   assert.equal(parsed.searchParams.get("tab"), "info");
@@ -137,6 +138,7 @@ test("compare URL places the immutable investigated commit in base and ref tip i
   assert.equal(parsed.searchParams.get("investigationTarget"), target);
   assert.equal(parsed.searchParams.get("investigationMode"), "direct");
   assert.equal(parsed.searchParams.get("path"), "/tmp/repo");
+  assert.equal(parsed.hash, "#commit-compare");
 });
 
 test("CSV exports only matching snapshot refs and protects formula-looking cells", () => {
@@ -145,6 +147,7 @@ test("CSV exports only matching snapshot refs and protects formula-looking cells
   assert.match(csv, /^\uFEFF"pinned_hash","observed_at","ref","type","object_hash","peeled_commit"\r\n/);
   assert.match(csv, /"'=HYPERLINK/);
   assert.match(csv, /"123\.5"/);
+  assert.match(csv, /,"tag",/);
   assert.ok(!csv.includes("refs/heads/main"));
   assert.equal(containmentSnapshotKey("/tmp/repo", { pinned_hash: pinned, observed_at: 123.5 }), `/tmp/repo\u0000${pinned}\u0000123.5`);
 });
@@ -232,12 +235,15 @@ test("JSON export retains selected view conditions, full hashes, and original sn
 });
 
 test("selected-ref Markdown carries pinned evidence, UTC time, and annotated tag identity", () => {
-  const report = buildContainmentRefMarkdown("/tmp/a`repo", refs[2], snapshot);
+  const report = buildContainmentRefMarkdown("/tmp/a`repo", refs[2], { ...snapshot, ref_type: "tag" });
   assert.match(report, /リポジトリ: ``\/tmp\/a`repo``/u);
   assert.ok(report.includes(`調査revision: \`HEAD\``));
   assert.ok(report.includes(`固定コミット: \`${pinned}\``));
   assert.ok(report.includes("1970-01-01T00:02:03.500Z"));
   assert.ok(report.includes("上限に達したため一部の参照のみ"));
+  assert.ok(report.includes("取得対象の種類: タグ"));
+  assert.ok(report.includes("種類：タグ"));
+  assert.deepEqual(refs.map((ref) => containmentTypeLabel(ref.type)), ["ローカルブランチ", "リモート追跡ブランチ", "タグ"]);
   assert.ok(report.includes(`参照: \`refs/tags/release\``));
   assert.ok(report.includes(`ref object: \`${"c".repeat(40)}\``));
   assert.ok(report.includes(`固定先コミット: \`${target}\``));

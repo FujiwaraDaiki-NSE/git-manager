@@ -23,6 +23,7 @@ import {
   worktreeCdCommands,
   sortWorktreeInventory,
   summarizeWorktreeInventory,
+  summarizeWorktreeDirectory,
   worktreeCdCommand,
   worktreeHealth,
   worktreeHealthTokens,
@@ -106,15 +107,17 @@ function WorktreeUnpushedCommits({ lane, path, repoPath, commitSubjects, pathsBy
   );
 }
 
-function WorktreeDirectory({ directory, count, renderRows }: {
+function WorktreeDirectory({ directory, count, decisionCount, dirtyCount, renderRows }: {
   directory: string | null;
-  count: number;
   renderRows: () => ReactNode;
-}) {
+} & ReturnType<typeof summarizeWorktreeDirectory>) {
   const [open, setOpen] = useState(false);
   return (
     <details className="worktree-explorer-directory" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary><code>{directory === null ? "配置ディレクトリ未取得" : directory}</code> <span>（{count}件）</span></summary>
+      <summary>
+        <code>{directory === null ? "配置ディレクトリ未取得" : directory}</code> <span>（{count}件）</span>{" "}
+        <span>判断待ち {decisionCount}件</span>{" "}<span>未コミット変更あり {dirtyCount}件</span>
+      </summary>
       {open && <div className="worktree-explorer-directory-rows">{renderRows()}</div>}
     </details>
   );
@@ -171,8 +174,10 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
   setTargetPath: (path: string) => void;
 }) {
   const options = inventory.filter(canCompareWorktreeHead);
-  const base = options.find((row) => row.worktree.path === basePath)?.worktree.head;
-  const target = options.find((row) => row.worktree.path === targetPath)?.worktree.head;
+  const baseRow = options.find((row) => row.worktree.path === basePath);
+  const targetRow = options.find((row) => row.worktree.path === targetPath);
+  const base = baseRow?.worktree.head;
+  const target = targetRow?.worktree.head;
   const sameWorktree = Boolean(base && target && basePath === targetPath);
   let href = null;
   if (typeof window !== "undefined" && base && target && !sameWorktree) {
@@ -185,6 +190,10 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
       {worktreeBranchLabel(row)} · {worktreeHeadLabel(row)} · {row.worktree.path}
     </option>
   ));
+  const dirtyLabel = (row: WorktreeInventoryRow) => {
+    const dirty = row.lane?.dirty;
+    return dirty === true ? "変更あり" : dirty === false ? "変更なし" : "未取得";
+  };
 
   return (
     <div className="worktree-explorer-head-compare" role="group" aria-label="worktreeのHEAD差分">
@@ -202,6 +211,13 @@ function WorktreeHeadComparison({ inventory, basePath, targetPath, setBasePath, 
           {worktreeOptions}
         </select>
       </label>
+      {(baseRow !== undefined || targetRow !== undefined) && <span role="status">
+        未コミット変更（
+        {baseRow !== undefined && <>比較元 {dirtyLabel(baseRow)}</>}
+        {baseRow !== undefined && targetRow !== undefined && " ／ "}
+        {targetRow !== undefined && <>比較先 {dirtyLabel(targetRow)}</>}
+        ）
+      </span>}
       {href
         ? <a className="worktree-explorer-action" href={href}>HEADの差分を開く</a>
         : <button className="worktree-explorer-action" type="button" disabled>HEADの差分を開く</button>}
@@ -672,7 +688,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
           <WorktreeDirectory
             key={JSON.stringify([project.main_path, directory])}
             directory={directory}
-            count={rows.length}
+            {...summarizeWorktreeDirectory(rows)}
             renderRows={() => renderRows(rows)}
           />
         ))}

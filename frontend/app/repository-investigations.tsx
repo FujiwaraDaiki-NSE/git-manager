@@ -15,7 +15,7 @@ import "./repository-investigations.css";
 const patchLabels = { "<": "Aのみ", ">": "Bのみ", "=": "同等" } as const;
 type PatchMark = keyof typeof patchLabels;
 const patchMarks: PatchMark[] = ["<", ">", "="];
-type Commit = { hash: string; subject: string; date: string; author: string; committer_date?: string; body?: string; mark?: PatchMark; is_tip?: boolean; sources?: { selector: string; message: string }[]; command?: string };
+type Commit = { hash: string; subject: string; date: string; author: string; committer_date?: string; body?: string; mark?: PatchMark; is_tip?: boolean; parents?: string[]; sources?: { selector: string; message: string }[]; command?: string };
 type Result = { commits?: Commit[]; scope?: string; fixed_shas?: string[]; offset?: number; has_more?: boolean; left?: string; right?: string; left_sha?: string; right_sha?: string; command?: string | null; complete?: boolean; unavailable?: string[]; overlaps?: WorktreeOverlap[] };
 async function read<T,>(url: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, cache: "no-store", signal });
@@ -28,7 +28,45 @@ async function read<T,>(url: string, signal: AbortSignal, init?: RequestInit): P
 function formatSearchDate(value: string) {
   return new Date(value).toLocaleString("ja-JP", { timeZoneName: "short" });
 }
-function Detail({ path, hash, searchCommit }: { path: string; hash: string; searchCommit: Commit | undefined }) {
+function MatchingPaths({ url }: { url: string }) {
+  const [data, setData] = useState<{ paths: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void read<{ paths: string[] }>(url, controller.signal).then(setData).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
+    return () => controller.abort();
+  }, [url]);
+  return <section className="tag-explorer-commit">
+    <h4>検索に一致した変更パス{data && `（${data.paths.length}件）`}</h4>
+    {error && <p className="tag-explorer-error" role="alert">一致パスを取得できませんでした。{error}</p>}
+    {!data && !error && <p className="tag-explorer-state" role="status">一致パスを取得中…</p>}
+    {data && (data.paths.length > 0 ? <ul className="repository-investigation-list">
+      {data.paths.map(file => <li key={file}><code>{file}</code></li>)}
+    </ul> : <p className="tag-explorer-note">一致した変更パスはありません。</p>)}
+  </section>;
+}
+
+function recoveryAncestors(commits: Commit[], parents: string[]) {
+  const byHash = new Map(commits.map(commit => [commit.hash, commit]));
+  const ancestors = new Set<string>();
+  const pending = [...parents];
+  while (pending.length > 0) {
+    const hash = pending.pop()!;
+    if (ancestors.has(hash)) continue;
+    ancestors.add(hash);
+    const commit = byHash.get(hash);
+    if (commit?.parents) pending.push(...commit.parents);
+  }
+  return commits.filter(commit => ancestors.has(commit.hash));
+}
+
+function Detail({ path, hash, searchCommit, matchingPathsUrl, preservedAncestors }: {
+  path: string;
+  hash: string;
+  searchCommit: Commit | undefined;
+  matchingPathsUrl: string | null;
+  preservedAncestors: Commit[] | null;
+}) {
   const [data, setData] = useState<CommitDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -44,6 +82,13 @@ function Detail({ path, hash, searchCommit }: { path: string; hash: string; sear
     </p>}
     {data && <p className="tag-explorer-note">{data.subject}</p>}
     {searchCommit?.body?.trim() && <p className="tag-explorer-note repository-investigation-commit-body">{searchCommit.body}</p>}
+    {matchingPathsUrl !== null && <MatchingPaths key={matchingPathsUrl} url={matchingPathsUrl} />}
+    {preservedAncestors !== null && <section className="tag-explorer-commit">
+      <h4>この先端にブランチを付けると一緒に保全される候補</h4>
+      {preservedAncestors.length > 0 ? <ul className="repository-investigation-list">
+        {preservedAncestors.map(commit => <li key={commit.hash} className="tag-explorer-commit-meta"><code>{commit.hash}</code><span>{commit.subject}</span></li>)}
+      </ul> : <p className="tag-explorer-note">一緒に保全される祖先候補はありません。</p>}
+    </section>}
     {error && <p className="tag-explorer-error" role="alert">{error}</p>}{!data && !error && <p className="tag-explorer-state" role="status">取得中…</p>}{data && <><CommitFiles files={data.files} downloadName={`${hash}.tsv`} selectedFileDiffContext={{ repoPath: path, hash: data.hash }} /><PatchView patch={data.patch} patchComplete={!data.patch_truncated} />{data.patch_truncated && <p className="tag-explorer-note">パッチは一部省略されています。</p>}</>}
   </section>;
 }
@@ -62,12 +107,13 @@ function searchDateBounds(since: string, until: string) {
 }
 const searchModes = {
   message: "件名・本文",
+  "message-fixed": "件名・本文・作成者を固定文字列で検索",
   content: "出現数が変わった文字列（git log -S）",
   "diff-regex": "追加・削除行を正規表現で検索（git log -G）",
 };
 const settings = {
   overlaps: ["worktree間の変更パス重なり", "worktree-overlaps", "同じパスを変更中でも、競合するとは限りません。各worktreeの状態を最大4件ずつ並列に取得します。"],
-  search: ["リポジトリ全体のコミット検索", "commit-search", "件名・本文と作成者はGitの正規表現、変更パスはGitのpathspecで検索します。検索対象の参照SHAはページ間で固定します。"],
+  search: ["リポジトリ全体のコミット検索", "commit-search", "件名・本文と作成者は通常Gitの正規表現で検索します。変更パスにはGitのpathspecが使えます。検索対象の参照SHAはページ間で固定します。"],
   recovery: ["到達不能コミットの復旧候補", "recovery-candidates", "現在のref・HEADから到達できない、reflogに残る履歴を表示します。reflog保存期間外は検出できません。復旧コマンドは対象リポジトリで実行してください。"],
   cherry: ["パッチ同等コミットの判定", "patch-equivalence", "パッチ同等＝安全な重複とは限りません。= はパッチ同等、< はAのみ、> はBのみです。共通コミットは表示しません。"],
 };
@@ -123,6 +169,16 @@ function Investigation(props: InvestigationProps) {
   const overlappingPaths = overlaps && new Set(overlaps.map(item => item.path).filter(Boolean));
   const overlappingWorktrees = overlaps && new Set(overlaps.flatMap(item => item.worktrees.map(w => w.worktree)).filter(Boolean));
   const commits = tipsOnly ? data?.commits?.filter(c => c.is_tip === true) : data?.commits;
+  const selectedCommit = commits?.find(commit => commit.hash === selected);
+  const matchingPathsUrl = kind === "search" && selectedCommit && request && request.grep !== "" && (request.mode === "content" || request.mode === "diff-regex")
+    ? `/api/repo/commit-search-matching-paths?${new URLSearchParams({ path, hash: selectedCommit.hash, mode: request.mode, grep: request.grep, file: request.file })}`
+    : null;
+  const preservedAncestors = kind === "recovery" && data?.commits && selectedCommit?.is_tip && selectedCommit.parents
+    ? recoveryAncestors(data.commits, selectedCommit.parents)
+    : null;
+  const rangeDiffCommand = kind === "cherry" && data?.left_sha && data.right_sha
+    ? `git -C ${shellQuote(path)} range-diff ${data.left_sha}...${data.right_sha}`
+    : null;
   const invalidDates = kind === "search" && fields.since !== "" && fields.until !== "" && fields.since > fields.until;
   const dateErrorId = `${inputId}-date-error`;
   const controller = useRef<AbortController | null>(null);
@@ -188,6 +244,10 @@ function Investigation(props: InvestigationProps) {
           {kind === "search" && data.commits && data.commits.length > 0 && <p className="tag-explorer-note">{data.offset! + 1}〜{data.offset! + data.commits.length}件目を表示</p>}
           {data.left && <p className="tag-explorer-note">A: {data.left} @ {data.left_sha?.slice(0, 12)} ／ B: {data.right} @ {data.right_sha?.slice(0, 12)}</p>}
           {data.command && <p className="tag-explorer-note">{kind === "search" && "再現用コマンド（対象リポジトリで実行） "}<code>{data.command}</code>{kind === "search" && <> <CopyButton value={data.command} label="再現用コマンドをコピー" /></>}</p>}
+          {rangeDiffCommand !== null && <>
+            <p className="tag-explorer-note">コミットの対応と修正差分を確認 <code>{rangeDiffCommand}</code> <CopyButton value={rangeDiffCommand} label="range-diff コマンドをコピー" /></p>
+            <p className="tag-explorer-note"><code>!</code> は、Gitが対応候補としたコミット間に内容の差があることを示します。</p>
+          </>}
           {kind === "overlaps" && overlappingPaths && overlappingWorktrees && overlapPairs && <p className="tag-explorer-note">
             {overlappingPaths.size}ファイル・{overlappingWorktrees.size} worktree・{overlapPairs.length}組{data.complete === false && "（取得できたworktreeのみを集計）"}
           </p>}
@@ -293,7 +353,7 @@ function Investigation(props: InvestigationProps) {
         </div>}
         {selected && <>
           <div className="tag-explorer-navigation"><button className="tag-explorer-export" type="button" onClick={() => setSelected(null)}>コミット詳細を閉じる</button></div>
-          <Detail key={selected} path={path} hash={selected} searchCommit={kind === "search" ? commits?.find(c => c.hash === selected) : undefined} />
+          <Detail key={selected} path={path} hash={selected} searchCommit={kind === "search" ? selectedCommit : undefined} matchingPathsUrl={matchingPathsUrl} preservedAncestors={preservedAncestors} />
         </>}
       </div>
     </details>

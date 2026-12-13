@@ -17,6 +17,7 @@ import {
   stashInvestigationMarkdown,
   stashPartLabel,
   stashPathComparison,
+  stashSavedFileDiffCommand,
   stashStagePaths,
   stashUntrackedComparison,
   stashWorktreeOverlap,
@@ -288,5 +289,26 @@ test("stash path comparison deduplicates exact paths across tracked and untracke
     baseOnly: ["Base.txt", "base-only.txt"],
     targetOnly: ["base.txt", "target-only.txt"],
   });
+});
+
+test("saved file comparison scopes the diff to a literal path and selects each saved tree", () => {
+  const file = "dir/it's [saved].txt";
+  const tracked = { files: [{ path: file }] };
+  const empty = { files: [] };
+  const base = { ...stashes[0], tracked, untracked: empty, untracked_parent: null };
+  const target = { ...stashes[1], tracked, untracked: empty, untracked_parent: null };
+  const untracked = { ...target, untracked: tracked, untracked_parent: "e".repeat(40) };
+  const prefix = "git -C '/a repo' diff --no-ext-diff --no-textconv --no-renames";
+  const pathspecs = "-- ':(top,literal)dir/it'\\''s [saved].txt' ':(top,literal,exclude)dir/it'\\''s [saved].txt/'";
+
+  assert.equal(
+    stashSavedFileDiffCommand("/a repo", base, target, file),
+    prefix + " '" + base.hash + "' '" + target.hash + "' " + pathspecs,
+  );
+  assert.equal(
+    stashSavedFileDiffCommand("/a repo", base, untracked, file),
+    prefix + " '" + base.hash + "' '" + target.hash + "^3' " + pathspecs,
+  );
+  assert.equal(stashSavedFileDiffCommand("/a repo", base, target, "absent.txt"), null);
 });
 
