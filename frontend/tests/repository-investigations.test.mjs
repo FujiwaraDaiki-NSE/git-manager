@@ -356,6 +356,37 @@ test("overlaps display the partial aggregation scope and shared paths in each pa
   assert.match(h.html(), /1ファイル・3 worktree・2組（取得できたworktreeのみを集計）/);
 });
 
+test("overlaps can hide paths that are untracked in every reporting worktree", async () => {
+  const a = { worktree: "/repo/a", branch: "refs/heads/topic-a", xy: ["??"] };
+  const b = { worktree: "/repo/b", branch: "refs/heads/topic-b", xy: ["??"] };
+  const c = { worktree: "/repo/c", branch: "refs/heads/topic-c", xy: ["??"] };
+  const overlaps = [
+    { path: "backend/uv.lock", worktrees: [a, b, c] },
+    { path: "src/tracked.ts", worktrees: [a, { ...b, xy: [" M"] }] },
+  ];
+  const h = await investigationHarness("WorktreeOverlaps", [searchFields, { complete: true, overlaps }], undefined, { agentTasks: null, onOpenWorktree() {} });
+  const toggle = () => h.nodes(h.render(), "input").find(input => input.props.type === "checkbox");
+  assert.match(h.html(), /2ファイル・3 worktree・3組/);
+  assert.match(h.html(), /backend\/uv\.lock/);
+  const pairDetails = () => {
+    const [section] = h.nodes(h.render(), "section");
+    return React.Children.toArray(section.props.children[1]).map(detail => detail.type(detail.props));
+  };
+  const hiddenPathButton = h.nodes(pairDetails().find(detail => renderToStaticMarkup(detail).includes("backend/uv.lock")), "button")[0];
+  hiddenPathButton.props.onClick();
+  assert.match(h.html(), /git diff --no-index/);
+  toggle().props.onChange({ target: { checked: true } });
+  assert.match(h.html(), /1ファイル・2 worktree・1組/);
+  assert.doesNotMatch(h.html(), /backend\/uv\.lock/);
+  assert.doesNotMatch(h.html(), /git diff --no-index/);
+  assert.match(h.html(), /src\/tracked\.ts/);
+  const worktreeOptions = React.Children.toArray(h.nodes(h.render(), "select")[0].props.children).map(option => option.props.value);
+  assert.ok(worktreeOptions.includes("/repo/c"));
+  toggle().props.onChange({ target: { checked: false } });
+  assert.match(h.html(), /2ファイル・3 worktree・3組/);
+  assert.match(h.html(), /backend\/uv\.lock/);
+});
+
 test("unavailable worktrees each offer a status command for their own shell-quoted path", async () => {
   const h = await investigationHarness("WorktreeOverlaps", [searchFields, {
     complete: false, unavailable: ["/repo/bva", "/repo/it's missing"], overlaps: [],

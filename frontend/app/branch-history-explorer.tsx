@@ -50,13 +50,17 @@ function shortHash(value: string) {
   return value.slice(0, 8);
 }
 
-function metadataMap(project: ProjectResponse, row: ProjectBranchRow) {
+function tipsForRow(project: ProjectResponse, row: ProjectBranchRow) {
   const result = new Map<string, ProjectBranchCommit>();
   resolveBranchCommits(project, row).forEach((commit) => result.set(commit.hash, commit));
   // Tip metadata is keyed by hash because the order of history_heads is not a
   // contract for metadata order.
   row.tip_commits.forEach((commit) => result.set(commit.hash, commit));
-  return result;
+  return row.history_heads.map((hash) => ({
+    hash,
+    metadata: result.get(hash) ?? null,
+    references: tipReferences(row, hash),
+  }));
 }
 
 function commitEvent(
@@ -136,6 +140,17 @@ function kindLabel(kind: boolean | null) {
   if (kind === true) return "merge";
   if (kind === false) return "通常";
   return "種類未取得";
+}
+
+function tipReferences(row: ProjectBranchRow, hash: string) {
+  const references: string[] = [];
+  if (row.remote_hash === hash && row.remote_ref !== null) references.push(row.remote_ref);
+  row.locals.forEach((lane) => {
+    if (lane.head !== hash) return;
+    const parts = [lane.branch, lane.path].filter((value): value is string => value !== null && value !== "");
+    if (parts.length) references.push(parts.join(" · "));
+  });
+  return references;
 }
 
 export default function BranchHistoryExplorer({
@@ -315,7 +330,7 @@ export default function BranchHistoryExplorer({
     }
   }, [hasBuffered, historyOffset, loading, project.main_path, selectedIdentity, selectedRow]);
 
-  const selectedTips = selectedRow?.history_heads.map((hash) => ({ hash, metadata: selectedRow ? metadataMap(project, selectedRow).get(hash) ?? null : null })) ?? [];
+  const selectedTips = selectedRow ? tipsForRow(project, selectedRow) : [];
   const compareHref = compareBase !== null && compareTarget !== null && compareBase !== compareTarget
     ? buildInvestigationShareUrl(
       `/project?${new URLSearchParams({ path: project.main_path, tab: "info" })}#commit-compare`,
@@ -327,7 +342,7 @@ export default function BranchHistoryExplorer({
   return (
     <section className="branch-history-explorer" aria-labelledby="branch-history-explorer-title">
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary id="branch-history-explorer-title">ブランチ履歴を調査 <span>検索・作成者・日付・CSV・コピー</span></summary>
+        <summary id="branch-history-explorer-title">ブランチ履歴を調査 <span>検索・作成者・コミット日時・CSV・コピー</span></summary>
         <div className="branch-history-explorer-body">
           <div className="branch-history-explorer-heading">
             <div>
@@ -350,7 +365,7 @@ export default function BranchHistoryExplorer({
             </div>
             {selectedRow && <div className="branch-history-explorer-tip" aria-label="選択中ブランチの先端">
               <span>先端</span>
-              {selectedTips.length ? selectedTips.map(({ hash, metadata }) => <code key={hash} title={metadata?.subject ?? undefined}>{shortHash(hash)}{metadata ? ` · ${metadata.subject || "件名未取得"}` : " · メタデータ未取得"}</code>) : <span>未取得</span>}
+              {selectedTips.length ? selectedTips.map(({ hash, metadata, references }) => <code key={hash} title={metadata?.subject ?? undefined}>{shortHash(hash)}{metadata ? ` · ${metadata.subject || "件名未取得"}` : " · メタデータ未取得"}{references.length ? ` · ${references.join(", ")}` : ""}</code>) : <span>未取得</span>}
             </div>}
           </div>
 
@@ -375,9 +390,9 @@ export default function BranchHistoryExplorer({
                 </select>
                 {missingSelectedAuthor && <span className="branch-history-author-note" aria-hidden="true">{missingAuthorLabel}</span>}
               </label>
-              <label><span>開始日（ローカル）</span><input aria-describedby={dateRangeError ? "branch-history-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="履歴の開始日" type="date" value={startDate ?? ""} onChange={(event) => setStartDate(event.target.value === "" ? null : event.target.value)} /></label>
-              <label><span>終了日（ローカル）</span><input aria-describedby={dateRangeError ? "branch-history-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="履歴の終了日" type="date" value={endDate ?? ""} onChange={(event) => setEndDate(event.target.value === "" ? null : event.target.value)} /></label>
-              <label><span>並び順</span><select aria-label="コミットの並び順" value={order} onChange={(event) => setOrder(event.target.value as HistoryOrder)}><option value="git">Gitの履歴順</option><option value="newest">日時が新しい順</option><option value="oldest">日時が古い順</option></select></label>
+              <label><span>コミット日時の開始日（ローカル）</span><input aria-describedby={dateRangeError ? "branch-history-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="コミット日時の開始日" type="date" value={startDate ?? ""} onChange={(event) => setStartDate(event.target.value === "" ? null : event.target.value)} /></label>
+              <label><span>コミット日時の終了日（ローカル）</span><input aria-describedby={dateRangeError ? "branch-history-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="コミット日時の終了日" type="date" value={endDate ?? ""} onChange={(event) => setEndDate(event.target.value === "" ? null : event.target.value)} /></label>
+              <label><span>並び順</span><select aria-label="コミット日時の並び順" value={order} onChange={(event) => setOrder(event.target.value as HistoryOrder)}><option value="git">Gitの履歴順</option><option value="newest">コミット日時が新しい順</option><option value="oldest">コミット日時が古い順</option></select></label>
               <button className="subtle-button" type="button" disabled={!query && kind === "all" && !authorFilter && startDate === null && endDate === null && order === "git"} onClick={() => { setQuery(""); setKind("all"); setSelectedAuthor(null); setStartDate(null); setEndDate(null); setOrder("git"); }}>条件をリセット</button>
               <button className="subtle-button" type="button" disabled={!filtered.length} onClick={exportCsv}>一致する履歴をCSV保存</button>
               {filtered.length > 0 && <CopyButton value={historyHashList(filtered)} label="一致するコミットのハッシュをコピー" />}
@@ -407,7 +422,7 @@ export default function BranchHistoryExplorer({
 
             {records.length === 0 ? <p className="branch-history-explorer-empty" role="status">{selectedRow.history_available ? "このブランチの取得済み履歴はありません。" : "履歴を取得できませんでした。"}</p> : filtered.length === 0 ? <p className="branch-history-explorer-empty" role="status">{noMatchesMessage}</p> : <div className="branch-history-table-wrap" role="region" aria-label={`${selectedRow.name} のコミット履歴`} tabIndex={0}>
               <table className="branch-history-table">
-                <thead><tr><th scope="col">ハッシュ</th><th scope="col">件名</th><th scope="col">作成者</th><th scope="col">日時</th><th scope="col">種類</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
+                <thead><tr><th scope="col">ハッシュ</th><th scope="col">件名</th><th scope="col">作成者</th><th scope="col">コミット日時</th><th scope="col">種類</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
                 <tbody>{shown.map((commit) => <tr key={commit.hash}>
                   <td className="branch-history-hash"><code title={commit.hash}>{shortHash(commit.hash)}</code><CopyButton value={commit.hash} label={`${shortHash(commit.hash)} をコピー`} /></td>
                   <td className="branch-history-subject">{commit.subject ?? "件名未取得"}</td>

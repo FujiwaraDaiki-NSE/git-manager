@@ -24,7 +24,7 @@ import {
   FAVORITES_STORAGE_KEY,
   SAVED_VIEWS_STORAGE_KEY,
   parseSavedViews,
-  homeBranchHref,
+  homeAgentReportHref,
   homeWorktreeSyncHref,
   aggregateAgentCounts,
   findOldActiveReports,
@@ -48,7 +48,6 @@ import {
 } from "./home-overview.mjs";
 import type { HomeCloneSummary } from "./home-overview.mjs";
 import { agentReportKey, agentStateLabel, agentTaskState, deferProjectOrder, projectLatestTime, sortProjects, topAgentTasks } from "./agent-overview.mjs";
-import { agentReportLaneId } from "./agent-timeline-tools.mjs";
 import { useProjectsLiveUpdates, useRepoStream } from "./repo-stream";
 import type { AgentRunState, ProjectSummary, Repo } from "./types";
 
@@ -238,6 +237,9 @@ function ProjectCard({
         <ul className="project-card-clones">
           {cloneGroup.filter((clone) => clone.id !== project.id).map((clone) => {
             const checkout = reposByPath.get(clone.main_path);
+            const aheadLabel = clone.git_status_available ? `↑ 未push ${clone.git.ahead}件` : "↑ 未push 未取得";
+            const aheadHref = clone.git_status_available && clone.git.ahead > 0
+              ? homeWorktreeSyncHref(clone.main_path, "ahead", homeQuery) : null;
             return (
               <li key={clone.id}>
                 <Link href={projectHref(clone.main_path, homeQuery)} prefetch={false}><code>{clone.main_path}</code></Link>
@@ -248,6 +250,9 @@ function ProjectCard({
                   </span>
                 ) : <span>作業場所の明細未取得</span>}
                 {" · "}<span title="未コミットの変更がある作業ディレクトリ数">変更あり {clone.git_status_available ? `${clone.git.dirty}件` : "未取得"}</span>
+                {" · "}<span title="追跡先への未pushコミットがある作業ディレクトリ数（ahead > 0）">
+                  {aheadHref ? <Link href={aheadHref} prefetch={false}>{aheadLabel}</Link> : aheadLabel}
+                </span>
                 {" · "}<span>追加worktree {clone.worktree_count}件</span>
                 {clone.git_status_failed > 0 && (
                   <> · <span>Git状態の取得失敗 {clone.git_status_failed}件{clone.git_status_available ? "（件数は取得できた範囲）" : ""}</span></>
@@ -274,11 +279,12 @@ function ProjectCard({
       {(expandedStatus !== null || topTasks.length > 0) && <div ref={agentListRef} id={agentListId} className={`project-card-agent-list${expandedStatus !== null ? " project-card-agent-list-expanded" : ""}`} aria-label={expandedStatus === null ? "上位ブランチの作業状況" : `${AGENT_SUMMARY_LABELS[expandedStatus]}のブランチ`}>
         {tasks?.map((task) => {
           const taskState = agentTaskState(task);
-          const branchHref = homeBranchHref(target, task.branch, homeQuery);
+          const branchHref = homeAgentReportHref(project, task, reposByPath, homeQuery);
+          const label = task.branch === "(detached)" ? "HEAD切り離し（ブランチなし）" : task.branch || "ブランチ未取得";
           return <div className="agent-task-entry" tabIndex={branchHref ? undefined : -1} key={agentReportKey(task) || task.branch || task.worktree || "agent-report"}>
             <div className="agent-task-row">
               <span title={taskState === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined} className={`agent-task-state ${stateClass(taskState)}`}>{agentStateLabel(taskState)}</span>
-              <strong>{branchHref ? <Link href={branchHref} prefetch={false}>{task.branch}</Link> : task.branch || "ブランチ未取得"}</strong>
+              <strong>{branchHref ? <Link href={branchHref} prefetch={false}>{label}</Link> : label}</strong>
               <span>{task.summary || "報告内容なし"}</span>
             </div>
             <small><time dateTime={task.occurred_at ?? undefined}>{exactDate(task.occurred_at)}</time></small>
@@ -334,7 +340,7 @@ function ProjectCard({
         const task = nextAgentCheck(project, acknowledgements);
         const branch = task ? task.branch : project.next_lane;
         if (!branch) return null;
-        const nextHref = task ? homeBranchHref(target, branch, homeQuery) : workHref("all", project.next_lane_id);
+        const nextHref = task ? homeAgentReportHref(project, task, reposByPath, homeQuery) : workHref("all", project.next_lane_id);
         const label = branch === "(detached)" ? "HEAD切り離し（ブランチなし）" : branch;
         return <div className="project-card-footer"><span>次に確認 {nextHref ? <Link href={nextHref} prefetch={false}><strong>{label}</strong><span aria-hidden="true"> →</span></Link> : <strong>{label}</strong>}{task && <span title={task.status === "merge_ready" ? "agentによる準備完了の報告です。実際のマージ可否を保証しません。" : undefined}> · {task.status === "waiting_for_user" ? "agentが入力待ち" : task.status === "blocked" ? "agentが問題を報告" : task.status === "review_required" ? "agentがレビュー待ち" : task.status === "merge_ready" ? "agentがマージ準備完了を報告" : null}</span>}</span><AgentDecisionDetails decision={task?.decision} compact /></div>;
       })()}
@@ -674,9 +680,7 @@ export default function Page() {
               <summary>実行中のうち24時間以上更新なし {oldActiveReports.length}件</summary>
               <ul className="project-card-clones">
                 {oldActiveReports.map(({ project, task, occurredAt }) => {
-                  const lane = agentReportLaneId(project.id, task, repos);
-                  const href = project.main_path !== null && lane !== null
-                    ? updateProjectUrl(projectHref(project.main_path, homeQuery), { lane }) : null;
+                  const href = homeAgentReportHref(project, task, repos, homeQuery);
                   const branch = task.branch === "(detached)" ? "HEAD切り離し（ブランチなし）" : task.branch;
                   const label = `${project.name} / ${branch === null ? "ブランチ未取得" : branch}`;
                   return <li key={JSON.stringify([project.id, task.branch])}>

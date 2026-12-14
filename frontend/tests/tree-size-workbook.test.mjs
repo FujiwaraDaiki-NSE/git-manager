@@ -11,6 +11,7 @@ import {
   workbookDirectoryDeltas,
   workbookThresholdCrossings,
   workbookSameSizeContentChanges,
+  workbookMovedFiles,
   workbookMarkdown,
 } from "../app/tree-size-workbook-tools.mjs";
 import { responseError } from "../app/tree-sizes-tools.mjs";
@@ -185,6 +186,21 @@ test("same-size content changes require two blobs with known equal sizes and dif
   assert.deepEqual(workbookSameSizeContentChanges(changes), [
     { before: a, after: changed },
   ]);
+});
+test("moved file candidates pair one deleted and one added path with the same blob SHA", () => {
+  const moved = { ...a, path: "old/path.txt", hash: "e".repeat(40) };
+  const destination = { ...moved, path: "new/path.txt" };
+  const unchanged = { ...b, path: "kept.txt" };
+  const changes = workbookDelta(complete([moved, unchanged]), complete([destination, unchanged]));
+  assert.deepEqual(workbookMovedFiles(changes), [{ before: moved, after: destination }]);
+  assert.deepEqual(workbookMovedFiles(workbookDelta(
+    { ...complete([moved]), truncated: true },
+    complete([destination]),
+  )), []);
+  assert.deepEqual(workbookMovedFiles(workbookDelta(
+    complete([moved, { ...moved, path: "old/duplicate.txt" }]),
+    complete([destination]),
+  )), []);
 });
 test("baseline errors show the API reason and mention retention only after success", async () => {
   const detail = "単一のコミットハッシュまたはGit refで指定してください";

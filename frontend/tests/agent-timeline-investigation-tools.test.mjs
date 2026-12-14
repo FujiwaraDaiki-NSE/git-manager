@@ -593,15 +593,17 @@ test("filter parameters and project map are explicit, while invalid values never
   assert.deepEqual(filterTimelineSnapshot({ currentRows: [{ project: projectA, task: row }], history: [row] }, filters(), map).history.map((item) => item.event_id), ["row"]);
 });
 
-test("current and history search include decision question and options and accept null", () => {
+test("current and history search include decision question, options and links and accept null", () => {
+  const url = "https://github.com/example/project/pull/42";
   const reports = [
     { ...event("question", "2026-10-01T10:00:00+09:00"), decision: { question: "質問専用語", options: [], links: [] } },
     { ...event("option", "2026-10-01T10:00:00+09:00"), decision: { question: "判断内容", options: ["選択肢専用語"], links: [] } },
+    { ...event("link", "2026-10-01T10:00:00+09:00"), decision: { question: "判断内容", options: [], links: ["https://example.com", url] } },
     { ...event("null", "2026-10-01T10:00:00+09:00"), decision: null },
   ];
   const rows = reports.map((task) => ({ project: projectA, task }));
   const map = new Map([[projectA.id, projectA]]);
-  for (const [query, expected] of [["質問専用語", ["question"]], ["選択肢専用語", ["option"]], ["存在しない語", []], ["", ["question", "option", "null"]]]) {
+  for (const [query, expected] of [["質問専用語", ["question"]], ["選択肢専用語", ["option"]], [url, ["link"]], ["存在しない語", []], ["", ["question", "option", "link", "null"]]]) {
     assert.deepEqual(filterTimelineCurrentRows(rows, filters({ query })).map(({ task }) => task.event_id), expected);
     assert.deepEqual(filterTimelineHistoryEvents(reports, filters({ query }), map).map((item) => item.event_id), expected);
   }

@@ -64,6 +64,7 @@ type ReportContext = {
   inputCurrent: boolean | null;
 };
 type LoadState = "idle" | "loading" | "ready" | "error";
+type InventoryKind = "untracked" | "tracked";
 type Outcome = "all" | "ignored" | "tracked" | "negation" | "unmatched";
 
 const OUTCOME_LABELS: { value: Outcome; label: string }[] = [
@@ -156,6 +157,7 @@ function EntryTable({ entries, empty, label, selection }: {
 export default function IgnoreInspector({ path }: { path: string }) {
   const [open, setOpen] = useState(false);
   const [inventoryState, setInventoryState] = useState<LoadState>("idle");
+  const [inventoryKind, setInventoryKind] = useState<InventoryKind>("untracked");
   const [inventory, setInventory] = useState<InventoryResponse | null>(null);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [inventoryQuery, setInventoryQuery] = useState("");
@@ -190,6 +192,7 @@ export default function IgnoreInspector({ path }: { path: string }) {
     inventoryKeyRef.current = null;
     checkKeyRef.current = null;
     setInventoryState("idle");
+    setInventoryKind("untracked");
     setInventory(null);
     setInventoryError(null);
     setInventoryQuery("");
@@ -260,17 +263,33 @@ export default function IgnoreInspector({ path }: { path: string }) {
   const checkInputCurrent = checkedPaths !== null && ignoreCandidatesMatchResult(candidates, checkedPaths);
   const checkCounts = useMemo(() => summarizeIgnoreOutcomes(checkResult === null ? [] : checkResult.results) as Record<Outcome, number>, [checkResult]);
   const visibleCheck = useMemo(() => checkResult === null ? [] : filterIgnoreEntriesByOutcome(checkResult.results, checkOutcome) as IgnoreEntry[], [checkResult, checkOutcome]);
+  const inventoryHasFilters = inventoryQuery.trim() !== "" || inventoryDirectory !== IGNORE_DIRECTORY_ALL || inventorySourceKey !== null || inventoryRule !== null || inventoryOrder !== "asc";
+  const clearInventoryFilters = () => {
+    setInventoryQuery("");
+    setInventoryDirectory(IGNORE_DIRECTORY_ALL);
+    setInventorySourceKey(null);
+    setInventoryRule(null);
+    setInventoryOrder("asc");
+    setInventoryPage(1);
+  };
 
-  const loadInventory = () => {
+  const loadInventory = (kind: InventoryKind) => {
     inventoryControllerRef.current?.abort();
     const controller = new AbortController();
     const requestKey = path + ":inventory:" + ++requestSequenceRef.current;
     inventoryControllerRef.current = controller;
     inventoryKeyRef.current = requestKey;
+    if (kind !== inventoryKind) {
+      setInventory(null);
+      clearInventoryFilters();
+      setSelectedPaths([]);
+    }
+    setInventoryKind(kind);
     setInventoryState("loading");
     setInventoryError(null);
     setInventoryExportStatus("");
-    void fetch("/api/repo/ignored?path=" + encodeURIComponent(path), { cache: "no-store", signal: controller.signal })
+    const endpoint = kind === "tracked" ? "/api/repo/ignored-tracked" : "/api/repo/ignored";
+    void fetch(endpoint + "?path=" + encodeURIComponent(path), { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(await responseError(response));
         return await response.json() as InventoryResponse;
@@ -347,15 +366,6 @@ export default function IgnoreInspector({ path }: { path: string }) {
       });
   };
 
-  const inventoryHasFilters = inventoryQuery.trim() !== "" || inventoryDirectory !== IGNORE_DIRECTORY_ALL || inventorySourceKey !== null || inventoryRule !== null || inventoryOrder !== "asc";
-  const clearInventoryFilters = () => {
-    setInventoryQuery("");
-    setInventoryDirectory(IGNORE_DIRECTORY_ALL);
-    setInventorySourceKey(null);
-    setInventoryRule(null);
-    setInventoryOrder("asc");
-    setInventoryPage(1);
-  };
   const toggleSelectedPath = (selected: string) => {
     setSelectedPaths((current) => current.includes(selected) ? current.filter((item) => item !== selected) : [...current, selected]);
   };
@@ -365,7 +375,7 @@ export default function IgnoreInspector({ path }: { path: string }) {
   };
   const inventoryReportContext = (): ReportContext => ({
     repository: path,
-    scope: selectedInventory.length > 0 ? "一覧から選択したパス" : "無視済み一覧の絞り込み結果（全ページ）",
+    scope: selectedInventory.length > 0 ? "一覧から選択したパス" : inventoryKind === "tracked" ? "追跡済みでルールに一致する一覧の絞り込み結果（全ページ）" : "無視済み一覧の絞り込み結果（全ページ）",
     filters: selectedInventory.length > 0 ? ["選択したパス。現在の絞り込み外の選択も含みます。"] : [
       "検索: " + (inventoryQuery.trim() === "" ? "すべて" : inventoryQuery),
       "ディレクトリ: " + (inventoryDirectory === IGNORE_DIRECTORY_ALL ? "すべて" : inventoryDirectory),
@@ -373,9 +383,10 @@ export default function IgnoreInspector({ path }: { path: string }) {
       "ルール: " + (inventoryRule === null ? "すべて" : formatRule(inventoryRule) + " " + formatPattern(inventoryRule)),
       "パス順: " + (inventoryOrder === "asc" ? "昇順" : "降順"),
     ],
-    inventoryTruncated: inventory === null ? null : inventory.truncated,
+    inventoryTruncated: inventory === null || (inventoryKind === "tracked" && !inventory.truncated) ? null : inventory.truncated,
     inputCurrent: null,
   });
+  const inventoryLabel = inventoryKind === "tracked" ? "追跡済みでルールに一致する一覧" : "無視済みファイル一覧";
 
   return <details className="ignore-inspector" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary id="ignore-inspector-title">無視されるファイルと理由を調べる <span>一覧・候補判定・CSV</span></summary>
@@ -389,13 +400,13 @@ export default function IgnoreInspector({ path }: { path: string }) {
       </div>
 
       <section className="ignore-inspector-section" aria-labelledby="ignore-inventory-title" aria-busy={inventoryState === "loading"}>
-        <div className="ignore-inspector-section-heading"><div><h4 id="ignore-inventory-title">無視済みファイル一覧</h4><p>未追跡かつGitが無視しているパスを、最大1,000件・1MiBまで表示します。</p></div><button type="button" className="primary-action" disabled={inventoryState === "loading"} onClick={loadInventory}>{inventoryState === "loading" ? "一覧を取得中…" : inventoryState === "idle" ? "一覧を取得" : "一覧を再取得"}</button></div>
-        {inventoryState === "error" && <p className="ignore-inspector-error" role="alert">無視済みファイル一覧を取得できませんでした。{inventoryError && <span>（{inventoryError}）</span>}{inventory !== null && <span>以下は前回取得した一覧です。</span>}</p>}
+        <div className="ignore-inspector-section-heading"><div><h4 id="ignore-inventory-title">{inventoryKind === "tracked" ? "追跡済みでルールに一致するファイル一覧" : "無視済みファイル一覧"}</h4><p>{inventoryKind === "tracked" ? "追跡済みでGitのignoreルールに一致するパスを、最大1,000件・1MiBまで表示します。" : "未追跡かつGitが無視しているパスを、最大1,000件・1MiBまで表示します。"}</p></div><div><button type="button" className="primary-action" disabled={inventoryState === "loading"} onClick={() => loadInventory("untracked")}>{inventoryState === "loading" && inventoryKind === "untracked" ? "一覧を取得中…" : inventoryKind === "tracked" ? "未追跡の一覧を取得" : inventoryState === "idle" ? "一覧を取得" : "一覧を再取得"}</button><button type="button" className="subtle-button" disabled={inventoryState === "loading"} onClick={() => loadInventory("tracked")}>{inventoryState === "loading" && inventoryKind === "tracked" ? "追跡済み一覧を取得中…" : "追跡済みでルールに一致する一覧を取得"}</button></div></div>
+        {inventoryState === "error" && <p className="ignore-inspector-error" role="alert">{inventoryKind === "tracked" ? "追跡済みでルールに一致する一覧を取得できませんでした。" : "無視済みファイル一覧を取得できませんでした。"}{inventoryError && <span>（{inventoryError}）</span>}{inventory !== null && <span>以下は前回取得した一覧です。</span>}</p>}
         {inventory && <>
-          <div className="ignore-inspector-tools" role="group" aria-label="無視済みファイル一覧の絞り込み">
-            <label className="ignore-inspector-search"><span>一覧を検索</span><input type="search" value={inventoryQuery} onChange={(event) => { setInventoryQuery(event.target.value); setInventoryPage(1); }} placeholder="パス・ルールを検索" aria-label="無視済みファイル一覧を検索" /></label>
-            <label><span>ディレクトリ</span><select value={inventoryDirectory} onChange={(event) => { setInventoryDirectory(event.target.value); setInventoryPage(1); }} aria-label="無視済みファイル一覧をディレクトリで絞り込み"><option value={IGNORE_DIRECTORY_ALL}>すべて</option>{inventoryDirectories.map((directory) => <option key={directory} value={directory}>{directory === IGNORE_DIRECTORY_ROOT ? "ルート" : directory}</option>)}</select></label>
-            <label><span>ルール元</span><select value={inventorySourceKey === null ? "" : inventorySourceKey} onChange={(event) => { setInventorySourceKey(event.target.value === "" ? null : event.target.value); setInventoryRule(null); setInventoryPage(1); }} aria-label="無視済みファイル一覧をルール元で絞り込み"><option value="">すべて</option>{inventorySources.map((item) => <option key={JSON.stringify(item.source)} value={JSON.stringify(item.source)}>{sourceLabel(item.source)}（{item.count}件）</option>)}{inventorySourceKey !== null && !inventorySources.some((item) => JSON.stringify(item.source) === inventorySourceKey) && <option value={inventorySourceKey}>{sourceLabel(JSON.parse(inventorySourceKey) as string | null)}（0件）</option>}</select></label>
+          <div className="ignore-inspector-tools" role="group" aria-label={inventoryLabel + "の絞り込み"}>
+            <label className="ignore-inspector-search"><span>一覧を検索</span><input type="search" value={inventoryQuery} onChange={(event) => { setInventoryQuery(event.target.value); setInventoryPage(1); }} placeholder="パス・ルールを検索" aria-label={inventoryLabel + "を検索"} /></label>
+            <label><span>ディレクトリ</span><select value={inventoryDirectory} onChange={(event) => { setInventoryDirectory(event.target.value); setInventoryPage(1); }} aria-label={inventoryLabel + "をディレクトリで絞り込み"}><option value={IGNORE_DIRECTORY_ALL}>すべて</option>{inventoryDirectories.map((directory) => <option key={directory} value={directory}>{directory === IGNORE_DIRECTORY_ROOT ? "ルート" : directory}</option>)}</select></label>
+            <label><span>ルール元</span><select value={inventorySourceKey === null ? "" : inventorySourceKey} onChange={(event) => { setInventorySourceKey(event.target.value === "" ? null : event.target.value); setInventoryRule(null); setInventoryPage(1); }} aria-label={inventoryLabel + "をルール元で絞り込み"}><option value="">すべて</option>{inventorySources.map((item) => <option key={JSON.stringify(item.source)} value={JSON.stringify(item.source)}>{sourceLabel(item.source)}（{item.count}件）</option>)}{inventorySourceKey !== null && !inventorySources.some((item) => JSON.stringify(item.source) === inventorySourceKey) && <option value={inventorySourceKey}>{sourceLabel(JSON.parse(inventorySourceKey) as string | null)}（0件）</option>}</select></label>
             <button type="button" className="ignore-inspector-order" onClick={() => { setInventoryOrder((value) => value === "asc" ? "desc" : "asc"); setInventoryPage(1); }} aria-label={"パス順を" + (inventoryOrder === "asc" ? "降順" : "昇順") + "に変更"}>{inventoryOrder === "asc" ? "パス順 ↑" : "パス順 ↓"}</button>
           </div>
           <details className="ignore-inspector-rules">
@@ -417,11 +428,11 @@ export default function IgnoreInspector({ path }: { path: string }) {
             </div>
             {selectedInventory.length > 0 && <p>{selectedCandidateText.error === null ? "候補入力を選択したパスに置き換えます（最大" + IGNORE_PATH_LIMIT + "件）。" : selectedCandidateText.error}</p>}
           </div>
-          <EntryTable entries={inventoryPagination.entries} empty={inventory.entries.length === 0 ? "無視されている未追跡ファイルはありません。" : "条件に一致するファイルはありません。"} label="無視済みファイル一覧の現在のページ" selection={{ paths: selectedPaths, onToggle: toggleSelectedPath }} />
-          <nav className="ignore-inspector-pagination" aria-label="無視済み一覧のページ">
+          <EntryTable entries={inventoryPagination.entries} empty={inventory.entries.length === 0 ? (inventoryKind === "tracked" ? "ignoreルールに一致する追跡済みファイルはありません。" : "無視されている未追跡ファイルはありません。") : "条件に一致するファイルはありません。"} label={inventoryKind === "tracked" ? "追跡済みでルールに一致する一覧の現在のページ" : "無視済みファイル一覧の現在のページ"} selection={{ paths: selectedPaths, onToggle: toggleSelectedPath }} />
+          <nav className="ignore-inspector-pagination" aria-label={inventoryLabel + "のページ"}>
             <label><span>1ページの件数</span><select value={inventoryPageSize} onChange={(event) => { setInventoryPageSize(Number(event.target.value)); setInventoryPage(1); }}>{IGNORE_PAGE_SIZES.map((size: number) => <option key={size} value={size}>{size}件</option>)}</select></label>
             <span role="status">{inventoryPagination.start}–{inventoryPagination.end} / {inventoryPagination.total}件 · {inventoryPagination.page} / {inventoryPagination.pageCount}ページ</span>
-            <div><button type="button" className="subtle-button" aria-label="無視済み一覧の最初のページ" disabled={inventoryPage === 1} onClick={() => setInventoryPage(1)}>最初</button><button type="button" className="subtle-button" aria-label="無視済み一覧の前のページ" disabled={inventoryPage === 1} onClick={() => setInventoryPage((current) => current - 1)}>前へ</button><button type="button" className="subtle-button" aria-label="無視済み一覧の次のページ" disabled={inventoryPage === inventoryPagination.pageCount} onClick={() => setInventoryPage((current) => current + 1)}>次へ</button><button type="button" className="subtle-button" aria-label="無視済み一覧の最後のページ" disabled={inventoryPage === inventoryPagination.pageCount} onClick={() => setInventoryPage(inventoryPagination.pageCount)}>最後</button></div>
+            <div><button type="button" className="subtle-button" aria-label={inventoryLabel + "の最初のページ"} disabled={inventoryPage === 1} onClick={() => setInventoryPage(1)}>最初</button><button type="button" className="subtle-button" aria-label={inventoryLabel + "の前のページ"} disabled={inventoryPage === 1} onClick={() => setInventoryPage((current) => current - 1)}>前へ</button><button type="button" className="subtle-button" aria-label={inventoryLabel + "の次のページ"} disabled={inventoryPage === inventoryPagination.pageCount} onClick={() => setInventoryPage((current) => current + 1)}>次へ</button><button type="button" className="subtle-button" aria-label={inventoryLabel + "の最後のページ"} disabled={inventoryPage === inventoryPagination.pageCount} onClick={() => setInventoryPage(inventoryPagination.pageCount)}>最後</button></div>
           </nav>
           <p className="ignore-inspector-download" role="status" aria-live="polite">{inventoryExportStatus}</p>
         </>}

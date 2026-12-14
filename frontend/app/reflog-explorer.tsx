@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import CommitFiles from "./commit-files";
+import CommitContainment from "./commit-containment";
 import CopyButton from "./copy-button";
 import PatchView from "./patch-view";
 import {
@@ -610,6 +611,12 @@ export default function ReflogExplorer({ path: mainPath, projectWorktrees }: Ref
                   <p className="reflog-explorer-note">{olderRecord === null
                     ? inventory.truncated ? "ひとつ前の記録は取得範囲外です。" : "取得済みの履歴にひとつ前の記録はありません。"
                     : "比較に必要なコミットIDを取得できませんでした。"}</p>
+                )}
+                {olderRecord !== null && isReflogCommitHash(olderRecord.hash) && (
+                  <section className="reflog-explorer-before-containment">
+                    <h4>操作前のコミットを含む参照</h4>
+                    <CommitContainment key={`${path}:${olderRecord.hash}`} path={path} initialRevision={olderRecord.hash} />
+                  </section>
                 )}
                 <dl className="reflog-explorer-operation-meta"><div><dt>操作種別</dt><dd>{reflogOperationKind(selectedRecord) ?? "操作種別未取得"}</dd></div><div><dt>日時</dt><dd>{exactDate(selectedRecord.date)}</dd></div><div><dt>actor</dt><dd>{selectedRecord.actor || "actor未取得"}</dd></div><div><dt>message</dt><dd>{messageValue(selectedRecord)}</dd></div></dl>
               </section>

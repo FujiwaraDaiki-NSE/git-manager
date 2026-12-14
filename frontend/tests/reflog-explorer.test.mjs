@@ -50,6 +50,7 @@ function explorer(inventory) {
       useMemo: (compute) => compute(),
     },
     "./commit-files": { default: () => null },
+    "./commit-containment": { default: () => null },
     "./copy-button": { default: () => null },
     "./patch-view": { default: () => null },
     "./reflog-explorer.css": {},
@@ -95,6 +96,7 @@ test("同じコミットの操作を切り替えても詳細欄を維持し、�
   button("操作を表示").onClick();
   const firstPane = pane();
   assert.deepEqual(firstPane.props, { path, hash });
+  assert.equal(get((node) => node.props.initialRevision === records[1].hash).props.path, path);
   assert.ok(find(detail(), (node) => node.props.children === records[0].message));
   assert.ok(find(detail(), (node) => node.props.children === new Date(records[0].date).toLocaleString("ja-JP")));
 
@@ -103,6 +105,7 @@ test("同じコミットの操作を切り替えても詳細欄を維持し、�
   assert.equal(pane().key, firstPane.key);
   assert.ok(find(detail(), (node) => node.props.children === records[1].message));
   assert.ok(find(detail(), (node) => node.props.children === new Date(records[1].date).toLocaleString("ja-JP")));
+  assert.equal(get((node) => node.props.initialRevision === records[2].hash).props.path, path);
 
   button("次の操作 →").onClick();
   assert.notEqual(pane().key, firstPane.key);

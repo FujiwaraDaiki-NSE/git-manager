@@ -2,7 +2,7 @@
 import asyncio
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
-from app import investigation, compare
+from app import investigation, compare, ignore_inspector
 from pydantic import BaseModel, Field
 
 
@@ -56,6 +56,13 @@ def create_router(known_repo, repo_lock, pool):
     @router.post("/untracked-paths")
     async def untracked_paths(body: UntrackedPathsRequest):
         return await execute(body.path, investigation.untracked_paths, body.paths)
+
+    @router.get("/ignored-tracked")
+    async def ignored_tracked(path: str):
+        result = await execute(path, ignore_inspector.inventory_ignored_tracked)
+        if result is None:
+            raise HTTPException(502, "追跡済みでignoreルールに一致するファイルを取得できませんでした")
+        return result
 
     @router.get("/commit-search")
     async def search(

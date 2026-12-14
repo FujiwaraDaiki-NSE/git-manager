@@ -157,6 +157,7 @@ function currentRowSearchValues(row) {
     row?.task?.worktree,
     row?.task?.decision?.question,
     row?.task?.decision?.options.join("\n"),
+    row?.task?.decision?.links.join("\n"),
   ];
 }
 
@@ -171,6 +172,7 @@ function historySearchValues(event, projectById) {
     event?.worktree,
     event?.decision?.question,
     event?.decision?.options.join("\n"),
+    event?.decision?.links.join("\n"),
   ];
 }
 

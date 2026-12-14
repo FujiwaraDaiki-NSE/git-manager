@@ -399,11 +399,12 @@ test("a decision card with a report identity offers a memo even without a questi
   assert.match(html, /未確認の判断待ち · 2件/);
 });
 
-test("履歴ではその報告の保存済みメモだけを表示し、編集と削除ができる", () => {
+test("報告ごとに履歴のメモを別タブの保存・削除と同期し、編集中の下書きを保持する", () => {
   const report = event("previous", "2026-10-19T01:00:00Z", { status: "waiting_for_user" });
   const storageKey = `gitdash.agent-timeline-memo:${JSON.stringify([report.project_id, { eventId: report.event_id, sequence: report.sequence }])}`;
   const storage = new Map([[storageKey, "前の報告のメモ"]]);
   const window = new EventTarget();
+  const sync = (key) => window.dispatchEvent(Object.assign(new Event("storage"), { key }));
   let state;
   let cursor;
   let effect;
@@ -411,7 +412,7 @@ test("履歴ではその報告の保存済みメモだけを表示し、編集�
     useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = initial;
-      return [state[index], (value) => { state[index] = value; }];
+      return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
     },
     useEffect(callback) { effect = callback; },
   }, {
@@ -437,15 +438,31 @@ test("履歴ではその報告の保存済みメモだけを表示し、編集�
   other.cleanup();
 
   const historical = memoFor(report);
-  const details = historical.render();
-  const [textarea] = details.props.children[1].props.children;
-  assert.equal(textarea.props.value, "前の報告のメモ");
-  textarea.props.onChange({ currentTarget: { value: "編集したメモ" } });
+  const textarea = () => find(historical.render(), (node) => node.type === "textarea").props;
+  assert.equal(textarea().value, "前の報告のメモ");
+  storage.set(storageKey, "別タブで更新");
+  sync("other");
+  assert.equal(textarea().value, "前の報告のメモ");
+  sync(storageKey);
+  assert.equal(textarea().value, "別タブで更新");
+  storage.delete(storageKey);
+  sync(storageKey);
+  assert.equal(historical.render(), null);
+  storage.set(storageKey, "別タブで再保存");
+  sync(storageKey);
+  textarea().onChange({ currentTarget: { value: "編集したメモ" } });
+  storage.set(storageKey, "編集中に別タブで更新");
+  sync(storageKey);
+  assert.equal(textarea().value, "編集したメモ");
+  storage.delete(storageKey);
+  sync(storageKey);
+  assert.equal(textarea().value, "編集したメモ");
   const [, actions] = historical.render().props.children[1].props.children;
   const [save, remove] = actions.props.children;
+  assert.equal(remove.props.disabled, true);
   save.props.onClick();
   assert.equal(storage.get(storageKey), "編集したメモ");
-  remove.props.onClick();
+  find(historical.render(), (node) => node.props.children === "削除").props.onClick();
   assert.equal(storage.has(storageKey), false);
   assert.equal(historical.render(), null);
   historical.cleanup();

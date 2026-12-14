@@ -93,3 +93,60 @@ test("参照先がコミットのときだけ照合し、一致なしや状態�
   const prunable = { ...main, state: "prunable" };
   assert.match(render(detail, [prunable], []), /\/repo\/main.*参照先なし.*Git状態は未取得/);
 });
+
+test("タグ対象コミットと選択したworktreeの固定HEADを直接比較できる", () => {
+  const target = { name: "v0.2.101", peeled_type: "commit", peeled_hash: "a".repeat(40), hash: "b".repeat(40) };
+  const main = worktree("/repo/main", "c".repeat(40), "main");
+  const unborn = worktree("/repo/unborn", "0".repeat(40), "unborn");
+  let comparisonPath = "";
+  const comparisonReact = {
+    useState: () => [comparisonPath, (value) => { comparisonPath = value; }],
+  };
+  const Compare = () => null;
+  const { TagWorktreeComparison } = new Function("require", "exports", `${outputText}\nreturn { TagWorktreeComparison };`)(
+    (id) => {
+      if (id === "react") return comparisonReact;
+      if (id === "./commit-compare") return { default: Compare };
+      return Object.hasOwn(dependencies, id) ? dependencies[id] : require(id);
+    },
+    {},
+  );
+  const render = () => {
+    return TagWorktreeComparison({ detail: target, worktrees: [main, unborn], path: "/repo" });
+  };
+  const findNode = (tree, predicate) => {
+    let found;
+    const visit = (node) => {
+      if (found || !node || typeof node !== "object") return;
+      if (predicate(node)) {
+        found = node;
+        return;
+      }
+      if (node.props) {
+        const children = Array.isArray(node.props.children) ? node.props.children : [node.props.children];
+        children.forEach(visit);
+      }
+    };
+    visit(tree);
+    return found;
+  };
+  const first = render();
+  const select = findNode(first, (node) => node.type === "select" && node.props["aria-label"] === "タグ対象コミットと比較するworktree");
+  assert.equal(select.props.value, "");
+  select.props.onChange({ target: { value: main.path } });
+  const selected = render();
+  const compare = findNode(selected, (node) => node.type === Compare);
+  assert.deepEqual(compare.props.laneComparison, {
+    base: target.peeled_hash,
+    target: main.head,
+    baseLabel: "v0.2.101 → mainのHEAD",
+    directLabel: "タグ対象コミット → worktree HEADを比較",
+    supportsMergeBase: false,
+  });
+  assert.match(renderToStaticMarkup(selected), /比較対象はコミット済みの内容です/);
+  const unbornSelect = findNode(selected, (node) => node.type === "select" && node.props["aria-label"] === "タグ対象コミットと比較するworktree");
+  unbornSelect.props.onChange({ target: { value: unborn.path } });
+  const unavailable = render();
+  assert.equal(findNode(unavailable, (node) => node.type === Compare), undefined);
+  assert.match(renderToStaticMarkup(unavailable), /完全なコミットSHAを取得できないため比較できません/);
+});

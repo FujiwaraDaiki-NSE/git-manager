@@ -374,7 +374,7 @@ test("オープンPRの取得結果から件数と照会時刻を表示する", 
   assert.match(attention, /PR #2.*<strong>CI修正<\/strong>.*CI 失敗/);
   assert.match(attention, /href="\/project\?path=%2Frepo&amp;tab=lanes&amp;lane=local%3Aready"><code>ready<\/code>/);
   assert.deepEqual(prNumbers(all), ["PR #1", "PR #2", "PR #3", "PR #4"]);
-  assert.match(all, /すべてのオープンPR（4件）.*オープンPRを検索.*4 \/ 4 件表示/);
+  assert.match(all, /すべてのオープンPR（4件）.*オープンPRを検索.*placeholder="番号・題名・作成元・URL・先端SHA".*4 \/ 4 件表示/);
   assert.match(all, /取り込み先.*<option value="main">main<\/option>.*type="checkbox".*Draftを除く/);
   assert.equal(all.match(/<option value="main">/g).length, 1);
   assert.match(all, /確認済み.*同一リポジトリ · <code>example\/renamed:ready<\/code> → <code>main<\/code>.*レビュー依頼先 alice · 一部未取得.*<dt>レビュー<\/dt><dd>レビュー承認<\/dd>.*<dt>CI<\/dt><dd>CI 成功<\/dd>/);

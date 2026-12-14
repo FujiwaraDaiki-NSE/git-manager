@@ -120,11 +120,15 @@ const settings = {
 function overlapBranchLabel(branch: string | null | undefined) {
   return branch === null ? "detached HEAD（ブランチなし）" : branch?.replace(/^refs\/heads\//, "") || "未取得";
 }
+function isUntrackedOnlyOverlap(item: WorktreeOverlap) {
+  return item.worktrees.length > 0 && item.worktrees.every(worktree => worktree.xy.length > 0 && worktree.xy.every(xy => xy === "??"));
+}
 
 function WorktreePairDetails({ pair }: { pair: WorktreeOverlapPair }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [left, right] = pair.worktrees;
-  const command = buildWorktreeOverlapDiffCommand(left.worktree, right.worktree, selectedPath);
+  const activeSelectedPath = selectedPath !== null && pair.paths.includes(selectedPath) ? selectedPath : null;
+  const command = buildWorktreeOverlapDiffCommand(left.worktree, right.worktree, activeSelectedPath);
   return <details className="tag-explorer-commit">
     <summary className="tag-explorer-collapse-label">
       <strong>{overlapBranchLabel(left.branch)} ／ {overlapBranchLabel(right.branch)}</strong>（{pair.paths.length}件）
@@ -132,10 +136,10 @@ function WorktreePairDetails({ pair }: { pair: WorktreeOverlapPair }) {
     <div className="tag-explorer-commit-meta"><code>{left.worktree}</code><code>{right.worktree}</code></div>
     <ul className="repository-investigation-list">
       {pair.paths.map(path => <li key={path}>
-        <button className="tag-explorer-select" type="button" aria-pressed={path === selectedPath} onClick={() => setSelectedPath(path)}><code>{path}</code></button>
+        <button className="tag-explorer-select" type="button" aria-pressed={path === activeSelectedPath} onClick={() => setSelectedPath(path)}><code>{path}</code></button>
       </li>)}
     </ul>
-    {selectedPath !== null && (pair.deletedPaths.has(selectedPath)
+    {activeSelectedPath !== null && (pair.deletedPaths.has(activeSelectedPath)
       ? <p className="tag-explorer-note">片方のworktreeでこのパスが削除されているため、比較できません。</p>
       : command === null
         ? <p className="tag-explorer-note">比較コマンドを作れません。絶対パスが未取得です。</p>
@@ -158,13 +162,15 @@ function Investigation(props: InvestigationProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [pageLoading, setPageLoading] = useState<string | null>(null);
   const [overlapWorktree, setOverlapWorktree] = useState("");
+  const [excludeUntrackedOnly, setExcludeUntrackedOnly] = useState(false);
   const [tipsOnly, setTipsOnly] = useState(false);
   const [overlapPathQuery, setOverlapPathQuery] = useState("");
+  const visibleOverlaps = data?.overlaps?.filter(item => !excludeUntrackedOnly || !isUntrackedOnlyOverlap(item));
   const overlapWorktrees = data?.overlaps && [...new Set(data.overlaps.flatMap(item => item.worktrees.map(w => w.worktree)).filter((worktree): worktree is string => Boolean(worktree)))].sort();
-  const overlaps = data?.overlaps?.filter(item => overlapWorktree === "" || item.worktrees.some(w => w.worktree === overlapWorktree));
+  const overlaps = visibleOverlaps?.filter(item => overlapWorktree === "" || item.worktrees.some(w => w.worktree === overlapWorktree));
   const overlapPathTerm = overlapPathQuery.trim().toLowerCase();
   const matchingOverlaps = overlaps?.filter(item => overlapPathTerm === "" || item.path?.toLowerCase().includes(overlapPathTerm));
-  const overlapPairs = data?.overlaps && groupWorktreeOverlapPairs(data.overlaps)
+  const overlapPairs = visibleOverlaps && groupWorktreeOverlapPairs(visibleOverlaps)
     .filter(pair => overlapWorktree === "" || pair.worktrees.some(w => w.worktree === overlapWorktree));
   const overlappingPaths = overlaps && new Set(overlaps.map(item => item.path).filter(Boolean));
   const overlappingWorktrees = overlaps && new Set(overlaps.flatMap(item => item.worktrees.map(w => w.worktree)).filter(Boolean));
@@ -261,14 +267,18 @@ function Investigation(props: InvestigationProps) {
             </ul>
           </details> : <p className="tag-explorer-error" role="alert">未取得のworktreeのパスは取得できませんでした。</p>)}
           {kind === "overlaps" && data.complete == null && <p className="tag-explorer-note">集計範囲は未取得です。</p>}
-          {kind === "overlaps" && overlapWorktrees && overlapWorktrees.length > 0 && <div className="tag-explorer-tools">
-            <label>
+          {kind === "overlaps" && data?.overlaps && <div className="tag-explorer-tools">
+            <label className="tag-explorer-collapse">
+              <input type="checkbox" checked={excludeUntrackedOnly} onChange={e => setExcludeUntrackedOnly(e.target.checked)} />
+              未追跡ファイルだけの重なりを除外
+            </label>
+            {overlapWorktrees && overlapWorktrees.length > 0 && <label>
               <span>対象worktree</span>
               <select value={overlapWorktree} onChange={e => setOverlapWorktree(e.target.value)}>
                 <option value="">すべてのworktree</option>
                 {overlapWorktrees.map(worktree => <option key={worktree} value={worktree}>{worktree}</option>)}
               </select>
-            </label>
+            </label>}
           </div>}
           {kind === "overlaps" && overlapPairs && overlapPairs.length > 0 && <section className="tag-explorer-detail">
             <div className="tag-explorer-detail-heading"><h3>worktreeの組別（重複パスが多い順）</h3></div>

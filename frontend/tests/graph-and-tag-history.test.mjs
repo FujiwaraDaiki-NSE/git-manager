@@ -208,7 +208,7 @@ test("graph pins the selected endpoint and compares the first two parents in the
   });
   const base = "b".repeat(40);
   const side = "c".repeat(40);
-  const merge = row("merge", [base, side], 0, [], [], [0, 1]);
+  const merge = row("d".repeat(40), [base, side], 0, [], [], [0, 1]);
   const baseRow = row(base, [], 0, [0], [1], []);
   const render = (selectedHash, rows = [merge, baseRow], path = repoPath) =>
     graph({ rows, maxLane: 1, selectedHash, repoPath: path, onSelect() {} });
@@ -221,13 +221,15 @@ test("graph pins the selected endpoint and compares the first two parents in the
   assert.doesNotMatch(markup, /取得範囲では確認できず/);
   assert.match(markup, /graph-row-ancestry-start/);
   assert.match(renderToStaticMarkup(render(merge.hash, [{ ...merge, parents: [side], is_merge: false }, baseRow])), /取得範囲では確認できず/);
-  const link = findNode(tree, (node) => node.props.children === "親同士を比較");
-  const url = new URL(link.props.href, "http://localhost");
-  assert.equal(url.pathname, "/project");
-  assert.equal(url.hash, "#commit-compare");
-  assert.equal(url.searchParams.get("path"), repoPath);
-  assert.equal(url.searchParams.get("tab"), "info");
-  assert.deepEqual(investigationPresets.parseInvestigationUrl(url.search).values, { base, target: side, mode: "direct" });
+  for (const [label, target] of [["親同士を比較", side], ["第1親 → マージ結果", merge.hash]]) {
+    const link = findNode(tree, (node) => node.props.children === label);
+    const url = new URL(link.props.href, "http://localhost");
+    assert.equal(url.pathname, "/project");
+    assert.equal(url.hash, "#commit-compare");
+    assert.equal(url.searchParams.get("path"), repoPath);
+    assert.equal(url.searchParams.get("tab"), "info");
+    assert.deepEqual(investigationPresets.parseInvestigationUrl(url.search).values, { base, target, mode: "direct" });
+  }
 
   const missingParent = render(merge.hash, [{ ...merge, parents: [base], out_lanes: [0] }, baseRow]);
   assert.match(renderToStaticMarkup(missingParent), /第2親 <code>未取得<\/code>/);
@@ -372,6 +374,7 @@ test("reflog comparison uses the explicitly chosen rows across filters and clear
   const target = { ...base, hash: "b".repeat(40), selector: "HEAD@{0}", message: "reset: moving to HEAD~1" };
   const reflogExplorer = componentHarness("reflog-explorer.tsx", {
     "./commit-files": { default: () => null },
+    "./commit-containment": { default: () => null },
     "./copy-button": { default: () => null },
     "./patch-view": { default: () => null },
     "./reflog-explorer-tools.mjs": reflogTools,

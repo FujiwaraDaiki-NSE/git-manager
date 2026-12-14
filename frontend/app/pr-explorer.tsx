@@ -533,7 +533,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                 <div className="pr-explorer-toolbar" role="search" aria-label="オープンPRを絞り込む">
                   <label className="pr-explorer-search">
                     <span>オープンPRを検索</span>
-                    <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="番号・題名・作成元" />
+                    <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="番号・題名・作成元・URL・先端SHA" />
                   </label>
                   {query !== "" && <button type="button" className="pr-explorer-clear-toolbar" onClick={() => setQuery("")}>検索を解除</button>}
                   <label className="pr-explorer-select">

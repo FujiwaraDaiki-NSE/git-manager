@@ -317,6 +317,7 @@ export default function PatchView({ patch, patchComplete, targetNewLine }: { pat
     return sortPatchReviewEntries(filteredByReview, fileSort);
   }, [fileKind, fileSort, hideReviewed, indexedSections, normalizedFileQuery, patchComplete, reviewedIndexes]);
   const visibleIndexes = useMemo(() => visible.map(({ index }) => index), [visible]);
+  const visiblePatchPartial = !patchComplete && visibleIndexes.includes(sections.length - 1);
   const matches = useMemo(() => findPatchMatches(sections, contentQuery, { changedOnly, lineKind: searchLineKind, sectionIndexes: visibleIndexes, caseSensitive, wholeWord }), [changedOnly, searchLineKind, contentQuery, sections, visibleIndexes, caseSensitive, wholeWord]);
   const matchesBySection = useMemo(() => {
     const grouped = new Map<number, PatchMatch[]>();
@@ -380,10 +381,10 @@ export default function PatchView({ patch, patchComplete, targetNewLine }: { pat
     const url = URL.createObjectURL(new Blob([value], { type: "text/x-patch;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = patchComplete ? "gitdash-visible.patch" : "gitdash-visible-partial.patch";
+    anchor.download = visiblePatchPartial ? "gitdash-visible-partial.patch" : "gitdash-visible.patch";
     anchor.click();
     URL.revokeObjectURL(url);
-    setDownloadStatus(`${visible.length.toLocaleString()} ファイルの${patchComplete ? "パッチ" : "取得済みの部分パッチ"}保存を開始しました。表示順に関係なく元のパッチ順を保持しています。`);
+    setDownloadStatus(`${visible.length.toLocaleString()} ファイルの${visiblePatchPartial ? "取得済みの部分パッチ" : "パッチ"}保存を開始しました。表示順に関係なく元のパッチ順を保持しています。`);
   };
 
   const activateMatch = (match: PatchMatch) => {
@@ -466,7 +467,7 @@ export default function PatchView({ patch, patchComplete, targetNewLine }: { pat
         return next;
       })}>{visible.length > 0 && visible.every(({ index }) => expanded.has(index)) ? "表示中を折りたたむ" : "表示中を展開"}</button>}
       <CopyButton value={patch} label={patchComplete ? "差分全体をコピー" : "取得済みの部分差分をコピー"} />
-      <button className="patch-export-button" type="button" disabled={!visible.length} onClick={downloadVisiblePatch}>{patchComplete ? "表示中のファイルをパッチ保存" : "表示中のファイルの取得済み部分をパッチ保存"}</button>
+      <button className="patch-export-button" type="button" disabled={!visible.length} onClick={downloadVisiblePatch}>{visiblePatchPartial ? "表示中のファイルの取得済み部分をパッチ保存" : "表示中のファイルをパッチ保存"}</button>
 </details>
       <span className="patch-active-conditions" role="status">内容: {PATCH_FILE_KIND_LABELS[fileKind]} · 並び順: {fileSort === "original" ? "元の順序" : fileSort === "path" ? "パス順" : "変更行数順"}{hideReviewed ? " · レビュー済みを非表示" : ""}{changedOnly ? " · 変更行のみ" : ""}</span>
       <span ref={reviewProgressRef} tabIndex={-1} className="patch-review-progress" role="status" aria-live="polite">レビュー済み {reviewProgress.reviewed.toLocaleString()} / {reviewProgress.total.toLocaleString()} ファイル</span>

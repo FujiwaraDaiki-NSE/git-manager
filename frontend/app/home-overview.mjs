@@ -1,5 +1,5 @@
 import { isAcknowledged } from "./agent-acknowledgements.mjs";
-import { AGENT_DECISION_STATUSES, agentReportFreshness } from "./agent-timeline-tools.mjs";
+import { AGENT_DECISION_STATUSES, agentReportFreshness, agentReportLaneId } from "./agent-timeline-tools.mjs";
 import { agentTaskState, projectLatestTime, sortProjects } from "./agent-overview.mjs";
 import { githubRepositoryKey } from "./remote-label.mjs";
 
@@ -111,9 +111,16 @@ export function parseSavedViews(serialized) {
   }
 }
 
-export function homeBranchHref(path, branch, homeQuery) {
-  if (typeof path !== "string" || !path || typeof branch !== "string" || !branch) return null;
-  const params = new URLSearchParams({ path, tab: "flow", range: "7d", lane: `branch:${branch}` });
+/**
+ * @param {Pick<import("./types").ProjectSummary, "id" | "main_path">} project
+ * @param {import("./types").AgentTask} task
+ * @param {ReadonlyMap<string, import("./types").Repo>} repos
+ * @param {string} homeQuery
+ */
+export function homeAgentReportHref({ id, main_path: path }, task, repos, homeQuery) {
+  const lane = agentReportLaneId(id, task, repos);
+  if (typeof path !== "string" || !path || lane === null) return null;
+  const params = new URLSearchParams({ path, tab: "flow", range: "7d", lane });
   if (homeQuery) params.set("home", homeQuery);
   return `/project?${params}`;
 }

@@ -344,6 +344,21 @@ def test_content_and_file_rules_endpoints_are_explicit_and_read_only(investigati
             assert client.post('/api/repo/' + endpoint, json={k: v for k, v in body.items() if k != field}).status_code == 422
 
 
+def test_tracked_ignore_inventory_endpoint_lists_cached_ignored_paths(investigation):
+    client, path, _, _, _, _ = investigation
+    root = Path(path)
+    (root / '.gitignore').write_text('file.txt\n', encoding='utf-8')
+
+    response = client.get('/api/repo/ignored-tracked', params={'path': path})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert [entry['path'] for entry in data['entries']] == ['file.txt']
+    assert data['entries'][0]['tracked'] is True
+    assert data['entries'][0]['source'] == '.gitignore'
+    assert data['command'] == 'git ls-files --cached --deduplicate --ignored --exclude-standard -z'
+
+
 def test_content_search_comparison_accepts_a_path_missing_from_the_target(investigation):
     client, path, _, base, _, git = investigation
     git("rm", "file.txt")

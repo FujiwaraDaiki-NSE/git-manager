@@ -418,12 +418,14 @@ export function filterOpenPullRequests(pulls, { query, target, excludeDraft, rev
     if (reviewerTerm !== "" && !pr.reviewRequests?.reviewers.some((name) => name.toLowerCase().includes(reviewerTerm))) return false;
     if (term === "") return true;
     const sourceRef = openPullRequestSource(pr);
+    const headShaMatches = typeof pr.headRefOid === "string" && pr.headRefOid.toLowerCase().startsWith(term);
     return pr.url === trimmedQuery
       || (trimmedQuery.endsWith("/checks") && githubChecksUrl(pr) === trimmedQuery)
       || `#${pr.number}`.includes(term)
       || pr.title.toLowerCase().includes(term)
       || pr.headRefName.toLowerCase().includes(term)
-      || (sourceRef !== null && sourceRef.toLowerCase().includes(term));
+      || (sourceRef !== null && sourceRef.toLowerCase().includes(term))
+      || headShaMatches;
   });
 }
 

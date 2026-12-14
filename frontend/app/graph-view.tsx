@@ -647,13 +647,15 @@ export function GraphView({
   }, [ancestryStart, rows, selectedHash]);
   const firstParent = selectedRow?.parents[0];
   const secondParent = selectedRow?.parents[1];
-  const compareHref = repoPath && firstParent && secondParent
+  const buildCompareHref = (target: string) => repoPath && firstParent
     ? buildInvestigationShareUrl(`/project?${new URLSearchParams({ path: repoPath, tab: "info" })}#commit-compare`, "compare", {
         base: firstParent,
-        target: secondParent,
+        target,
         mode: "direct",
       })
     : null;
+  const compareHref = secondParent ? buildCompareHref(secondParent) : null;
+  const mergeResultCompareHref = selectedRow?.is_merge ? buildCompareHref(selectedRow.hash) : null;
   useEffect(() => {
     setActiveKey((current) => {
       if (selectedHash && rows.some((row) => row.hash === selectedHash))
@@ -884,6 +886,7 @@ export function GraphView({
         <div className="commit-meta graph-parent-comparison">
           <span>第1親 <code>{firstParent ? firstParent.slice(0, 7) : "未取得"}</code> → 第2親 <code>{secondParent ? secondParent.slice(0, 7) : "未取得"}</code></span>
           {compareHref !== null && <a className="table-action graph-parent-compare-link" href={compareHref}>親同士を比較</a>}
+          {mergeResultCompareHref !== null && <a className="table-action graph-parent-compare-link" href={mergeResultCompareHref}>第1親 → マージ結果</a>}
           {!repoPath && <span>リポジトリのパス未取得</span>}
         </div>
       )}

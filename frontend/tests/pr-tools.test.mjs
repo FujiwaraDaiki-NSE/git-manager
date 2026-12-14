@@ -341,6 +341,23 @@ test("オープンPRは生成したChecksリンクで絞り込める", () => {
   assert.deepEqual(filterOpenPullRequests(pulls, { ...options, query: "https://github.com/other/repo/pull/838/checks" }), []);
 });
 
+test("オープンPRを提出側の完全SHAと短縮SHAで検索し同じ先端のPRをすべて返す", () => {
+  const head = "abcdef0123456789abcdef0123456789abcdef01";
+  const pulls = [
+    { number: 1, url: "https://github.com/example/repo/pull/1", title: "一つ目", headRefName: "feature-one", headRefOid: head },
+    { number: 2, url: "https://github.com/example/repo/pull/2", title: "二つ目", headRefName: "feature-two", headRefOid: head },
+    { number: 3, url: "https://github.com/example/repo/pull/3", title: "別の先端", headRefName: "feature-three", headRefOid: `${head.slice(0, 7)}f${head.slice(8)}` },
+  ];
+  const find = (query) => filterOpenPullRequests(pulls, {
+    query, target: "", excludeDraft: false, review: "", ci: "", source: "", reviewer: "", withoutReviewRequests: false,
+  }).map(({ number }) => number);
+  assert.deepEqual(find(head), [1, 2]);
+  assert.deepEqual(find(head.slice(0, 8)), [1, 2]);
+  assert.deepEqual(find(head.slice(0, 8).toUpperCase()), [1, 2]);
+  assert.deepEqual(find(`${head.slice(0, 7)}f${head.slice(8, 16)}`), [3]);
+  assert.deepEqual(find(head.slice(8, 16)), []);
+});
+
 test("オープンPRの作成元と取得済みレビュー依頼先で絞り込む", () => {
   const same = { headRepository: "example/renamed", isCrossRepository: false, reviewRequests: { reviewers: ["Alice"], complete: true } };
   const fork = { headRepository: null, isCrossRepository: true, reviewRequests: { reviewers: ["Bob"], complete: false } };

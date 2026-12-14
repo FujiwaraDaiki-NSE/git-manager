@@ -36,9 +36,11 @@ import {
   fileHistoryPatch,
   fileHistoryQuery,
   fileHistoryRequestKey,
+  FILE_HISTORY_AUTHOR_FILTER_PREFIX,
   hasUnknownFileHistoryAuthor,
   UNKNOWN_FILE_HISTORY_AUTHOR_FILTER,
 } from "./file-history-tools.mjs";
+import { shellQuote } from "./status-file-tools.mjs";
 import type { CommitDetail, ProjectWorktree } from "./types";
 import "./file-history-explorer.css";
 
@@ -55,6 +57,20 @@ function exactDate(value: string | null) {
 
 function shortHash(value: string) {
   return value.slice(0, 8);
+}
+
+/** Build the read-only command matching the loaded file-history request. */
+function fileHistoryLogCommand(path: string, pinnedHash: string, file: string, follow: boolean) {
+  return `git -C ${shellQuote(path)} --literal-pathspecs log --no-ext-diff --no-textconv --date-order --name-status${follow ? " --follow" : ""} ${shellQuote(pinnedHash)} -- ${shellQuote(file)}`;
+}
+
+function missingAuthorLabel(value: string, authors: string[], includesUnknown: boolean) {
+  if (value === "") return null;
+  if (value === UNKNOWN_FILE_HISTORY_AUTHOR_FILTER) {
+    return includesUnknown ? null : "作成者未取得";
+  }
+  const author = decodeURIComponent(value.slice(FILE_HISTORY_AUTHOR_FILTER_PREFIX.length));
+  return authors.includes(author) ? null : author;
 }
 
 function statusLabel(value: string | null) {
@@ -316,6 +332,7 @@ export default function FileHistoryExplorer({ path, projectWorktrees }: { path: 
 
   const authors = useMemo(() => fileHistoryAuthors(records) as string[], [records]);
   const includesUnknownAuthor = useMemo(() => hasUnknownFileHistoryAuthor(records) as boolean, [records]);
+  const missingAuthor = useMemo(() => missingAuthorLabel(authorFilter, authors, includesUnknownAuthor), [authorFilter, authors, includesUnknownAuthor]);
   const dateRangeError = useMemo(() => fileHistoryDateRangeError(startDate, endDate) as string | null, [endDate, startDate]);
   const filtered = useMemo(() => filterFileHistoryInvestigation(records, {
     query,
@@ -329,6 +346,7 @@ export default function FileHistoryExplorer({ path, projectWorktrees }: { path: 
   const navigation = useMemo(() => adjacentFileHistory(visibleRecords, selectedHash), [selectedHash, visibleRecords]);
   const selectedRecord = useMemo(() => selectedHash === null ? null : records.find((record) => record.hash === selectedHash) ?? null, [records, selectedHash]);
   const activeKey = useMemo(() => fileHistoryRequestKey(path, revision, file, follow), [file, follow, path, revision]);
+  const historyCommand = pinnedHash === null ? null : fileHistoryLogCommand(path, pinnedHash, file, follow);
   const renames = useMemo(() => follow ? records.filter((record) =>
     record.status?.startsWith("R") && record.old_path !== null && record.path !== null,
   ).reverse() : [], [follow, records]);
@@ -468,7 +486,7 @@ export default function FileHistoryExplorer({ path, projectWorktrees }: { path: 
         {(state === "ready" || (state === "loading" && records.length > 0) || (state === "error" && records.length > 0)) && <>
           <div className="file-history-tools" role="group" aria-label="取得済み履歴の絞り込み">
             <label><span>履歴内検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="件名・パス・ハッシュ" aria-label="取得済みファイル履歴を検索" /></label>
-            <label><span>作成者（完全一致）</span><select value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="取得済みファイル履歴を作成者で絞り込み"><option value="">すべて</option>{authors.map((author) => <option key={author} value={encodeFileHistoryAuthor(author)}>{author}</option>)}{includesUnknownAuthor && <option value={UNKNOWN_FILE_HISTORY_AUTHOR_FILTER}>作成者未取得</option>}</select></label>
+            <label><span>作成者（完全一致）</span><select value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="取得済みファイル履歴を作成者で絞り込み"><option value="">すべて</option>{missingAuthor && <option value={authorFilter}>{missingAuthor}（取得済み履歴に0件）</option>}{authors.map((author) => <option key={author} value={encodeFileHistoryAuthor(author)}>{author}</option>)}{includesUnknownAuthor && <option value={UNKNOWN_FILE_HISTORY_AUTHOR_FILTER}>作成者未取得</option>}</select></label>
             <label><span>作成者日時の開始日（ローカル）</span><input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} aria-label="ファイル履歴の作成者日時の開始日（ローカル）" aria-invalid={Boolean(dateRangeError)} /></label>
             <label><span>作成者日時の終了日（ローカル）</span><input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} aria-label="ファイル履歴の作成者日時の終了日（ローカル）" aria-invalid={Boolean(dateRangeError)} /></label>
             <label><span>変更種別</span><select value={changeKind} onChange={(event) => setChangeKind(event.target.value as FileHistoryChangeKind)} aria-label="ファイル履歴の変更種別で絞り込み"><option value={FILE_HISTORY_CHANGE_ALL}>すべて</option>{FILE_HISTORY_CHANGE_KINDS.map((kind) => <option key={kind} value={kind}>{kind}{kind === "A" ? " 追加" : kind === "M" ? "変更" : kind === "D" ? "削除" : kind === "R" ? "名前変更" : kind === "C" ? "コピー" : kind === "T" ? "タイプ変更" : kind === "U" ? "未解決" : kind === "X" ? "種別不明" : "対応関係の分断"}</option>)}<option value={FILE_HISTORY_CHANGE_UNKNOWN}>不明</option></select></label>
@@ -479,7 +497,7 @@ export default function FileHistoryExplorer({ path, projectWorktrees }: { path: 
             <button type="button" className="subtle-button" disabled={visibleRecords.length === 0 || exportMetadata === null} onClick={() => exportMetadata && downloadJson(visibleRecords, exportMetadata, setExportStatus)}>一致する履歴をJSON保存</button>
             {visibleRecords.length > 0 && <CopyButton value={fileHistoryHashList(visibleRecords)} label="一致するコミットのハッシュをコピー" />}
           </div>
-          <div className="file-history-coverage" role="status"><span>{visibleRecords.length} / {records.length} 件を表示</span><span>{follow ? "名前変更を追跡中" : "入力パスのみ"}</span><span>{limitReached ? "取得上限に達しました。残りの履歴はターミナルで確認してください。" : hasMore ? "追加ページあり" : "すべて取得済み"}</span>{dateRangeError && <span>ローカル日付範囲が無効です。</span>}{exportStatus && <span>{exportStatus}</span>}</div>
+          <div className="file-history-coverage" role="status"><span>{visibleRecords.length} / {records.length} 件を表示</span><span>{follow ? "名前変更を追跡中" : "入力パスのみ"}</span><span>{limitReached ? "取得上限に達しました。残りの履歴はターミナルで確認してください。" : hasMore ? "追加ページあり" : "すべて取得済み"}</span>{dateRangeError && <span>ローカル日付範囲が無効です。</span>}{exportStatus && <span>{exportStatus}</span>}{historyCommand && <CopyButton value={historyCommand} label="ファイル履歴の git log コマンドをコピー" />}</div>
           {dateRangeError && <p className="file-history-date-error" role="alert">{dateRangeError}</p>}
           {renames.length > 0 && <section className="file-history-renames" aria-labelledby="file-history-renames-title">
             <h4 id="file-history-renames-title">ファイル名の変遷</h4>

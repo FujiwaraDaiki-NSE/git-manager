@@ -33,7 +33,17 @@ import {
   contentSearchReviewKey,
   filterContentSearchInvestigationMatches,
 } from "./content-search-investigation-tools.mjs";
+import { buildRepositoryFileHref, buildRepositoryFileRangeHref } from "./repository-files-tools.mjs";
 import "./content-search.css";
+
+/** Keep the Home view the user came from when jumping to the pinned file view. */
+function withHomeContext(href: string) {
+  const home = new URL(window.location.href).searchParams.get("home");
+  if (home === null) return href;
+  const url = new URL(href);
+  url.searchParams.set("home", home);
+  return url.href;
+}
 import "./content-search-investigation-tools.css";
 
 type ContentSearchMatch = {
@@ -657,6 +667,12 @@ export default function ContentSearch({ path }: { path: string }) {
       return null;
     }
   }, [path, pinnedHash, selectedMatch]);
+  const fileRangeHref = typeof window !== "undefined" && pinnedHash && selectedMatch
+    ? withHomeContext(buildRepositoryFileRangeHref(
+      buildRepositoryFileHref(window.location.origin, path, pinnedHash, selectedMatch.path),
+      { start: selectedMatch.line, end: selectedMatch.line },
+    ))
+    : null;
 
   const clearLocalFilters = () => {
     setLocalQuery("");
@@ -766,7 +782,7 @@ export default function ContentSearch({ path }: { path: string }) {
         {selectedMatch && <section className="content-search-preview" aria-labelledby="content-search-preview-title">
           <div className="content-search-preview-heading">
             <div><h4 id="content-search-preview-title" ref={previewHeadingRef} tabIndex={-1}>一致行の前後を表示</h4><p><code>{selectedMatch.path}</code> · 行 {selectedMatch.line} · 固定版 <code>{pinnedHash ? shortHash(pinnedHash) : "未取得"}</code></p></div>
-            <div className="content-search-preview-actions">{historyHref && <a className="subtle-button" href={historyHref} aria-label="固定した版でファイル履歴を調べる（自動取得しない）">ファイル履歴を調べる</a>}{investigationReport && <CopyButton value={investigationReport} label="選択した一致行のMarkdown調査レポートをコピー" />}</div>
+            <div className="content-search-preview-actions">{fileRangeHref && <a className="subtle-button" href={fileRangeHref} aria-label="固定版のこの行を開く">固定版のこの行を開く</a>}{historyHref && <a className="subtle-button" href={historyHref} aria-label="固定した版でファイル履歴を調べる（自動取得しない）">ファイル履歴を調べる</a>}{investigationReport && <CopyButton value={investigationReport} label="選択した一致行のMarkdown調査レポートをコピー" />}</div>
           </div>
           {pinnedHash && <MatchLineOrigin key={JSON.stringify([path, pinnedHash, selectedMatch.path, selectedMatch.line])} path={path} pinnedHash={pinnedHash} match={selectedMatch} />}
           <div className="content-search-navigation" role="group" aria-label="表示中の一致行の移動">

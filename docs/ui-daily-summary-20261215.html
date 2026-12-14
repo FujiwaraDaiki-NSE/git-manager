@@ -1,0 +1,42 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-15</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>未追跡だけの重なり除外、サブモジュールの子の変更、追跡済みignore棚卸し、reset前コミットの参照、移動ファイル、タグ→worktree比較、PRの先端SHA検索ほか（2026-12-15）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×13 + 2×2 + 1×2 + 1×1) = 102 → <strong>100点（上限）</strong>。加点基準による評価であり、客観的な品質保証ではありません。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時: <code>/api/project</code> git-manager 0.11秒・design_db 0.33秒、load 1.66。前回からの申し送り「再ビルド直後の最初の <code>/api/repo/stashes</code> が5〜13秒」は、backend再起動直後（19ms）と再ビルド直後（11ms、15秒間の最大1.2秒）のどちらでも再現せず、高速化は見送りました。</p>
+
+<h2>機能追加（+5 × 13）</h2>
+<table><tr><th>改善</th><th>本番GUIでの確認</th></tr>
+<tr><td>worktree間の変更パス重なりで「未追跡ファイルだけの重なりを除外」</td><td>git-manager: 46ファイル・13 worktree・34組 → 45ファイル・6 worktree・6組（<code>backend/uv.lock</code> が消える）。解除で元に戻る</td></tr>
+<tr><td>サブモジュールのコミット一致に「子に追跡済み変更あり／子に未追跡ファイルあり」を併記（親の <code>git status --porcelain=v2</code> の値を使い、追加走査なし）</td><td>OCR_PaddleOCR の PaddleOCR: 「一致 子に追跡済み変更あり 子に未追跡ファイルあり」（親の状態 <code>S.MU</code>）</td></tr>
+<tr><td>ignore調査「追跡済みでルールに一致する一覧」（<code>git ls-files --cached --deduplicate --ignored --exclude-standard</code>）</td><td>thinkplatform 5件。<code>app/api/edgeConditionSchema.json</code> → <code>app/api/.gitignore:3</code> <code>*.json</code></td></tr>
+<tr><td>reflog詳細「操作前のコミットを含む参照」</td><td>git-manager HEAD の <code>reset: moving to HEAD~1</code>（b20cd17）→ 操作前 942c68b、含む参照 0件</td></tr>
+<tr><td>容量の版間比較「同じ内容のファイルの移動候補」</td><td>design_db 554d5851 → 86f1e6ea: <code>skills/design-db-view-design/SKILL.md</code> → <code>.codex/skills/…/SKILL.md</code> 1組 12,161 B</td></tr>
+<tr><td>タグ詳細「タグ対象コミットとworktree HEADを比較」</td><td>thinkplatform v0.2.101 → main HEAD 887695893: 257ファイル（git diff と一致）。ci.yml を含む</td></tr>
+<tr><td>グラフのマージ選択時に「第1親 → マージ結果」</td><td>git-manager 4f5e8ca: 57f2ea2..4f5e8ca（3ファイル、scanner.py を含む）。既存の「親同士を比較」は 57f2ea2..904f4d7 のまま</td></tr>
+<tr><td>オープンPR検索で提出側の先端SHA（前方一致・大文字可）</td><td>thinkplatform: 完全SHA / <code>1F0509EF</code> → #3393、<code>d0f44f58</code> → #3389、無関係なSHA → 0件</td></tr>
+<tr><td>内容検索の一致行から「固定版のこの行を開く」（Homeからの戻り先を保持）</td><td>git-manager <code>git status -sb</code>: README.md 6行目・63行目 → 固定SHA f4c48e4 で該当行を選択</td></tr>
+<tr><td>ファイル履歴の <code>git log --name-status</code> コマンドをコピー（固定SHA・<code>--follow</code> の有無を反映）</td><td>README.md: コピーしたコマンドの結果 31件 = GUI 31件</td></tr>
+<tr><td>stash「退避後に適用先でもコミットされたパス」に退避時は未追跡だったパスも照合</td><td>thinkplatform a32e80a705 → 適用先 eb4f54e35c: 追跡 4件 + 退避時は未追跡 3件（git と一致）</td></tr>
+<tr><td>stash保存パス検索で「追跡ファイルの削除」を区別</td><td>design_db a292a0c4: canonical_area.tsv = 削除、canonical-documents.yaml = 変更</td></tr>
+<tr><td>agentタイムライン検索で判断依頼の参照URLも検索対象</td><td>design_db を 2026-12-12 13:25 から読み込み、<code>design_db/pull/707</code> → 履歴 2件（要約・質問・選択肢には含まれない）。<code>…/708</code> → 0件</td></tr></table>
+
+<h2>UIリッチ化（+2 × 2）</h2>
+<table><tr><th>改善</th><th>確認</th></tr>
+<tr><td>ホームの「他のクローン」に未push作業ディレクトリ数（正の件数はそのクローンの ahead 絞り込み台帳へ）</td><td>thinkplatform 12件 / thinkplatform-lib 1件、リンク先 <code>worktreeMinAhead=1</code></td></tr>
+<tr><td>ブランチ履歴の「先端」に参照元（リモート追跡・ローカルブランチ・作業パス）</td><td>develop: 03b78d4e · origin/develop、47990ff3 · develop · …/thinkplatform.worktree/develop</td></tr></table>
+
+<h2>バグ修正（+1 × 2）</h2>
+<table><tr><th>修正</th><th>確認</th></tr>
+<tr><td>ファイルを変えた後、選択中の作成者が見えないまま0件になる → 「（取得済み履歴に0件）」として選択欄に表示</td><td>README.md で fujiwara daiki → patch-review-tools.mjs: 「fujiwara daiki（取得済み履歴に0件）」0 / 3件</td></tr>
+<tr><td>2件のstash比較が失敗すると再試行できない → 「この2件を再取得」</td><td>詳細APIを2回失敗させた後、選択を保ったまま再取得して比較結果を表示</td></tr></table>
+
+<h2>文言修正（+1 × 1）</h2>
+<p>ブランチ履歴の「日時」「開始日・終了日」「並び順」を「コミット日時」に統一（取得値は <code>%cI</code>）。</p>
+
+<h2>加点していない変更</h2>
+<ul>
+<li>ホームのdetached HEADの報告から実際のworktreeへのリンク（現在のデータにdetachedの報告がなく、単体テストのみで確認）</li>
+<li>判断カードの自分用メモを別タブに反映（メモを作成しないため単体テストのみ）</li>
+<li>完全に取得できたファイルだけのパッチ保存を「部分」と表示しない（単体テストのみ）</li>
+<li>Codexレビューで採用した修正: 競合中のパスが追跡済みignore一覧に3回出る（<code>--deduplicate</code>）、一致行リンクでHomeの戻り先が消える、ブラウザ確認スクリプトの旧ラベル</li>
+</ul>
+<p>テスト: frontend 849/849、tsc OK、backend 521 passed、<code>git diff --check</code> OK。</p>

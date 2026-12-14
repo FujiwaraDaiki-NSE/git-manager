@@ -281,13 +281,37 @@ test("Git next-check links use lane IDs and omit selection when the ID is null",
   }
 });
 
+test("Home links both agent checks to the reported detached worktree only while it matches the project", () => {
+  const render = home("?q=alpha");
+  const worktree = "/worktrees/alpha detached";
+  const task = { project_id: "/alpha", kind: "status", status: "waiting_for_user", branch: "(detached)", worktree };
+  const snapshot = {
+    projectSummaries: [{ ...project("/alpha", 0), largest_difference_lane: null, agent_tasks: [task] }],
+    projectsLoading: false, projectsError: null,
+  };
+  const card = (common_dir) => render({ ...snapshot, repos: new Map([[worktree, { path: worktree, common_dir, detached: true }]]) });
+  const matched = card("/alpha");
+  const links = [...matched.matchAll(/href="([^"]*lane=[^"]+)"/g)];
+  assert.equal(links.length, 2);
+  for (const [, href] of links) {
+    const url = new URL(href.replaceAll("&amp;", "&"), "http://localhost");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      path: "/alpha", tab: "flow", range: "7d", lane: `worktree:${worktree}`, home: "q=alpha",
+    });
+  }
+  const unmatched = card("/other");
+  assert.doesNotMatch(unmatched, /href="[^"]*lane=/);
+  assert.match(unmatched, /class="agent-task-row">.*?<strong>HEAD切り離し（ブランチなし）<\/strong>/);
+  assert.match(unmatched, /次に確認 <strong>HEAD切り離し（ブランチなし）<\/strong>/);
+});
+
 test("Home links to other GitHub clones even when filters hide their cards", () => {
   const clone = (id, remote, extra = {}) => ({ ...project(id, 0), remote, remote_status: "configured", ...extra });
   const html = home("?q=alpha")({
     projectSummaries: [
       clone("/alpha", "git@github.com:Org/Example.git", { worktree_count: 5 }),
       clone("/other/https copy", "https://github.com/org/example", {
-        git: { ...project("/other/https copy", 0).git, dirty: 11 }, worktree_count: 7, git_status_failed: 1,
+        git: { ...project("/other/https copy", 0).git, dirty: 11, ahead: 3 }, worktree_count: 7, git_status_failed: 1,
       }),
       clone("/other/ssh", "ssh://git@github.com/org/Example.git/", { git_status_available: false, git_status_failed: 1 }),
       clone("/other/clean", "https://github.com/org/example", { git: { ...project("/other/clean", 0).git, dirty: 0 } }),
@@ -306,8 +330,9 @@ test("Home links to other GitHub clones even when filters hide their cards", () 
   assert.deepEqual(links.map(([, , label]) => label), ["/other/https copy", "/other/ssh", "/other/clean"]);
   const rows = [...groups[0][2].matchAll(/<li>(.*?)<\/li>/g)].map(([, row]) => row);
   assert.match(rows[0], /変更あり 11件.*追加worktree 7件.*Git状態の取得失敗 1件（件数は取得できた範囲）/);
-  assert.match(rows[1], /変更あり 未取得.*追加worktree 0件.*Git状態の取得失敗 1件<\/span>/);
-  assert.match(rows[2], /変更あり 0件.*追加worktree 0件/);
+  assert.match(rows[0], /href="\/project\?path=%2Fother%2Fhttps\+copy&amp;tab=info&amp;range=current&amp;worktreeMinAhead=1&amp;home=q%3Dalpha#worktree-explorer-title">↑ 未push 3件<\/a>/);
+  assert.match(rows[1], /変更あり 未取得.*↑ 未push 未取得<\/span>.*追加worktree 0件.*Git状態の取得失敗 1件<\/span>/);
+  assert.match(rows[2], /変更あり 0件.*↑ 未push 0件<\/span>.*追加worktree 0件/);
   for (const [, href, label] of links) {
     const url = new URL(href.replaceAll("&amp;", "&"), "http://localhost");
     assert.equal(url.pathname, "/project");

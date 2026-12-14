@@ -126,6 +126,9 @@ test('search reports its scope and lists each matching visible file once', () =>
   assert.match(render('absent', '', true), /一致する行がありません<\/span>/);
   assert.match(render('absent', '', false), /取得済みの差分内に一致なし<\/span>/);
   assert.match(render('body', 'other', false), /取得済みの差分内に一致なし（表示中のファイルのみ）/);
+  const completeFileOnly = render('body', 'match-a', false);
+  assert.match(completeFileOnly, />表示中のファイルをパッチ保存</);
+  assert.doesNotMatch(completeFileOnly, />表示中のファイルの取得済み部分をパッチ保存</);
   const markup = render('body', 'match-a', true);
   const choices = markup.match(/一致ファイル<select>(.*?)<\/select>/)[1];
   assert.deepEqual([...choices.matchAll(/<option value="\d+">([^<]+)<\/option>/g)].map((match) => match[1]), ['match-a']);

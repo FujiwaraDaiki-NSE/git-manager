@@ -149,6 +149,11 @@ def _parse_status_v2(out: str) -> dict[str, Any]:
     ahead = behind = 0
     entries: list[dict[str, Any]] = []
 
+    def with_submodule_status(entry: dict[str, Any], status: str) -> dict[str, Any]:
+        if status.startswith("S"):
+            entry["submodule_status"] = status
+        return entry
+
     records = iter(out.split("\0"))
     for line in records:
         if line.startswith("# branch.oid "):
@@ -170,14 +175,21 @@ def _parse_status_v2(out: str) -> dict[str, Any]:
             fields = line.split(" ", 8)
             modes = fields[3:6]  # HEAD, index, worktree
             regular_file = all(mode in ("000000", "100644", "100755") for mode in modes)
-            entries.append({"xy": fields[1], "path": fields[8], "original_path": None, "regular_file": regular_file})
+            entry: dict[str, Any] = {
+                "xy": fields[1], "path": fields[8], "original_path": None, "regular_file": regular_file,
+            }
+            entries.append(with_submodule_status(entry, fields[2]))
         elif line.startswith("2 "):
             fields = line.split(" ", 9)
             # In -z mode the destination is followed by a separate source record.
-            entries.append({"xy": fields[1], "path": fields[9], "original_path": next(records, None)})
+            entries.append(with_submodule_status(
+                {"xy": fields[1], "path": fields[9], "original_path": next(records, None)}, fields[2],
+            ))
         elif line.startswith("u "):
             fields = line.split(" ", 10)
-            entries.append({"xy": fields[1], "path": fields[10], "original_path": None})
+            entries.append(with_submodule_status(
+                {"xy": fields[1], "path": fields[10], "original_path": None}, fields[2],
+            ))
         elif line.startswith("? "):
             entries.append({"xy": "??", "path": line[2:], "original_path": None})
 

@@ -29,6 +29,7 @@ import {
   filterContentSearchMatches,
   sortContentSearchMatches,
 } from '../app/content-search-tools.mjs';
+import { buildRepositoryFileHref, buildRepositoryFileRangeHref } from '../app/repository-files-tools.mjs';
 
 const HASH = '0123456789abcdef0123456789abcdef01234567';
 
@@ -45,10 +46,15 @@ function loadContentSearch(react, fetch) {
     './blame-explorer-tools.mjs': { blameQuery },
     './content-search-tools.mjs': contentSearchTools,
     './content-search-investigation-tools.mjs': investigationTools,
+    './repository-files-tools.mjs': { buildRepositoryFileHref, buildRepositoryFileRangeHref },
     './repository-text-tools.mjs': { findRepositoryTextMatches },
     './copy-button': {},
   };
-  runInNewContext(outputText, { exports, URLSearchParams, AbortController, Set, fetch, require: id => id in imports ? imports[id] : require(id) });
+  runInNewContext(outputText, {
+    exports, URL, URLSearchParams, AbortController, Set, fetch,
+    window: { location: { href: 'http://localhost/project?path=%2Frepo&home=q%3Dapi', origin: 'http://localhost' } },
+    require: id => id in imports ? imports[id] : require(id),
+  });
   return exports;
 }
 
@@ -154,9 +160,13 @@ test('opening a result row focuses the preview heading after it renders, while n
   assert.equal(focused, 0);
   const preview = render();
   assert.equal(focused, 1);
-  render();
+  const fixedLineLink = find(preview, 'aria-label', '固定版のこの行を開く');
+  assert.equal(fixedLineLink.props.href, `http://localhost/project?path=%2Frepo&tab=files&fileRevision=${HASH}&filePath=README.md&fileLineStart=1&fileLineEnd=1&home=q%3Dapi`);
   find(preview, 'aria-label', '次の表示中の一致行へ').props.onClick();
-  assert.ok(find(render(), 'children', '選択 2 / 2 件'));
+  const nextPreview = render();
+  assert.ok(find(nextPreview, 'children', '選択 2 / 2 件'));
+  const nextFixedLineLink = find(nextPreview, 'aria-label', '固定版のこの行を開く');
+  assert.equal(nextFixedLineLink.props.href, `http://localhost/project?path=%2Frepo&tab=files&fileRevision=${HASH}&filePath=README.md&fileLineStart=2&fileLineEnd=2&home=q%3Dapi`);
   assert.equal(focused, 1);
 });
 

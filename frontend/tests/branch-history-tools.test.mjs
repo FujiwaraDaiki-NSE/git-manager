@@ -211,6 +211,39 @@ test("project branch history shortcut requires the exact row and preserves manua
   assert.match(history.markup(), /aria-label="選択中ブランチの先端"><span>先端<\/span><code[^>]*>def456/);
 });
 
+test("branch history tips show remote and local references for each commit tip", () => {
+  const history = renderHistoryExplorer([
+    historyRow("remote:develop", "develop", commits[0], {
+      remote_ref: "origin/develop",
+      remote_hash: commits[1].hash,
+      history_heads: [commits[0].hash, commits[1].hash],
+      tip_commits: [
+        { ...commits[0], parents: [] },
+        { ...commits[1], parents: ["base", "feature"] },
+      ],
+      locals: [
+        { branch: "feature", path: "/repo.worktree/feature", head: commits[0].hash },
+        { branch: "develop", path: "/repo.worktree/develop", head: commits[1].hash },
+      ],
+    }),
+  ]);
+  history.choose("履歴を調べるブランチ", "remote:develop");
+  const html = history.markup();
+  assert.match(html, /abc123 · Fix search · feature · \/repo\.worktree\/feature/);
+  assert.match(html, /def456 · Merge feature · origin\/develop, develop · \/repo\.worktree\/develop/);
+});
+
+test("branch history labels identify commit date filters and table column", () => {
+  const history = renderHistoryExplorer([historyRow("local:main", "main", commits[0], {})]);
+  history.choose("履歴を調べるブランチ", "local:main");
+  const html = history.markup();
+  assert.match(html, /コミット日時の開始日（ローカル）/);
+  assert.match(html, /コミット日時の終了日（ローカル）/);
+  assert.match(html, /aria-label="コミット日時の並び順"/);
+  assert.match(html, /コミット日時が新しい順/);
+  assert.match(html, /<th scope="col">コミット日時<\/th>/);
+});
+
 test("empty history search offers the next page and retains the query when the page arrives", async () => {
   const row = historyRow("local:main", "main", commits[0], { history_cursor: 200 });
   const requests = [];

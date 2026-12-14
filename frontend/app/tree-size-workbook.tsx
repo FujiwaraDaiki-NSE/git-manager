@@ -14,9 +14,16 @@ import {
   workbookDirectoryDeltas,
   workbookThresholdCrossings,
   workbookSameSizeContentChanges,
+  workbookMovedFiles,
   workbookMarkdown,
 } from "./tree-size-workbook-tools.mjs";
 import "./tree-size-workbook.css";
+
+declare module "./tree-size-workbook-tools.mjs" {
+  export function workbookMovedFiles(
+    changes: ReturnType<typeof workbookDelta>,
+  ): { before: Entry; after: Entry }[];
+}
 
 type Entry = {
   path: string;
@@ -78,7 +85,13 @@ function MatchedSizeTable({
   );
 }
 
-function SizeComparisonDetails({ changes }: { changes: ReturnType<typeof workbookDelta> }) {
+function SizeComparisonDetails({
+  changes,
+  comparisonComplete,
+}: {
+  changes: ReturnType<typeof workbookDelta>;
+  comparisonComplete: boolean;
+}) {
   const [threshold, setThreshold] = useState("");
   const parsed = optionalWholeNumber(threshold);
   const thresholdBytes = parsed.value === null ? null : parsed.value * 1024;
@@ -94,6 +107,10 @@ function SizeComparisonDetails({ changes }: { changes: ReturnType<typeof workboo
     [changes],
   );
   const sameSize = useMemo(() => workbookSameSizeContentChanges(changes), [changes]);
+  const moves = useMemo(
+    () => comparisonComplete ? workbookMovedFiles(changes) : [],
+    [changes, comparisonComplete],
+  );
 
   return (
     <div className="size-workbook-comparison-details">
@@ -158,6 +175,24 @@ function SizeComparisonDetails({ changes }: { changes: ReturnType<typeof workboo
         {sameSize.length > 0
           ? <MatchedSizeTable label="サイズが同じで内容が変わったファイル" rows={sameSize} showHashes />
           : <p>取得済みのパスに該当するファイルはありません。</p>}
+      </details>
+      <details className="size-workbook-moved-files">
+        <summary>同じ内容のファイルの移動候補（{comparisonComplete ? `${moves.length}組` : "判定保留"}）</summary>
+        {!comparisonComplete
+          ? <p role="status">両版の一覧を完全に取得できた場合だけ、削除と追加の一対一対応を判定します。</p>
+          : moves.length === 0
+            ? <p>同じblob SHAの削除と追加を一対一で確認できる組はありません。</p>
+            : <div className="tree-sizes-table-wrap" tabIndex={0} role="region" aria-label="同じ内容のファイルの移動候補">
+                <table className="tree-sizes-table">
+                  <thead><tr><th scope="col">旧パス → 新パス</th><th scope="col">容量</th></tr></thead>
+                  <tbody>{moves.map(({ before, after }) => (
+                    <tr key={`${before.path}→${after.path}`}>
+                      <th scope="row"><code>{before.path}</code> → <code>{after.path}</code></th>
+                      <td>{formatTreeSizeBytes(before.size)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>}
       </details>
     </div>
   );
@@ -641,7 +676,10 @@ export default function TreeSizeWorkbook({
                   ) + "\n"
                 }
               />
-              <SizeComparisonDetails changes={delta} />
+              <SizeComparisonDetails
+                changes={delta}
+                comparisonComplete={!baseline.truncated && !inventory.truncated}
+              />
               <div
                 className="tree-sizes-table-wrap"
                 tabIndex={0}

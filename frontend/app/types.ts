@@ -9,7 +9,7 @@ export type PushRemoteConfig = {
   }[];
 };
 export type BranchDestinations = { upstream_state: "unset" | "configured"; upstream_gone: boolean; upstream_head: string | null; push_ref_reason: string | null; push_refspecs: string[] | null; fetch_remote: string | null; fetch_urls: string[] | null; upstream: string | null; upstream_ref: string | null; push_remote: string | null; push_remote_config: PushRemoteConfig; push_urls: string[] | null; push_ref: string | null; push_default: string | null };
-export type Entry = { xy: string; path: string; original_path: string | null; regular_file?: boolean };
+export type Entry = { xy: string; path: string; original_path: string | null; regular_file?: boolean; submodule_status?: string };
 export type Count = { xy: string; count: number };
 export type Commit = { hash: string; subject: string; author: string; date: string };
 export type NextCommand = { command: string; reason: string };

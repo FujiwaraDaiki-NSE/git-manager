@@ -112,6 +112,10 @@ export default function Submodules({ repo }: { repo: Repo }) {
     {status !== "failed" && hasEntries && <>
       <p>コマンドは親リポジトリの作業パスで実行してください。記録コミットはindex（次のコミットに含める状態）の値です。</p>
       {visibleEntries.map((entry) => {
+        const parentEntry = repo.entries?.find((candidate) => candidate.path === entry.path);
+        const childStatus = parentEntry?.submodule_status;
+        const childHasTrackedChanges = childStatus?.[2] === "M";
+        const childHasUntrackedFiles = childStatus?.[3] === "U";
         const recorded = openRows[entry.path] === true && entry.recorded_commit !== null
           && (entry.status === "same" || entry.status === "different")
           ? { path, submodule: entry.path, recordedCommit: entry.recorded_commit }
@@ -120,7 +124,10 @@ export default function Submodules({ repo }: { repo: Repo }) {
           const open = event.currentTarget.open;
           setOpenRows((rows) => ({ ...rows, [entry.path]: open }));
         }}>
-          <summary><strong><code>{entry.path}</code></strong> <span>{submoduleLabels[entry.status]}</span></summary>
+          <summary><strong><code>{entry.path}</code></strong> <span>{submoduleLabels[entry.status]}</span>
+            {childHasTrackedChanges && <> <span>子に追跡済み変更あり</span></>}
+            {childHasUntrackedFiles && <> <span>子に未追跡ファイルあり</span></>}
+          </summary>
           <p>親のindex <code>{entry.recorded_commit === null ? "競合のため未確定" : entry.recorded_commit}</code>
             {recorded !== null && <>
               {" "}<RecordedSubject key={recorded.recordedCommit} {...recorded} />

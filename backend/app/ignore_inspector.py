@@ -153,14 +153,14 @@ def _read_bounded(
             process.stdout.close()
 
 
-def _inventory_paths(repo: str) -> tuple[list[str], bool] | None:
+def _inventory_paths(repo: str, tracked: bool) -> tuple[list[str], bool] | None:
     command = [
         gitinfo.GIT,
         "--no-optional-locks",
         "-C",
         repo,
         "ls-files",
-        "--others",
+        *(["--cached", "--deduplicate"] if tracked else ["--others"]),
         "--ignored",
         "--exclude-standard",
         "-z",
@@ -451,9 +451,10 @@ def check_ignore(repo: str, paths: list[str]) -> dict[str, Any] | None:
     }
 
 
-def inventory_ignored(repo: str) -> dict[str, Any] | None:
-    """Return ignored, untracked paths and their winning rule metadata."""
-    inventory = _inventory_paths(repo)
+def _inventory_ignored(repo: str, tracked: bool) -> dict[str, Any] | None:
+    """Return paths matching Git ignore rules and their winning metadata."""
+    inventory = _inventory_paths(repo, tracked)
+    command = "git ls-files " + ("--cached --deduplicate" if tracked else "--others") + " --ignored --exclude-standard -z"
     if inventory is None:
         return None
     paths, truncated = inventory
@@ -464,10 +465,10 @@ def inventory_ignored(repo: str) -> dict[str, Any] | None:
             "truncated": truncated,
             "entry_limit": MAX_INVENTORY_ENTRIES,
             "byte_limit": MAX_INVENTORY_BYTES,
-            "command": "git ls-files --others --ignored --exclude-standard -z",
+            "command": command,
         }
     # Keep one bounded request for the complete inventory prefix.  Inventory
-    # rows are known to be ignored and untracked from ls-files; rule metadata
+    # rows are known to match the requested ls-files inventory; rule metadata
     # comes from Git's check-ignore response and is allowed to be null only for
     # an explicit no-rule result.
     rules = _check_rules(repo, paths, max_paths=MAX_INVENTORY_ENTRIES)
@@ -477,7 +478,7 @@ def inventory_ignored(repo: str) -> dict[str, Any] | None:
         {
             **row,
             "ignored": True,
-            "tracked": False,
+            "tracked": tracked,
         }
         for row in rules
     ]
@@ -487,8 +488,18 @@ def inventory_ignored(repo: str) -> dict[str, Any] | None:
         "truncated": truncated,
         "entry_limit": MAX_INVENTORY_ENTRIES,
         "byte_limit": MAX_INVENTORY_BYTES,
-        "command": "git ls-files --others --ignored --exclude-standard -z",
+        "command": command,
     }
+
+
+def inventory_ignored(repo: str) -> dict[str, Any] | None:
+    """Return ignored, untracked paths and their winning rule metadata."""
+    return _inventory_ignored(repo, False)
+
+
+def inventory_ignored_tracked(repo: str) -> dict[str, Any] | None:
+    """Return tracked paths that still match an ignore rule."""
+    return _inventory_ignored(repo, True)
 
 
 __all__ = [
@@ -501,5 +512,6 @@ __all__ = [
     "IgnoreInspectorInputError",
     "check_ignore",
     "inventory_ignored",
+    "inventory_ignored_tracked",
     "validate_path",
 ]

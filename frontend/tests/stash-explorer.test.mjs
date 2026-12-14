@@ -10,7 +10,7 @@ import * as stashTools from "../app/stash-explorer-tools.mjs";
 
 const source = new URL("../app/stash-explorer.tsx", import.meta.url);
 const require = createRequire(source);
-const { outputText } = ts.transpileModule(readFileSync(source, "utf8") + "\nexport { StashPartView, StashStagePathResult };", {
+const { outputText } = ts.transpileModule(readFileSync(source, "utf8") + "\nexport { StashPartView, StashStagePathResult, StashCommittedPathResult, StashComparisonResult };", {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });
 const path = "/repos/stash + project";
@@ -72,7 +72,7 @@ test("opening a saved-path result after a list row returns focus to that result"
     const url = new URL(input, "http://localhost");
     if (url.pathname === "/api/repo/stashes") return Response.json({ stashes });
     requests.push([url.pathname, options.method, JSON.parse(options.body)]);
-    return Response.json({ tracked_matches: [], untracked_matches: [stashes[1].hash], missing: [], unavailable: [] });
+    return Response.json({ tracked_matches: [], deleted_matches: [], untracked_matches: [stashes[1].hash], missing: [], unavailable: [] });
   });
   const view = mount(exports.default, { path, projectWorktrees: [] });
   const button = (label) => (node) => node.type === "button" && node.props.children === label;
@@ -126,9 +126,14 @@ test("saved-path search replaces its selection with visible hashes and shows 422
     if (input.startsWith("/api/repo/stashes?")) return Response.json({ stashes });
     const request = JSON.parse(options.body);
     requests.push(request);
-    return request.file === "../README.md"
-      ? Response.json({ detail: message }, { status: 422 })
-      : Response.json({ tracked_matches: [stashes[0].hash], untracked_matches: [], missing: [], unavailable: [] });
+    if (request.file === "../README.md") return Response.json({ detail: message }, { status: 422 });
+    return Response.json({
+      tracked_matches: [stashes[0].hash],
+      deleted_matches: request.file === "deleted.txt" ? [stashes[0].hash] : [],
+      untracked_matches: [],
+      missing: [],
+      unavailable: [],
+    });
   });
   const view = mount(exports.default, { path, projectWorktrees: [] });
   view.get((node) => node.type === "button" && node.props.children === "一覧を更新").props.onClick();
@@ -156,7 +161,11 @@ test("saved-path search replaces its selection with visible hashes and shows 422
   await submit();
   assert.equal(form.get((node) => node.props.role === "status").props.children.join(""), "一致 1件 · 不一致 0件");
   assert.ok(form.get((node) => node.type === "span" && node.props.children === "追跡ファイルの変更"));
-  assert.deepEqual(requests, ["../README.md", "README.md"].map((file) => ({ path, file, hashes: [stashes[0].hash] })));
+  input().props.onChange({ target: { value: "deleted.txt" } });
+  await submit();
+  assert.equal(form.get((node) => node.props.role === "status").props.children.join(""), "一致 1件 · 不一致 0件");
+  assert.ok(form.get((node) => node.type === "span" && node.props.children === "追跡ファイルの削除"));
+  assert.deepEqual(requests, ["../README.md", "README.md", "deleted.txt"].map((file) => ({ path, file, hashes: [stashes[0].hash] })));
 });
 
 test("a tracked file keeps its path while switching between the stash and its two parents", () => {
@@ -220,6 +229,67 @@ test("selecting a matching HEAD row changes the application worktree and its ove
   const overlap = view.get((node) => node.type === "section" && node.props["aria-labelledby"] === "stash-worktree-overlap-title");
   assert.ok(find(overlap, (node) => node.type === "code" && node.props.children === savedFile));
   cleanup();
+});
+
+test("committed-path comparison includes a path that was untracked when the stash was saved", async () => {
+  const trackedFile = "committed.txt";
+  const untrackedFile = "created-after-stash.txt";
+  const requests = [];
+  const { exports, mount } = explorer(async (input) => {
+    assert.match(input, /\/api\/repo\/compare-files\?/);
+    requests.push(input);
+    return Response.json({ files: [{ path: trackedFile }, { path: untrackedFile }] });
+  });
+  const result = mount(exports.StashCommittedPathResult, {
+    path,
+    base: "b".repeat(40),
+    head: "c".repeat(40),
+    tracked: [{ path: trackedFile }],
+    untracked: [{ path: untrackedFile }],
+  });
+  result.render();
+  const cleanup = result.effects[0]();
+  await setImmediate();
+  const trackedPaths = result.get((node) => node.type.name === "StashPathList" && node.props.label.includes("追跡ファイル"));
+  const untrackedPaths = result.get((node) => node.type.name === "StashPathList" && node.props.label.includes("未追跡"));
+  assert.ok(trackedPaths.props.paths.includes(trackedFile));
+  assert.ok(untrackedPaths.props.paths.includes(untrackedFile));
+  assert.equal(requests.length, 1);
+  cleanup();
+});
+
+test("stash pair comparison can retry the same two stashes after a fetch failure", async () => {
+  const baseHash = stashes[0].hash;
+  const targetHash = stashes[1].hash;
+  const detail = (hash) => ({
+    hash,
+    head_parent: "c".repeat(40),
+    untracked_parent: null,
+    untracked: { files: [] },
+  });
+  const requests = [];
+  const { exports, mount } = explorer(async (input) => {
+    assert.match(input, /\/api\/repo\/stash\?/);
+    const hash = new URL(input, "http://localhost").searchParams.get("hash");
+    requests.push(hash);
+    if (requests.length === 2) throw new Error("一時的な取得失敗");
+    return Response.json(detail(hash));
+  });
+  const comparisonView = mount(exports.StashComparisonResult, { path, baseHash, targetHash });
+  comparisonView.render();
+  comparisonView.effects[0]();
+  await setImmediate();
+  const retry = comparisonView.get((node) => node.type === "button" && node.props.children === "この2件を再取得");
+  assert.ok(retry);
+  retry.props.onClick();
+  comparisonView.render();
+  comparisonView.effects.at(-1)();
+  await setImmediate();
+  assert.equal(comparisonView.get((node) => node.props.role === "alert"), undefined);
+  assert.deepEqual(requests, [baseHash, targetHash, baseHash, targetHash]);
+  const comparison = comparisonView.get((node) => node.props.laneComparison !== undefined);
+  assert.deepEqual(comparison.props.laneComparison.base, baseHash);
+  assert.deepEqual(comparison.props.laneComparison.target, targetHash);
 });
 
 test("a shared stash URL selects only the exact inventory hash", async () => {

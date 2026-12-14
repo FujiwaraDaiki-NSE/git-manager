@@ -167,6 +167,28 @@ export function workbookSameSizeContentChanges(changes) {
   );
 }
 
+/** @param {Change[]} changes */
+export function workbookMovedFiles(changes) {
+  /** @type {Map<string,{before:Entry[],after:Entry[]}>} */
+  const byHash = new Map();
+  for (const change of changes) {
+    const entry = change.kind === "削除" ? change.before : change.kind === "追加" ? change.after : null;
+    if (entry === null || entry.type !== "blob") continue;
+    const hash = entry.hash;
+    const group = byHash.get(hash) ?? { before: [], after: [] };
+    if (change.kind === "削除") group.before.push(entry);
+    else group.after.push(entry);
+    byHash.set(hash, group);
+  }
+  return [...byHash.values()]
+    .flatMap(({ before, after }) =>
+      before.length === 1 && after.length === 1
+        ? [{ before: before[0], after: after[0] }]
+        : [],
+    )
+    .sort((a, b) => a.before.path.localeCompare(b.before.path));
+}
+
 /** @param {string} path @param {{revision:string,pinned_hash:string,truncated:boolean}} inventory @param {Entry[]} entries @param {object} conditions */
 export function workbookMarkdown(path, inventory, entries, conditions) {
   const known = entries.reduce((n, e) => n + (e.size === null ? 0 : e.size), 0);

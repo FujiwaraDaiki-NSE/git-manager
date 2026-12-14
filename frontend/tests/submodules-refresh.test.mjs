@@ -81,7 +81,7 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
     await new Promise(setImmediate);
   };
   const parentHead = "b".repeat(40);
-  let repo = { path: "/repo", head: parentHead };
+  let repo = { path: "/repo", head: parentHead, entries: [{ path: "lib", submodule_status: "S.MU" }] };
   assert.equal(render(repo), "");
   await respond(false);
   assert.match(render(repo), /取得できませんでした/);
@@ -122,6 +122,7 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   assert.match(render(repo), /未初期化/);
   await respond(true);
   assert.match(render(repo), /一致/);
+  assert.match(render(repo), /一致<\/span> <span>子に追跡済み変更あり<\/span> <span>子に未追跡ファイルあり<\/span>/);
   assert.match(render(repo), /親のindex <code>a{40}<\/code>.*現在のチェックアウト <code>a{40}<\/code>/);
   assert.doesNotMatch(render(repo), /未初期化/);
   assert.equal(requests.length, 4);

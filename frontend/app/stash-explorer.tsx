@@ -68,6 +68,7 @@ type StashDetail = StashSummary & {
 
 type StashOrder = "git" | "newest" | "oldest" | "subject";
 type StashKind = "tracked" | "untracked";
+type SavedPathKind = StashKind | "deleted";
 
 function exactDate(value: string) {
   const date = new Date(value);
@@ -173,7 +174,13 @@ function StashStagePathComparison({ path, detail }: { path: string; detail: Stas
   );
 }
 
-function StashCommittedPathResult({ path, base, head, tracked }: { path: string; base: string; head: string; tracked: Numstat[] }) {
+function StashCommittedPathResult({ path, base, head, tracked, untracked }: {
+  path: string;
+  base: string;
+  head: string;
+  tracked: Numstat[];
+  untracked: Numstat[];
+}) {
   const [files, setFiles] = useState<Numstat[] | "error" | null>(null);
 
   useEffect(() => {
@@ -189,7 +196,12 @@ function StashCommittedPathResult({ path, base, head, tracked }: { path: string;
 
   if (files === "error") return <p className="stash-explorer-error" role="alert">適用先のコミット済み差分のパスは未取得です。</p>;
   if (files === null) return <p className="stash-explorer-state" role="status">適用先のコミット済み差分を読み込んでいます…</p>;
-  return <StashPathList label="両側で変更" paths={stashCommittedOverlap(tracked, files)} />;
+  return (
+    <>
+      <StashPathList label="両側で変更（追跡ファイル）" paths={stashCommittedOverlap(tracked, files)} />
+      <StashPathList label="両側で変更（退避時は未追跡）" paths={stashCommittedOverlap(untracked, files)} />
+    </>
+  );
 }
 
 function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, resultsRef }: {
@@ -202,7 +214,7 @@ function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, results
   const [file, setFile] = useState("");
   const [selected, setSelected] = useState(new Set<string>());
   const [result, setResult] = useState<{
-    matches: (StashSummary & { kind: StashKind })[];
+    matches: (StashSummary & { kind: SavedPathKind })[];
     missing: number;
     unavailable: StashSummary[];
   } | null>(null);
@@ -244,14 +256,16 @@ function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, results
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const checks: {
         tracked_matches: string[];
+        deleted_matches: string[];
         untracked_matches: string[];
         missing: string[];
         unavailable: string[];
       } = await response.json();
       if (controller.signal.aborted) return;
-      const kinds = new Map<string, StashKind>([
+      const kinds = new Map<string, SavedPathKind>([
         ...checks.tracked_matches.map((hash) => [hash, "tracked"] as const),
         ...checks.untracked_matches.map((hash) => [hash, "untracked"] as const),
+        ...checks.deleted_matches.map((hash) => [hash, "deleted"] as const),
       ]);
       setResult({
         matches: candidates.flatMap((stash) => {
@@ -318,7 +332,7 @@ function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, results
                 <button className="stash-explorer-select" type="button" disabled={!stashes.some((stash) => stash.hash === hash)} onClick={(event) => onSelect(hash, event.currentTarget)}>
                   <strong><code>{shortHash(hash)}</code> · {subject}</strong>
                   <span>{selector}の詳細を開く</span>
-                  <span>{kind === "tracked" ? "追跡ファイルの変更" : "退避した未追跡ファイル"}</span>
+                  <span>{kind === "tracked" ? "追跡ファイルの変更" : kind === "deleted" ? "追跡ファイルの削除" : "退避した未追跡ファイル"}</span>
                 </button>
               </li>
             ))}</ul>
@@ -335,6 +349,7 @@ function StashSavedPathSearch({ path, stashes, visibleStashes, onSelect, results
 function StashComparisonResult({ path, baseHash, targetHash }: { path: string; baseHash: string; targetHash: string }) {
   const [details, setDetails] = useState<[StashDetail, StashDetail] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -347,9 +362,17 @@ function StashComparisonResult({ path, baseHash, targetHash }: { path: string; b
         if (!signal.aborted) setError(caught instanceof Error ? caught.message : "比較するstashを取得できませんでした。");
       });
     return () => controller.abort();
-  }, [path, baseHash, targetHash]);
+  }, [attempt, baseHash, path, targetHash]);
 
-  if (error !== null) return <p className="stash-explorer-error" role="alert">{error}</p>;
+  if (error !== null) return (
+    <div className="stash-explorer-error" role="alert">
+      <span>{error}</span>
+      <button type="button" onClick={() => {
+        setError(null);
+        setAttempt((current) => current + 1);
+      }}>この2件を再取得</button>
+    </div>
+  );
   if (details === null) return <p className="stash-explorer-state" role="status">比較するstashを読み込んでいます…</p>;
 
   const [base, target] = details;
@@ -968,6 +991,7 @@ export default function StashExplorer({ path, projectWorktrees }: { path: string
                           base={detail.head_parent}
                           head={worktreeHead}
                           tracked={detail.tracked.files}
+                          untracked={detail.untracked.files}
                         />
                         <CommitCompare
                           key={JSON.stringify([detail.hash, worktreePath, worktreeHead])}

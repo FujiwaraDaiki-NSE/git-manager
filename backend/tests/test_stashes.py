@@ -75,19 +75,19 @@ def test_saved_path_search_distinguishes_tracked_untracked_and_dropped_stashes(t
     monkeypatch.setattr(stashes.gitinfo, "_run_limited", unexpected_patch)
     hashes = [edited, saved, dropped]
     assert stashes.search_saved_path(str(repo), hashes, "saved [1].txt") == {
-        "matches": [saved], "tracked_matches": [], "untracked_matches": [saved],
+        "matches": [saved], "tracked_matches": [], "deleted_matches": [], "untracked_matches": [saved],
         "missing": [edited], "unavailable": [dropped],
     }
     assert calls == ["stash", "diff", "diff", "ls-tree"]
     calls.clear()
     assert stashes.search_saved_path(str(repo), hashes, "tracked.txt") == {
-        "matches": [edited, saved], "tracked_matches": [edited, saved], "untracked_matches": [],
+        "matches": [edited, saved], "tracked_matches": [edited, saved], "deleted_matches": [saved], "untracked_matches": [],
         "missing": [], "unavailable": [dropped],
     }
     assert calls == ["stash", "diff", "diff"]
     calls.clear()
     assert stashes.search_saved_path(str(repo), hashes, "saved *.txt") == {
-        "matches": [], "tracked_matches": [], "untracked_matches": [],
+        "matches": [], "tracked_matches": [], "deleted_matches": [], "untracked_matches": [],
         "missing": [edited, saved], "unavailable": [dropped],
     }
     assert calls == ["stash", "diff", "diff", "ls-tree"]

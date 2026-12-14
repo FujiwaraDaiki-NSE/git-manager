@@ -70,6 +70,28 @@ def test_inventory_is_ignored_untracked_and_reports_nested_winning_rules(ignore_
     assert result["truncated"] is False
 
 
+def test_tracked_inventory_lists_cached_paths_matching_ignore_rules(ignore_repo: Path) -> None:
+    tracked = ignore_repo / "tracked.log"
+    tracked.write_text("tracked\n", encoding="utf-8")
+    git(ignore_repo, "add", "-f", "--", "tracked.log")
+
+    result = ignore_inspector.inventory_ignored_tracked(str(ignore_repo))
+
+    assert result is not None
+    rows = {row["path"]: row for row in result["entries"]}
+    assert set(rows) == {"tracked.log"}
+    assert rows["tracked.log"] == {
+        "path": "tracked.log",
+        "ignored": True,
+        "tracked": True,
+        "source": ".gitignore",
+        "line": 2,
+        "pattern": "*.log",
+        "negation": False,
+    }
+    assert result["command"] == "git ls-files --cached --deduplicate --ignored --exclude-standard -z"
+
+
 def test_check_ignore_distinguishes_tracked_negative_and_no_match(ignore_repo: Path) -> None:
     (ignore_repo / "tracked.log").write_text("tracked\n", encoding="utf-8")
     git(ignore_repo, "add", "-f", "--", "tracked.log")

@@ -193,32 +193,39 @@ function reportMemoStorageKey(projectId: AgentTask["project_id"], identity: Retu
 }
 
 function ReportMemo({ storageKey, savedOnly }: { storageKey: string; savedOnly: boolean }) {
-  const [saved, setSaved] = useState<string | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [memo, setMemo] = useState<{ saved: string | null; draft: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const loadMemo = () => {
       try {
         const value = localStorage.getItem(storageKey);
-        setSaved(value);
-        setDraft(value === null ? "" : value);
+        setMemo((previous) => {
+          const editing = previous !== null && previous.draft !== (previous.saved === null ? "" : previous.saved);
+          return { saved: value, draft: editing ? previous.draft : value === null ? "" : value };
+        });
         setError(null);
       } catch {
         setError("自分用メモを読み込めませんでした。");
       }
     };
+    const sync = (event: StorageEvent) => {
+      if (event.key === storageKey || event.key === null) loadMemo();
+    };
     loadMemo();
     window.addEventListener(storageKey, loadMemo);
-    return () => window.removeEventListener(storageKey, loadMemo);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(storageKey, loadMemo);
+      window.removeEventListener("storage", sync);
+    };
   }, [storageKey]);
 
   const saveMemo = (value: string | null) => {
     try {
       if (value === null) localStorage.removeItem(storageKey);
       else localStorage.setItem(storageKey, value);
-      setSaved(value);
-      setDraft(value === null ? "" : value);
+      setMemo({ saved: value, draft: value === null ? "" : value });
       setError(null);
       window.dispatchEvent(new Event(storageKey));
     } catch {
@@ -226,16 +233,16 @@ function ReportMemo({ storageKey, savedOnly }: { storageKey: string; savedOnly: 
     }
   };
 
-  if (savedOnly && saved === null) return null;
+  if (savedOnly && (memo === null || (memo.saved === null && memo.draft === ""))) return null;
 
   return (
     <details className="agent-timeline-memo">
-      <summary>自分用メモ{saved !== null && "（保存済み）"}</summary>
-      {draft !== null && <>
-        <textarea aria-label="自分用メモ" rows={3} value={draft} onChange={(event) => setDraft(event.currentTarget.value)} />
+      <summary>自分用メモ{memo?.saved != null && "（保存済み）"}</summary>
+      {memo !== null && <>
+        <textarea aria-label="自分用メモ" rows={3} value={memo.draft} onChange={(event) => setMemo({ ...memo, draft: event.currentTarget.value })} />
         <div className="agent-timeline-memo-actions">
-          <button type="button" className="agent-timeline-pause" disabled={!draft.trim() || draft === saved} onClick={() => saveMemo(draft)}>保存</button>
-          <button type="button" className="agent-timeline-pause" disabled={saved === null} onClick={() => saveMemo(null)}>削除</button>
+          <button type="button" className="agent-timeline-pause" disabled={!memo.draft.trim() || memo.draft === memo.saved} onClick={() => saveMemo(memo.draft)}>保存</button>
+          <button type="button" className="agent-timeline-pause" disabled={memo.saved === null} onClick={() => saveMemo(null)}>削除</button>
         </div>
       </>}
       {error !== null && <p role="alert">{error}</p>}
@@ -967,7 +974,7 @@ export default function AgentTimelineSidebar({
         }}>
           <summary>絞り込み・表示 <span>{hasFilters ? "条件あり" : "条件なし"}</span></summary>
           <div className="agent-timeline-filter-grid">
-            <label className="agent-timeline-filter-search"><span>検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="プロジェクト・要約・履歴のセッションIDなど" aria-label="プロジェクト、ブランチ、要約、worktree、判断依頼の質問・選択肢、履歴のセッションIDを検索" /></label>
+            <label className="agent-timeline-filter-search"><span>検索</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="プロジェクト・要約・参照URL・履歴のセッションIDなど" aria-label="プロジェクト、ブランチ、要約、worktree、判断依頼の質問・選択肢・参照URL、履歴のセッションIDを検索" /></label>
             <label><span>プロジェクト</span><select disabled={scoped} value={scoped ? (scopedProjectId === null ? "" : scopedProjectId) : projectFilter} onChange={(event) => setProjectFilter(event.target.value)} aria-label="プロジェクトを完全一致で絞り込み"><option value="">{scoped ? "現在のプロジェクト情報は未取得です" : "すべてのプロジェクト"}</option>{projectOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
             <label><span>明示状態</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="明示されたagent状態で絞り込み"><option value={TIMELINE_STATUS_ALL}>すべての状態</option>{TIMELINE_STATUS_VALUES.map((status) => <option key={status} value={status}>{statusLabels[status] || status}</option>)}<option value={TIMELINE_STATUS_UNKNOWN}>明示状態なし</option></select></label>
             <label><span>判断待ちの報告先</span><select aria-label="判断待ちの報告先" disabled={reposLoading} value={decisionWorktreeFilter} onChange={(event) => setDecisionWorktreeFilter(event.target.value as typeof decisionWorktreeFilter)}>

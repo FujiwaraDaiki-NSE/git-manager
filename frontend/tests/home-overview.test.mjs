@@ -337,14 +337,15 @@ test("saved views validate every condition without defaults and retain only disp
 });
 
 test("branch selection URL preserves home conditions and requires a known path and branch", async () => {
-  const { homeBranchHref } = await import("../app/home-overview.mjs");
+  const { homeAgentReportHref } = await import("../app/home-overview.mjs");
+  const href = (path, branch, query) => homeAgentReportHref({ id: "/repo", main_path: path }, { branch, worktree: null }, new Map(), query);
   const home = "q=hello&agent=blocked&density=compact";
-  const url = new URL(homeBranchHref("/repo/a b", "feature/a&b", home), "http://localhost");
+  const url = new URL(href("/repo/a b", "feature/a&b", home), "http://localhost");
   assert.equal(url.pathname, "/project");
   assert.deepEqual(Object.fromEntries(url.searchParams), { path: "/repo/a b", tab: "flow", range: "7d", lane: "branch:feature/a&b", home });
-  assert.equal(new URL(homeBranchHref("/repo", "main", ""), "http://localhost").searchParams.has("home"), false);
+  assert.equal(new URL(href("/repo", "main", ""), "http://localhost").searchParams.has("home"), false);
   for (const missing of [null, undefined, ""]) {
-    assert.equal(homeBranchHref(missing, "main", home), null);
-    assert.equal(homeBranchHref("/repo", missing, home), null);
+    assert.equal(href(missing, "main", home), null);
+    assert.equal(href("/repo", missing, home), null);
   }
 });

@@ -131,7 +131,8 @@ def search_saved_path(repo: str, hashes: list[str], file: str) -> dict[str, list
         return None
     by_hash = {entry["hash"]: entry for entry in entries}
     result: dict[str, list[str]] = {
-        "matches": [], "tracked_matches": [], "untracked_matches": [], "missing": [], "unavailable": [],
+        "matches": [], "tracked_matches": [], "deleted_matches": [], "untracked_matches": [],
+        "missing": [], "unavailable": [],
     }
     for fullhash in dict.fromkeys(value.lower() for value in hashes):
         entry = by_hash.get(fullhash)
@@ -139,14 +140,19 @@ def search_saved_path(repo: str, hashes: list[str], file: str) -> dict[str, list
             result["unavailable"].append(fullhash)
             continue
         tracked = gitinfo._run(repo, [
-            "--literal-pathspecs", "diff", "--name-only", "-z", "--no-renames",
+            "--literal-pathspecs", "diff", "--name-status", "-z", "--no-renames",
             "--no-ext-diff", "--no-textconv", entry["head_parent"], fullhash, "--", file,
         ])
         if tracked is None:
             result["unavailable"].append(fullhash)
-        elif file in tracked.split("\0"):
+            continue
+        fields = tracked.split("\0")
+        tracked_status = next((status for status, path in zip(fields[::2], fields[1::2]) if path == file), None)
+        if tracked_status is not None:
             result["matches"].append(fullhash)
             result["tracked_matches"].append(fullhash)
+            if tracked_status == "D":
+                result["deleted_matches"].append(fullhash)
         elif entry["untracked_parent"] is None:
             result["missing"].append(fullhash)
         else:
