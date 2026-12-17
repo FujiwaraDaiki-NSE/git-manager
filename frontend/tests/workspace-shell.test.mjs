@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { clampPaneWidth } from "../app/ui-preference-tools.mjs";
 
 test("workspace reorders one keyed timeline at 900px and keeps it mounted when collapsed", () => {
   const source = new URL("../app/workspace-shell.tsx", import.meta.url);
@@ -17,6 +18,7 @@ test("workspace reorders one keyed timeline at 900px and keeps it mounted when c
   let nextState;
   let width = 900;
   let mediaChanged;
+  let layoutResized;
   let modalOpen = false;
   let domChanged;
   const body = {};
@@ -29,10 +31,12 @@ test("workspace reorders one keyed timeline at 900px and keeps it mounted when c
         return [state[index], (value) => { state[index] = value; }];
       },
       useEffect: (effect) => effects.push(effect),
+      useRef: () => ({ current: {} }),
       useMemo: (compute) => compute(),
     },
     "./home-next-check.mjs": { workspaceAttention: () => "" },
-    "./ui-preferences": { CodeSizeControl: () => null, PaneSeparator: () => null, paneStyle: () => ({}), usePaneWidth: () => [340, () => {}] },
+    "./ui-preference-tools.mjs": { clampPaneWidth },
+    "./ui-preferences": { CodeSizeControl: () => null, PaneSeparator: () => null, paneStyle: () => ({}), usePaneWidth: () => [900, () => assert.fail("resize must not change saved width")] },
     "./favicon-badge": { default: () => null },
     "./home-overview.mjs": { aggregateAgentCounts: () => ({ waiting_for_user: 0 }) },
     "./agent-timeline": { default: () => null },
@@ -45,6 +49,10 @@ test("workspace reorders one keyed timeline at 900px and keeps it mounted when c
     document: {
       body,
       querySelector: (selector) => { assert.equal(selector, "dialog:modal"); return modalOpen ? {} : null; },
+    },
+    ResizeObserver: class {
+      constructor(callback) { layoutResized = (width) => callback([{ contentRect: { width } }]); }
+      observe() {}
     },
     MutationObserver: class {
       constructor(callback) { this.callback = callback; }
@@ -96,6 +104,13 @@ test("workspace reorders one keyed timeline at 900px and keeps it mounted when c
   assert.equal(resized[0].key, primary.key);
   assert.equal(resized[2].key, sidebar.key);
   assert.equal(domChanged, undefined);
+
+  layoutResized(934);
+  const limited = render()[2][1].props;
+  assert.equal(limited.width, 304);
+  assert.equal(limited.maximum, limited.width);
+  layoutResized(1800);
+  assert.equal(render()[2][1].props.width, 900);
 
   // An open modal dialog would be detached by the reorder, so wait for its removal.
   modalOpen = true;

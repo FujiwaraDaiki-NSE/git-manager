@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { clampPaneWidth } from "./ui-preference-tools.mjs";
 import { workspaceAttention } from "./home-next-check.mjs";
 import { CodeSizeControl, PaneSeparator, paneStyle, usePaneWidth } from "./ui-preferences";
 import FaviconBadge from "./favicon-badge";
@@ -9,8 +10,19 @@ import AgentTimelineSidebar from "./agent-timeline";
 import { RepoStreamProvider, useRepoStream } from "./repo-stream";
 
 function WorkspaceContent({ children }: { children: ReactNode }) {
-  const { agentEvents, projectSummaries, connected, agentDataLoading, agentDataError } = useRepoStream();
-  const [sidebarWidth, setSidebarWidth] = usePaneWidth("gitdash.agent-sidebar-width", 340);
+  const { agentEvents, projectSummaries, connected, agentDataLoading, agentDataError, projectsLoading, projectsError } = useRepoStream();
+  const [savedSidebarWidth, setSidebarWidth] = usePaneWidth("gitdash.agent-sidebar-width", 340);
+  const layout = useRef<HTMLDivElement>(null);
+  const [sidebarMaximum, setSidebarMaximum] = useState(340);
+  const sidebarWidth = Math.min(savedSidebarWidth, sidebarMaximum);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      // Leave 600px for the main column, plus a 10px separator and two 10px gaps.
+      setSidebarMaximum(clampPaneWidth(Math.floor(entry.contentRect.width) - 600 - 30, 280));
+    });
+    observer.observe(layout.current!);
+    return () => observer.disconnect();
+  }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [isNarrow, setIsNarrow] = useState(false);
   const [storageIssue, setStorageIssue] = useState(false);
@@ -54,16 +66,16 @@ function WorkspaceContent({ children }: { children: ReactNode }) {
     catch { setStorageIssue(true); }
   };
   const waitingCount = useMemo(() => aggregateAgentCounts(projectSummaries).waiting_for_user, [projectSummaries]);
-  const attention = workspaceAttention(projectSummaries, agentDataLoading, agentDataError);
+  const attention = workspaceAttention(projectSummaries, projectsLoading, projectsError);
   const primary = <div key="primary" className="workspace-primary">{children}</div>;
-  const separator = !collapsed && <PaneSeparator key="separator" width={sidebarWidth} onChange={setSidebarWidth} minimum={280} label="agentサイドバーの幅" />;
+  const separator = !collapsed && <PaneSeparator key="separator" width={sidebarWidth} onChange={setSidebarWidth} minimum={280} maximum={sidebarMaximum} label="agentサイドバーの幅" />;
   const sidebar = <div key="timeline" id="workspace-agent-timeline" className="workspace-agent-sidebar" hidden={collapsed}>
     <Suspense fallback={<p role="status">タイムラインを読み込み中…</p>}>
       <AgentTimelineSidebar agentEvents={agentEvents} projectSummaries={projectSummaries}
         connected={connected} loading={agentDataLoading} error={agentDataError} />
     </Suspense>
   </div>;
-  return <div style={paneStyle("--agent-sidebar-width", sidebarWidth)} className={`workspace-agent-layout${collapsed ? " is-sidebar-collapsed" : ""}`}>
+  return <div ref={layout} style={paneStyle("--agent-sidebar-width", sidebarWidth)} className={`workspace-agent-layout${collapsed ? " is-sidebar-collapsed" : ""}`}>
     <Suspense fallback={null}><FaviconBadge waiting={waitingCount} /></Suspense>
     <div className="agent-sidebar-controls"><CodeSizeControl />
       <button type="button" className="agent-timeline-pause" onClick={toggle} aria-expanded={!collapsed} aria-controls="workspace-agent-timeline">{collapsed ? "agentタイムラインを開く" : "agentタイムラインを折りたたむ"}</button>

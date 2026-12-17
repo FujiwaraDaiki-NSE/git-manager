@@ -380,6 +380,30 @@ def test_summary_excludes_failed_git_status(tmp_path, failed, healthy):
         assert summary["next_lane"] is None
 
 
+def test_summary_distinguishes_first_scan_from_rescan(tmp_path):
+    path = str(tmp_path / "repo")
+    row = {"path": path, "common_dir": path, "pending": True}
+    rows = {path: row}
+    summary = project.summary_rows(rows)[0]
+    assert summary["git_status_pending"] == 1
+    assert summary["git_status_failed"] == 0
+    assert not summary["git_status_available"]
+
+    row.update(pending=False, entries=[{"xy": "??", "path": "backend/uv.lock"}])
+    summary = project.summary_rows(rows)[0]
+    assert summary["git_status_pending"] == 0
+    assert summary["git_status_available"]
+    assert summary["git"]["dirty"] == 1
+
+    row["pending"] = True
+    linked = str(tmp_path / "linked")
+    rows[linked] = {"path": linked, "common_dir": path, "pending": True}
+    summary = project.summary_rows(rows)[0]
+    assert summary["git_status_pending"] == 1
+    assert summary["git_status_available"]
+    assert summary["git"]["dirty"] == 1
+
+
 def test_origin_status_distinguishes_missing_config_and_failures(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     init_repo(repo)

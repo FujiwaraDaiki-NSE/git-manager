@@ -48,6 +48,7 @@ test("URL state is restored and updated without dropping the project path", () =
     laneQuery: "", laneFilter: "all", laneOrder: "name",
     laneAuthorFilter: "", laneUpstreamFilter: "all", laneAgentFilter: "all",
     activityQuery: "", activityFilter: "all", activityOrder: "newest",
+    activityAuthorFilter: null, activityBranchFilter: null, activityStartDate: null, activityEndDate: null,
     invalidParams: [],
   });
   const next = updateProjectUrl(
@@ -73,8 +74,11 @@ test("Git detail URLs restore only listed worktrees with a valid tab and preserv
     assert.equal(resolveGitDetail(view(url), [{ path: "/other-project" }]), null);
     assert.equal(updateProjectUrl(url, { gitPath: null, gitTab: null }), list);
   }
-  assert.equal(resolveGitDetail(view(updateProjectUrl(list, { gitPath, gitTab: "unknown" })), worktrees), null);
-  assert.equal(resolveGitDetail(view(updateProjectUrl(list, { gitPath })), worktrees), null);
+  for (const params of [{ gitPath, gitTab: "grph" }, { gitPath }, { gitTab: "graph" }]) {
+    const state = view(updateProjectUrl(list, params));
+    assert.deepEqual(state.invalidParams, ["gitPath", "gitTab"]);
+    assert.equal(resolveGitDetail(state, worktrees), null);
+  }
 });
 
 test("invalid project view parameters remain explicit", () => {

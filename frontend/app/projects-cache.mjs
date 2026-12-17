@@ -1,6 +1,6 @@
 // Bump this version when the ProjectSummary response contract changes.
 export const PROJECTS_CACHE_KEY = 'gitdash.projects';
-export const PROJECTS_CACHE_VERSION = 1;
+export const PROJECTS_CACHE_VERSION = 2;
 
 export function readProjectsCache(storage) {
   try {

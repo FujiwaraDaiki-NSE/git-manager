@@ -16,9 +16,12 @@ export function CodeSizeControl() {
 }
 const validWidth = (v: unknown): v is number => validPaneWidth(v);
 export function usePaneWidth(key: string, initial: number) { return usePreference(key, initial, validWidth); }
-export function PaneSeparator({width, onChange, label, minimum}: {width:number; onChange:(n:number)=>void; label:string; minimum:number}) {
-  const change = (n:number) => onChange(clampPaneWidth(n, minimum));
-  return <div className="pane-separator" role="separator" aria-label={label} aria-orientation="vertical" aria-valuemin={minimum} aria-valuemax={900} aria-valuenow={width} tabIndex={0}
+export function PaneSeparator({width, onChange, label, minimum, maximum}: {width:number; onChange:(n:number)=>void; label:string; minimum:number; maximum:number}) {
+  const change = (n:number) => {
+    const next = Math.min(maximum, clampPaneWidth(n, minimum));
+    if (next !== width) onChange(next);
+  };
+  return <div className="pane-separator" role="separator" aria-label={label} aria-orientation="vertical" aria-valuemin={minimum} aria-valuemax={maximum} aria-valuenow={width} tabIndex={0}
     onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); change(width + (e.key === "ArrowLeft" ? 20 : -20)); } }}
     onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.dataset.startX = String(e.clientX); e.currentTarget.dataset.startWidth = String(width); }}
     onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) change(Number(e.currentTarget.dataset.startWidth) + Number(e.currentTarget.dataset.startX) - e.clientX); }}

@@ -10,22 +10,24 @@ import {RECENT_PROJECT_PATHS_STORAGE_KEY, parseRecentProjectPaths, recordRecentP
 const require = createRequire(new URL('../app/project-switcher.tsx', import.meta.url));
 const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 };
 
-test('a linked worktree visit passes the main path returned by the project API to the switcher', () => {
+test('the switcher receives a main path only after loading the requested project', () => {
   const source = readFileSync(new URL('../app/project-control.tsx', import.meta.url), 'utf8');
   const switcher = source.match(/<ProjectSwitcher\s[^>]*\/>/)[0];
   const { outputText } = ts.transpileModule(switcher, { compilerOptions });
-  const { props } = runInNewContext(outputText, {
+  const currentPath = (isCurrentProject, project) => runInNewContext(outputText, {
     exports: {},
     require,
     ProjectSwitcher: () => null,
-    project: { main_path: '/main' },
+    project, isCurrentProject,
     urlState: { path: '/linked' },
     homeQuery: null,
-  });
-  assert.equal(props.currentPath, '/main');
+  }).props.currentPath;
+  assert.equal(currentPath(false, null), null);
+  assert.equal(currentPath(false, { main_path: '/previous' }), null);
+  assert.equal(currentPath(true, { main_path: '/main' }), '/main');
 });
 
-function loadSwitcher({ react, projects, projectsError, window, repos = new Map() }) {
+function loadSwitcher({ react, projects, projectsError, window, repos = new Map(), reposLoading }) {
   const source = readFileSync(new URL('../app/project-switcher.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions });
   const React = require('react');
@@ -39,7 +41,7 @@ function loadSwitcher({ react, projects, projectsError, window, repos = new Map(
       if (name.endsWith('.css')) return {};
       if (name === 'react') return react;
       if (name === './repo-stream') return { useRepoStream: () => ({
-        repos, projectSummaries: projects, projectsLoading: false, projectsError,
+        repos, reposLoading, projectSummaries: projects, projectsLoading: false, projectsError,
         refreshProjects() {}, subscribeProjectsLiveUpdates() {},
       }) };
       if (name === 'next/link') return { default: ({ prefetch, ...props }) => React.createElement('a', props) };
@@ -49,12 +51,15 @@ function loadSwitcher({ react, projects, projectsError, window, repos = new Map(
   return exports.default;
 }
 
-function renderSwitcher({ open, query, projects, projectsError, repos, currentPath = null, recentPaths = [] }) {
+function renderSwitcher({ open, query, projects, projectsError, repos, reposLoading, resultKind, currentPath = null, recentPaths = [] }) {
   const React = require('react');
   const initialState = [open, query, new Set(), false, recentPaths];
   const Switcher = loadSwitcher({
-    projects, projectsError, repos,
-    react: { ...React, useState: (initial) => React.useState(initialState.length > 0 ? initialState.shift() : initial) },
+    projects, projectsError, repos, reposLoading,
+    react: { ...React, useState(initial) {
+      if (initial === 'all' && resultKind !== undefined) return React.useState(resultKind);
+      return React.useState(initialState.length > 0 ? initialState.shift() : initial);
+    } },
   });
   return renderToStaticMarkup(React.createElement(Switcher, { currentPath, homeQuery: null }));
 }
@@ -110,6 +115,28 @@ test('a failed project refresh keeps matches and retry visible when projects are
   const initialFailure = renderSwitcher({ open: true, query: '', projectsError: 'offline', projects: [] });
   assert.match(initialFailure, /role="alert".*再試行/);
   assert.doesNotMatch(initialFailure, /前回取得した一覧|data-project-switch-result|検索をクリア/);
+});
+
+test('changed file search waits for the worktree snapshot before declaring no matches', () => {
+  const path = '/git-manager';
+  const options = { open: true, query: 'backend/uv.lock', projectsError: null, reposLoading: false, projects: [{ id: path, name: 'git-manager', main_path: path }] };
+  const waiting = renderSwitcher({ ...options, reposLoading: true });
+  assert.match(waiting, /作業ディレクトリを取得中/);
+  assert.doesNotMatch(waiting, /一致する|0 作業ディレクトリ/);
+  const repos = new Map([[path, { path, common_dir: path, branch: 'main', entries: [{ xy: '??', path: options.query, original_path: null }] }]]);
+  assert.match(renderSwitcher({ ...options, repos }), /data-project-switch-result="worktree".*backend\/uv\.lock/);
+  assert.match(renderSwitcher(options), /一致するプロジェクト、作業ディレクトリ、agent報告がありません/);
+});
+
+test('report-only results retain counts for all kinds without rendering other result links', () => {
+  const id = '/design_db';
+  const task = { project_id: id, kind: 'status', status: 'testing', branch: 'main', summary: 'design_db' };
+  const projects = [{ id, name: 'design_db', main_path: id, agent_tasks: [task] }];
+  const repos = new Map([[id, { path: id, common_dir: id, branch: 'main' }]]);
+  const markup = renderSwitcher({ open: true, query: 'design_db', projects, projectsError: null, repos, resultKind: 'report' });
+  assert.match(markup, /1 プロジェクト · 1 作業ディレクトリ · 1 agent報告/);
+  assert.match(markup, /data-project-switch-result="report"/);
+  assert.doesNotMatch(markup, /data-project-switch-result="(project|worktree)"/);
 });
 
 test('a closed switcher skips search even when the previous query and projects are still present', () => {

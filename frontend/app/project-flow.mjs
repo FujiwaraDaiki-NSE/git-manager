@@ -56,9 +56,13 @@ export function parseProjectUrl(search) {
   if (atParam !== null && (atParam.trim() === "" || !Number.isFinite(at) || at < 0 || at > 100)) invalidParams.push("at");
   const mergedParam = params.get("merged");
   if (mergedParam !== null && mergedParam !== "true" && mergedParam !== "false") invalidParams.push("merged");
+  const gitPath = params.get("gitPath");
   const gitTab = params.get("gitTab");
   /** @type {import("./repo-detail").DetailTab | null} */
   const detailTab = gitTab === "status" || gitTab === "graph" || gitTab === "branches" ? gitTab : null;
+  if ((gitPath !== null || gitTab !== null) && (!gitPath?.trim() || detailTab === null)) {
+    invalidParams.push("gitPath", "gitTab");
+  }
   return {
     path: params.get("path"),
     tab: values.tab,
@@ -69,12 +73,16 @@ export function parseProjectUrl(search) {
     laneAuthorFilter, laneUpstreamFilter: values.laneUpstreamFilter, laneAgentFilter: values.laneAgentFilter,
     activityFilter: values.activityFilter,
     activityOrder: values.activityOrder,
+    activityAuthorFilter: params.get("activityAuthorFilter"),
+    activityBranchFilter: params.get("activityBranchFilter"),
+    activityStartDate: params.get("activityStartDate"),
+    activityEndDate: params.get("activityEndDate"),
     merged: mergedParam === "true",
     event: params.get("event"),
     lane: params.get("lane"),
     branchRow: params.get("branchRow"),
     relationRef: params.get("relationRef"),
-    gitPath: params.get("gitPath"),
+    gitPath,
     gitTab: detailTab,
     at,
     laneQuery: params.get("laneQuery") ?? "",

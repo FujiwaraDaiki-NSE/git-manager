@@ -105,6 +105,22 @@ test("stream fetches once initially, replays append cursors and pages history wi
   assert.equal(requests.at(-1).signal.aborted, true);
 });
 
+test("retrying initial history merges overlapping live events without reconnecting", async () => {
+  const { requests, stream, current, updates, cleanup } = createStream();
+  stream.onopen();
+  requests[1].resolve({ ok: false, status: 503 });
+  await new Promise(setImmediate);
+  const live = { event_id: "live", sequence: 2 };
+  stream.emit("agent_event", live);
+  current.refreshAgentEvents();
+  assert.equal(requests[2].url, "/api/agent-events?limit=100");
+  requests[2].resolve({ ok: true, json: async () => ({ events: [live, { event_id: "past", sequence: 1 }] }) });
+  await new Promise(setImmediate);
+  const events = updates.findLast((value) => Array.isArray(value) && value[0]?.event_id);
+  assert.deepEqual(events.map((row) => row.event_id).sort(), ["live", "past"]);
+  cleanup();
+});
+
 test("Git changes are subscriber-gated, but an accepted inflight invalidation is retained after unsubscribe", async () => {
   const { requests, timers, stream, current, cleanup } = createStream();
   const flushTimers = () => { while (timers.length > 0) timers.shift()(); };

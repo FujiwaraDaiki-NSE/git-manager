@@ -6,7 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { localCalendarDate } from "../app/activity-explorer-tools.mjs";
+import { encodeActivityAuthor, encodeActivityBranch, localCalendarDate } from "../app/activity-explorer-tools.mjs";
 
 const source = new URL("../app/project-control.tsx", import.meta.url);
 const require = createRequire(source);
@@ -274,11 +274,13 @@ test("選択中のタブへのクリックとキー操作は履歴を追加し�
   assert.deepEqual(ui.history.map((href) => new URL(href).searchParams.get("tab")), ["info"]);
 });
 
-test("アクティビティの「今日」は日付欄だけを更新し、一括解除は履歴を1件追加する", async () => {
+test("アクティビティの共有条件を復元し、「今日」と一括解除は各1件だけ履歴を追加する", async () => {
   const ui = navigation();
   const { searchParams } = ui.window.location;
   for (const [key, value] of Object.entries({
     tab: "activity", activityQuery: "fix", activityFilter: "commit", activityOrder: "oldest", event: "abc123",
+    activityAuthorFilter: encodeActivityAuthor("A & B"), activityBranchFilter: encodeActivityBranch("feat/日本語"),
+    activityStartDate: "2024-01-01", activityEndDate: "2024-01-31",
   })) searchParams.set(key, value);
   ui.startRequest().respond(fixture);
   await setImmediate();
@@ -290,20 +292,25 @@ test("アクティビティの「今日」は日付欄だけを更新し、一�
   const button = (label) => find(renderActivity(), (element) => element.type === "button" && element.props.children === label);
   const dates = () => ["開始日", "終了日"].map((label) =>
     find(renderActivity(), (element) => element.props["aria-label"] === `アクティビティの${label}`).props.value);
-  const before = ui.window.location.href;
+  for (const [label, key] of [["作成者", "activityAuthorFilter"], ["関連ブランチ", "activityBranchFilter"]]) {
+    assert.equal(find(renderActivity(), (element) => element.props["aria-label"] === `${label}で完全一致の絞り込み`).props.value, searchParams.get(key));
+  }
+  assert.deepEqual(dates(), ["2024-01-01", "2024-01-31"]);
   const beforeClick = localCalendarDate(new Date().toISOString());
   button("今日").props.onClick();
   const afterClick = localCalendarDate(new Date().toISOString());
   const [start, end] = dates();
   assert.ok([beforeClick, afterClick].includes(start));
   assert.equal(end, start);
-  assert.equal(ui.window.location.href, before);
-  assert.deepEqual(ui.history, []);
+  searchParams.set("activityStartDate", start);
+  searchParams.set("activityEndDate", end);
+  assert.equal(ui.window.location.search, `?${searchParams}`);
+  assert.equal(ui.history.length, 1);
 
   button("条件をすべて解除").props.onClick();
-  assert.equal(ui.history.length, 1);
+  assert.equal(ui.history.length, 2);
   assert.deepEqual(ui.replacements, []);
-  for (const key of ["activityQuery", "activityFilter", "activityOrder", "event"]) {
+  for (const key of ["activityQuery", "activityFilter", "activityOrder", "activityAuthorFilter", "activityBranchFilter", "activityStartDate", "activityEndDate", "event"]) {
     assert.equal(ui.window.location.searchParams.has(key), false);
   }
   assert.deepEqual(dates(), ["", ""]);

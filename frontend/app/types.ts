@@ -439,6 +439,7 @@ export type ProjectSummary = {
   worktree_count: number;
   git: ProjectGitCounts;
   git_status_failed: number;
+  git_status_pending: number;
   git_status_available: boolean;
   latest_event: Commit | null;
   latest_observed_at: number;

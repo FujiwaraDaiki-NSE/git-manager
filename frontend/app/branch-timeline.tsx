@@ -1,6 +1,6 @@
 "use client";
 
-import { resolveBranchCommits } from "./branch-commits.mjs";
+import { reconcileBranchHistory, resolveBranchCommits } from "./branch-commits.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, Dispatch, MutableRefObject, SetStateAction, ReactNode } from "react";
 import {
@@ -246,7 +246,7 @@ function FlowEventPopover({
       <span>{shortHash(event.row.hash)} · {event.row.author || "作成者未取得"}</span>
       <time dateTime={event.row.date ?? undefined}>{relativeTime(event.row.date)} · {exactDate(event.row.date)}</time>
       <span>branch {rowLabel(event.lane)} · {event.row.is_head ? "HEAD" : "履歴"}</span>
-      <span>{event.row.is_unpushed ? "未push（git push で送られます）" : ""}</span>
+      <span>{event.row.is_unpushed ? "未push（このコミットは取得済みの追跡先に含まれていません）" : ""}</span>
       <span>{event.row.parents.length ? `親 ${event.row.parents.map(shortHash).join(", ")}` : "この履歴上の親なし"}</span>
       <code>git show {shortHash(event.row.hash)}</code><CopyButton value={`git show ${shortHash(event.row.hash)}`} label="git showをコピー" />
       <button type="button" onClick={onSelect}>詳細を開く</button>
@@ -399,8 +399,6 @@ function FlowDenseEventButton({
   );
 }
 
-type LoadedHistory = { commits: ProjectBranchCommit[]; offset: number | null; loading: boolean; error: string | null };
-
 function edgeCommit(edge: ProjectBranchConnectionEdge & { source_commit?: ProjectBranchCommit | null; target_commit?: ProjectBranchCommit | null }, side: "source" | "target") {
   return side === "source" ? edge.source_commit ?? null : edge.target_commit ?? null;
 }
@@ -483,10 +481,7 @@ export default function BranchTimeline({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [clock, setClock] = useState<number | null>(null);
   useEffect(() => { setClock(Date.now()); const timer = setInterval(() => setClock(Date.now()), 60000); return () => clearInterval(timer); }, []);
-  const [history, setHistory] = useState<Record<string, LoadedHistory>>(() => Object.fromEntries(
-    (project.branch_rows ?? []).map((row) => [row.id, { commits: [], offset: row.history_cursor, loading: false, error: null }]),
-  ));
-  const historyRequestKeys = useRef(new Map((project.branch_rows ?? []).map((row) => [row.id, `${project.main_path}:${row.id}:${row.history_heads.join(",")}`])));
+  const [history, setHistory] = useState(() => reconcileBranchHistory(project, {}));
   const flowScrollRef = useRef<HTMLDivElement>(null);
   const eventButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   // The relation panel always keeps every ref/pair.  The graph may still be
@@ -538,38 +533,30 @@ export default function BranchTimeline({
     setPinnedRowId((current) => current !== null && visibleRowIds.has(current) ? current : null);
   }, [rows]);
   useEffect(() => {
-    setHistory((current) => {
-      const next = Object.fromEntries(rows.map((row) => {
-        const identity = `${project.main_path}:${row.id}:${row.history_heads.join(",")}`;
-        const previous = current[row.id];
-        if (previous && historyRequestKeys.current.get(row.id) === identity) return [row.id, previous];
-        historyRequestKeys.current.set(row.id, identity);
-        return [row.id, { commits: [], offset: row.history_cursor, loading: false, error: null }];
-      }));
-      return Object.keys(current).length === rows.length && rows.every((row) => next[row.id] === current[row.id]) ? current : next;
-    });
-  }, [project.main_path, rows]);
+    setHistory((current) => reconcileBranchHistory(project, current));
+  }, [project.main_path, project.branch_rows]);
   const loadMore = useCallback((row: TimelineRow) => {
-    const current = history[row.id] ?? { commits: [], offset: row.history_cursor, loading: false, error: null };
-    if (range === "current" || current.loading || current.offset === null || row.history_heads.length === 0) return;
+    const current = history[row.id];
+    if (!current || range === "current" || current.loading || current.offset === null || row.history_heads.length === 0) return;
     const offset = current.offset;
-    const requestKey = `${project.main_path}:${row.id}:${row.history_heads.join(",")}`;
-    historyRequestKeys.current.set(row.id, requestKey);
-    setHistory((value) => ({ ...value, [row.id]: { ...current, loading: true, error: null } }));
+    const pending = { ...current, loading: true, error: null };
+    setHistory((value) => ({ ...value, [row.id]: pending }));
     const params = new URLSearchParams({ path: project.main_path, offset: String(offset) });
     row.history_heads.forEach((head) => params.append("heads", head));
     void fetch(`/api/repo/branch-history?${params.toString()}`, { cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json() as { commits: ProjectBranchCommit[]; next_offset: number | null };
     }).then((page) => {
-      if (historyRequestKeys.current.get(row.id) !== requestKey) return;
       setHistory((value) => {
-      const latest = value[row.id] ?? current;
-      const seen = new Set(latest.commits.map((commit) => commit.hash));
-      return { ...value, [row.id]: { commits: [...latest.commits, ...page.commits.filter((commit) => !seen.has(commit.hash))], offset: page.next_offset, loading: false, error: null } };
+        if (value[row.id] !== pending) return value;
+        const seen = new Set(current.commits.map((commit) => commit.hash));
+        const commits = [...current.commits, ...page.commits.filter((commit) => !seen.has(commit.hash))];
+        return { ...value, [row.id]: { ...current, commits, offset: page.next_offset, error: null } };
       });
     }).catch(() => {
-      if (historyRequestKeys.current.get(row.id) === requestKey) setHistory((value) => ({ ...value, [row.id]: { ...(value[row.id] ?? current), loading: false, error: "履歴を取得できませんでした。" } }));
+      setHistory((value) => value[row.id] !== pending ? value : {
+        ...value, [row.id]: { ...current, error: "履歴を取得できませんでした。" },
+      });
     });
   }, [history, project.main_path, range]);
   useEffect(() => {
@@ -826,7 +813,11 @@ export default function BranchTimeline({
         <span>選択コミット</span><code>{selectedCommitCommand}</code><CopyButton value={selectedCommitCommand} label="git showをコピー" />
         <small>実行先: {project.main_path}</small>
       </div>}
-      {rows.length === 0 ? <div className="empty-flow">{project.branch_rows === null ? "ブランチ行の取得に失敗しました。" : "表示できるブランチはありません。完了ブランチが折り畳まれている場合は表示を切り替えてください。"}</div> : <div className="flow-scroll" role="region" aria-label="Gitフローマップ（横スクロール可能）" ref={flowScrollRef} style={{ "--flow-popover-space": previewId ? "360px" : "0px" } as CSSProperties} tabIndex={0} onKeyDown={(event) => { if (event.key === "Escape") setPinnedRowId(null); }}>
+      {rows.length === 0 ? <div className="empty-flow">{project.branch_rows === null ? "ブランチ行の取得に失敗しました。" : "表示できるブランチはありません。完了ブランチが折り畳まれている場合は表示を切り替えてください。"}</div> : <div className="flow-scroll" role="region" aria-label="Gitフローマップ（横スクロール可能）" ref={flowScrollRef} style={{ "--flow-popover-space": previewId ? "360px" : "0px" } as CSSProperties} tabIndex={0} onKeyDown={(event) => {
+        if (event.key !== "Escape" || pinnedRowId === null) return;
+        event.preventDefault();
+        setPinnedRowId(null);
+      }}>
         <div className="flow-axis" aria-hidden="true" style={{ "--flow-track-min-width": `${trackWidth}px`, "--flow-track-width": `${trackWidth}px` } as CSSProperties}><span>ブランチ / 現在の作業状態</span><div className="flow-axis-track">{ticks.map((tick) => <span className={`flow-time-tick${tick.edge ? ` is-${tick.edge}` : ""}`} key={tick.time} style={{ left: `${tick.position}%` }}><span className="flow-tick-date">{tick.dateLabel}</span><span>{tick.timeLabel}</span></span>)}<span className="flow-current-label" style={{ left: `${observationX * trackWidth / 100}px` }}>{timeline === 100 ? "表示範囲の終点" : "選択日時"}</span></div></div>
         <div className="flow-rows" style={{ "--flow-total-height": `${geometry.height}px`, "--flow-track-min-width": `${trackWidth}px`, "--flow-track-width": `${trackWidth}px` } as CSSProperties}>
           <svg aria-hidden="true" className="flow-connections" preserveAspectRatio="none" viewBox={`0 0 ${trackWidth} ${geometry.height}`}>
@@ -893,8 +884,7 @@ export default function BranchTimeline({
             const [status, statusClass] = rowStatus(row);
             const defaultRow = isDefaultRow(row, project.default_branch);
             const local = rowLocal(row);
-            const visibleCommits = rowCommits.get(row.id) ?? [];
-            const rowEvent = visibleCommits[0];
+            const latestEvent = laneEvents.at(-1);
             const tipRefs = tipRefsByRow.get(row.id) ?? [];
             return <article
               aria-labelledby={`flow-row-label-${row.id}`}
@@ -923,8 +913,8 @@ export default function BranchTimeline({
               <div className="flow-lane-label" title={row.locals.length > 1 ? `ローカルブランチ ${row.locals.length}件` : row.tracking_ref ?? "履歴と親子関係を表示"} ref={index === 0 ? firstLabelRef : undefined}>
                 <div className="flow-lane-title" id={`flow-row-label-${row.id}`}>
                   <span className="lane-shape" aria-hidden="true" />
-                  {local || rowEvent
-                    ? <button className="flow-lane-button" title={title} aria-pressed={selectedLane === local?.id || selectedRowId === row.id} type="button" onClick={() => { if (local) onSelectLane(local); else if (rowEvent) onSelect(commitEvent(project, row, rowEvent), row.id); }}>{rowTitle}</button>
+                  {local || latestEvent
+                    ? <button className="flow-lane-button" title={title} aria-pressed={selectedLane === local?.id || selectedRowId === row.id} type="button" onClick={() => { if (local) onSelectLane(local); else if (latestEvent) eventSelect(latestEvent); }}>{rowTitle}</button>
                     : <strong className="flow-lane-button" title={title}>{rowTitle}</strong>}
                 </div>
                 <div className="flow-lane-meta">
@@ -947,7 +937,7 @@ export default function BranchTimeline({
                   {defaultRow && <span className="lane-state lane-state-default">既定</span>}
                 </div>
                 <div className="flow-row-details">{row.open_pull_requests?.map((pr) => <div key={pr.url} title={pr.title}>{validHttpUrl(pr.url) ? <a href={pr.url} target="_blank" rel="noreferrer">PR #{pr.number}</a> : <span>PR #{pr.number}</span>} · {openPullRequestLabels(pr).join(" · ")}</div>)}<span>ローカル {row.locals.length}件</span><div className="flow-lane-refs" role="group" aria-label="現在のref"><span>現在の先端:</span>{tipRefs.length ? tipRefs.map((ref) => <code key={ref.id} title={ref.hash ?? undefined}>{tipRefLabel(ref)}</code>) : <span>ローカル / リモート ref 未取得</span>}</div><div className="flow-lane-actions">{row.locals.length > 0 && <details className="flow-lane-locals"><summary>ローカル {row.locals.length}件</summary><div>{row.locals.map((lane) => <div key={lane.id}><button type="button" className="flow-lane-button" aria-pressed={selectedLane === lane.id} onClick={() => onSelectLane(lane)}>{lane.branch ?? lane.name}</button>{lane.path && <button type="button" className="subtle-button" onClick={() => onOpenGit(lane)}>Git詳細</button>}</div>)}</div></details>}{range !== "current" && history[row.id]?.offset !== null && <button className="flow-history-more" type="button" onClick={() => loadMore(row)} disabled={history[row.id]?.loading}>{history[row.id]?.loading ? "履歴を取得中…" : "さらに履歴"}</button>}{history[row.id]?.error && <span className="flow-history-note" role="alert">履歴取得失敗</span>}</div></div></div>
-              <div className="flow-track">{project.agent_tasks === null && <span className="flow-agent-report">agent状態未取得</span>}{reports.map((task) => <span key={`${task.branch}:${task.worktree}`} className={`flow-agent-report freshness-${agentFreshness(task.occurred_at, clock)}`} title={`${task.branch} · ${task.summary ?? "説明なし"} · ${exactDate(task.occurred_at)}`}><span>{agentStateLabel(agentTaskState(task))}</span> · 最終報告 {clock === null ? "時刻未取得" : relativeTime(task.occurred_at)}</span>)}{laneEvents.length === 0 && <span className="flow-track-empty">{history[row.id]?.loading ? "履歴を取得中…" : history[row.id]?.error ? "履歴取得失敗" : row.history_available ? "範囲内にコミットなし" : "履歴未取得"}</span>}{laneEvents.map((event) => denseEventMode ? <FlowDenseEventButton event={event} key={event.id} onClosePreview={closeDensePreview} onNavigate={navigate} onPreview={keepDensePreview} onRegister={register} onSelect={eventSelect} popoverBelow={index < 2} preview={previewId === event.id} selected={selectedRowId === event.lane.id && selectedKey === event.row.hash} trackWidth={trackWidth} /> : <FlowEventButton event={event} key={event.id} onPreview={setPreviewId} onRegister={register} onNavigate={navigate} onSelect={eventSelect} popoverBelow={index < 2} preview={previewId === event.id} selected={selectedRowId === event.lane.id && selectedKey === event.row.hash} trackWidth={trackWidth} />)}{laneEvents.length > 0 && <div className="flow-latest-visible"><span className="flow-latest-caption">最新</span><span title={laneEvents[laneEvents.length - 1].row.subject}>{laneEvents[laneEvents.length - 1].row.subject}</span><time dateTime={laneEvents[laneEvents.length - 1].row.date ?? undefined}>{exactDate(laneEvents[laneEvents.length - 1].row.date)}</time></div>}</div>
+              <div className="flow-track">{project.agent_tasks === null && <span className="flow-agent-report">agent状態未取得</span>}{reports.map((task) => <span key={`${task.branch}:${task.worktree}`} className={`flow-agent-report freshness-${agentFreshness(task.occurred_at, clock)}`} title={`${task.branch} · ${task.summary ?? "説明なし"} · ${exactDate(task.occurred_at)}`}><span>{agentStateLabel(agentTaskState(task))}</span> · 最終報告 {clock === null ? "時刻未取得" : relativeTime(task.occurred_at)}</span>)}{laneEvents.length === 0 && <span className="flow-track-empty">{history[row.id]?.loading ? "履歴を取得中…" : history[row.id]?.error ? "履歴取得失敗" : row.history_available ? "範囲内にコミットなし" : "履歴未取得"}</span>}{laneEvents.map((event) => denseEventMode ? <FlowDenseEventButton event={event} key={event.id} onClosePreview={closeDensePreview} onNavigate={navigate} onPreview={keepDensePreview} onRegister={register} onSelect={eventSelect} popoverBelow={index < 2} preview={previewId === event.id} selected={selectedRowId === event.lane.id && selectedKey === event.row.hash} trackWidth={trackWidth} /> : <FlowEventButton event={event} key={event.id} onPreview={setPreviewId} onRegister={register} onNavigate={navigate} onSelect={eventSelect} popoverBelow={index < 2} preview={previewId === event.id} selected={selectedRowId === event.lane.id && selectedKey === event.row.hash} trackWidth={trackWidth} />)}{latestEvent && <div className="flow-latest-visible"><span className="flow-latest-caption">最新</span><span title={latestEvent.row.subject}>{latestEvent.row.subject}</span><time dateTime={latestEvent.row.date ?? undefined}>{exactDate(latestEvent.row.date)}</time></div>}</div>
             </article>;
           })}
         </div>

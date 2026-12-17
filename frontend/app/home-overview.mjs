@@ -30,17 +30,17 @@ export function projectsWithStashes(projects, repos) {
   });
 }
 
-/** @typedef {Pick<import("./types").ProjectSummary, "id" | "git" | "git_status_available" | "git_status_failed" | "worktree_count"> & { main_path: string }} HomeCloneSummary */
+/** @typedef {Pick<import("./types").ProjectSummary, "id" | "git" | "git_status_available" | "git_status_failed" | "git_status_pending" | "worktree_count"> & { main_path: string }} HomeCloneSummary */
 
 /** @param {import("./types").ProjectSummary[]} projects */
 export function githubCloneGroupsByProject(projects) {
   /** @type {Map<string, HomeCloneSummary[]>} */
   const groups = new Map();
-  for (const { id, main_path, remote, remote_status, git, git_status_available, git_status_failed, worktree_count } of projects) {
+  for (const { id, main_path, remote, remote_status, git, git_status_available, git_status_failed, git_status_pending, worktree_count } of projects) {
     if (main_path === null || remote_status !== "configured") continue;
     const key = githubRepositoryKey(remote);
     if (key === null) continue;
-    const clone = { id, main_path, git, git_status_available, git_status_failed, worktree_count };
+    const clone = { id, main_path, git, git_status_available, git_status_failed, git_status_pending, worktree_count };
     const group = groups.get(key);
     if (group) group.push(clone);
     else groups.set(key, [clone]);
@@ -320,7 +320,7 @@ export function isDormantProject(project, acknowledgements, now) {
   const date = project.latest_event?.date;
   if (typeof date !== "string" || !Number.isFinite(Date.parse(date))
     || now - Date.parse(date) < 30 * 86400000) return false;
-  if (project.git_status_failed !== 0 || project.fetch_status?.result === "failure") return false;
+  if (project.git_status_pending > 0 || project.git_status_failed !== 0 || project.fetch_status?.result === "failure") return false;
   if (!["dirty", "conflict", "ahead"].every((key) => project.git?.[key] === 0)) return false;
   // The API publishes this exact combination when no agent has reported.
   // Missing fields remain unknown rather than an empty report history.

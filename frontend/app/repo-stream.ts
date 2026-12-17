@@ -20,6 +20,7 @@ export type RepoStreamState = {
   projectUpdates: Map<string, number>;
   agentDataLoading: boolean;
   agentDataError: string | null;
+  refreshAgentEvents: () => void;
   projectsLoading: boolean;
   projectsCachedAt: number | null;
   projectsError: string | null;
@@ -100,6 +101,7 @@ function useRepoStreamState(): RepoStreamState {
     return () => { projectsLiveSubscribers.current -= 1; };
   }, []);
   const refreshRef = useRef<() => void>(() => {});
+  const eventsRef = useRef<() => void>(() => {});
   const olderRef = useRef<() => void>(() => {});
   const refreshProjects = useCallback(() => refreshRef.current(), []);
 
@@ -207,6 +209,7 @@ function useRepoStreamState(): RepoStreamState {
         if (!disposed && !controller.signal.aborted) setAgentDataLoading(false);
       });
     };
+    eventsRef.current = loadEvents;
     olderRef.current = () => {
       if (!initialized || oldest === null || historyPending) return;
       historyPending = true;
@@ -319,7 +322,12 @@ function useRepoStreamState(): RepoStreamState {
     };
   }, []);
 
-  return { subscribeAgentAttention, subscribeAgentEvents, subscribeProjectsLiveUpdates, repos, reposLoading, scanning, fetching, connected, agentEvents, projectSummaries, projectUpdates, agentDataLoading: agentDataLoading || projectsLoading, agentDataError: [agentDataError, projectsError].filter((value) => value !== null).join(" / ") || null, projectsLoading, projectsCachedAt, projectsError, refreshProjects, loadOlderEvents: () => olderRef.current(), historyHasMore, historyLoading, historyError };
+  return {
+    subscribeAgentAttention, subscribeAgentEvents, subscribeProjectsLiveUpdates, repos, reposLoading, scanning, fetching, connected,
+    agentEvents, agentDataLoading, agentDataError, refreshAgentEvents: () => eventsRef.current(),
+    projectSummaries, projectUpdates, projectsLoading, projectsCachedAt, projectsError, refreshProjects,
+    loadOlderEvents: () => olderRef.current(), historyHasMore, historyLoading, historyError,
+  };
 }
 
 const RepoStreamContext = createContext<RepoStreamState | null>(null);

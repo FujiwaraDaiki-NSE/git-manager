@@ -9,11 +9,11 @@ test('projects response and successful fetch time round trip, including empty li
   for (const projects of [[], [{ id: 'p', name: 'project' }]]) {
     const response = { projects };
     saveProjectsCache(storage, response, 1234);
-    assert.deepEqual(readProjectsCache(storage), { version: 1, savedAt: 1234, response });
+    assert.deepEqual(readProjectsCache(storage), { version: 2, savedAt: 1234, response });
   }
 });
 test('incompatible version, malformed data and unavailable storage are ignored', () => {
-  for (const raw of ['{', JSON.stringify({ version: 0, savedAt: 1234, response: { projects: [] } }), JSON.stringify({ version: 1, savedAt: null, response: { projects: [] } }), JSON.stringify({ version: 1, savedAt: 1234, response: {} })]) {
+  for (const raw of ['{', JSON.stringify({ version: 1, savedAt: 1234, response: { projects: [] } }), JSON.stringify({ version: 2, savedAt: null, response: { projects: [] } }), JSON.stringify({ version: 2, savedAt: 1234, response: {} })]) {
     assert.equal(readProjectsCache({ getItem: () => raw }), null);
   }
   assert.equal(readProjectsCache({ getItem() { throw new Error('denied'); } }), null);

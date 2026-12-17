@@ -111,7 +111,7 @@ const project = (id, failures) => ({
   id, name: id.slice(1), main_path: id, lane_count: 3, remote: null, remote_status: "unset",
   git: { conflict: 0, dirty: 1, ahead: 0, behind: 0, merged: 0, prunable: 0 },
   worktree_count: 0,
-  git_status_available: true, git_status_failed: failures,
+  git_status_available: true, git_status_failed: failures, git_status_pending: 0,
   next_lane: null, next_lane_id: null,
 });
 
@@ -341,6 +341,19 @@ test("Home links to other GitHub clones even when filters hide their cards", () 
   }
 });
 
+test("Home distinguishes an initial Git scan from partial and complete counts", () => {
+  const render = home();
+  const ready = project("/alpha", 0);
+  const snapshot = (item) => render({ projectSummaries: [item], projectsLoading: false, projectsError: null });
+  const pending = snapshot({ ...ready, git: { ...ready.git, dirty: 0 }, git_status_pending: 1, git_status_available: false });
+  assert.match(pending, /変更あり <strong>取得中<\/strong>/);
+  assert.doesNotMatch(pending, /0 作業ディレクトリに変更/);
+  const partial = snapshot({ ...ready, git_status_pending: 1, worktree_count: 1 });
+  assert.match(partial, /Git状態を取得中 1件（件数は取得できた範囲）/);
+  assert.match(partial, /取得できた範囲で 1 作業ディレクトリに変更/);
+  assert.match(snapshot(ready), /変更あり <strong>1<\/strong>/);
+});
+
 test("Home filters for Git status failures independently of fetch failures", () => {
   const render = home("?git=git-status-failure");
   const html = render({
@@ -409,7 +422,7 @@ test("Home preserves saved views across tabs even before storage events arrive",
     };
   };
   const first = tab("git-manager");
-  const second = tab("design_db");
+  const second = tab("design_db&git=dirty");
   const stored = () => JSON.parse(data.get(SAVED_VIEWS_STORAGE_KEY)).map(({ name, view }) => [name, view.query]);
 
   first.save("条件A");
@@ -420,11 +433,13 @@ test("Home preserves saved views across tabs even before storage events arrive",
     assert.match(browserTab.html(), /条件Aの表示条件を適用.*条件Bの表示条件を適用/);
   }
 
-  const updater = tab("git-manager&sort=latest");
+  const updater = tab("git-manager&git=ahead&sort=latest&density=compact");
   second.save("条件C");
   updater.update("条件A");
   assert.deepEqual(stored(), [["条件A", "git-manager"], ["条件B", "design_db"], ["条件C", "design_db"]]);
   const reloaded = tab("reload");
+  assert.match(reloaded.html(), /検索語: git-manager · 絞り込み: 未push.*並び順: 最近の活動順 · カード密度: コンパクト/);
+  assert.match(reloaded.html(), /検索語: design_db · 絞り込み: 変更あり/);
   reloaded.apply("条件A");
   const updated = reloaded.html();
   assert.match(updated, /type="search" value="git-manager"/);
@@ -506,6 +521,22 @@ test("Home paginates ordered agent reports and moves focus on keyboard activatio
   clicks.get("上位3件に戻す")({ detail: 0 });
   assert.deepEqual(shownBranches(render(snapshot)), branches.slice(0, 3));
   assert.deepEqual(focused, ["branch-04", "次の10件を表示"]);
+});
+
+test("Home names agent summary buttons with branch and project counts only when available", () => {
+  const render = home();
+  const loading = render({ projectSummaries: [], projectsLoading: true, projectsError: null });
+  assert.match(loading, /aria-label="入力待ち ブランチ数未取得/);
+  assert.match(loading, /aria-label="agent報告なし プロジェクト数未取得/);
+  const html = render({
+    projectSummaries: [
+      { ...project("/alpha", 0), agent_priority_counts: { waiting_for_user: 2, blocked: 0, active: 0, review_required: 0, merge_ready: 0, completed: 0 } },
+      project("/beta", 0),
+    ],
+    projectsLoading: false, projectsError: null,
+  });
+  assert.match(html, /aria-label="入力待ち 2ブランチ/);
+  assert.match(html, /aria-label="agent報告なし 1プロジェクト/);
 });
 
 test("Home shows each branch report's own date in the top and expanded lists", () => {

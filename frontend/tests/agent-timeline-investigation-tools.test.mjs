@@ -157,16 +157,21 @@ function loadTimeline(projectsError = null) {
   return exports;
 }
 
-test("current empty state distinguishes project retrieval failure from no agent reports", () => {
-  const render = (error) => renderToStaticMarkup(createElement(loadTimeline(error).default, {
-    agentEvents: [], projectSummaries: [{ ...projectA, agent_tasks: null }], connected: true, error,
+test("current reports and event history show retrieval failures independently", () => {
+  const render = (projectsError, error = null, agentEvents = []) => renderToStaticMarkup(createElement(loadTimeline(projectsError).default, {
+    agentEvents, projectSummaries: [{ ...projectA, agent_tasks: null }], connected: true, error,
   }));
   const success = render(null);
   assert.match(success, /role="status">agent報告なし</);
   assert.doesNotMatch(success, /role="alert"/);
   const failure = render("HTTP 503");
-  assert.match(failure, /role="alert">報告を再取得できませんでした/);
-  assert.doesNotMatch(failure, /agent報告なし/);
+  assert.match(failure, /role="alert">現在の状態を取得できませんでした。HTTP 503/);
+  assert.doesNotMatch(failure, /agent報告なし|履歴を取得できませんでした/);
+  assert.match(failure, /保存されたagentイベントはありません/);
+  const partial = render(null, "HTTP 502", [event("live", new Date().toISOString())]);
+  assert.match(partial, /agent報告なし/);
+  assert.match(partial, /履歴を取得できませんでした。HTTP 502/);
+  assert.match(partial, />再取得<\/button>/);
 });
 
 test("current cards show missing-question notes and history buttons for the applicable reports", () => {

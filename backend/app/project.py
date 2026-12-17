@@ -1189,8 +1189,16 @@ def _summary_row(project_id: str, rows: list[Mapping[str, Any]], state: Mapping[
         key=lambda commit: _iso_epoch(commit.get("date")),
         default=None,
     )
-    valid_rows = [row for row in rows if not row.get("error")]
-    git_status_failed = len(rows) - len(valid_rows)
+    valid_rows = []
+    git_status_failed = git_status_pending = 0
+    for row in rows:
+        if row.get("error"):
+            git_status_failed += 1
+        elif row.get("pending") and not isinstance(row.get("entries"), list):
+            # A rescan keeps the previous entries, including [] for a clean checkout.
+            git_status_pending += 1
+        else:
+            valid_rows.append(row)
     conflicts = sum(
         1
         for row in valid_rows
@@ -1285,6 +1293,7 @@ def _summary_row(project_id: str, rows: list[Mapping[str, Any]], state: Mapping[
             "remote": main.get("remote"),
             "remote_status": main.get("remote_status"),
             "git_status_failed": git_status_failed,
+            "git_status_pending": git_status_pending,
             "git_status_available": bool(valid_rows),
             "main_path": main.get("path"),
             "fetched_at": main.get("fetched_at"),

@@ -315,6 +315,7 @@ test("Git取得失敗とfetch失敗は休眠扱いしない", async () => {
   const now = Date.parse("2026-11-16T00:00:00Z");
   const old = project("old", { latest_event: { date: "2026-10-01T00:00:00Z" } });
   assert.equal(isDormantProject({ ...old, git_status_failed: 1 }, {}, now), false);
+  assert.equal(isDormantProject({ ...old, git_status_pending: 1 }, {}, now), false);
   assert.equal(isDormantProject({ ...old, fetch_status: { result: "failure" } }, {}, now), false);
 });
 

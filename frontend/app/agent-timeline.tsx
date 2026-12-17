@@ -523,7 +523,7 @@ export default function AgentTimelineSidebar({
   loading = false,
   error = null,
 }: AgentTimelineProps) {
-  const { repos, reposLoading, projectsLoading, projectsError, subscribeAgentEvents, loadOlderEvents, historyHasMore, historyLoading, historyError } = useRepoStream();
+  const { repos, reposLoading, projectsLoading, projectsError, subscribeAgentEvents, refreshAgentEvents, loadOlderEvents, historyHasMore, historyLoading, historyError } = useRepoStream();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -647,9 +647,8 @@ export default function AgentTimelineSidebar({
   const [projectFilter, setProjectFilter] = useState("");
   const [decisionWorktreeFilter, setDecisionWorktreeFilter] = useState<Parameters<typeof filterTimelineDecisionWorktrees>[1]>("all");
   const [requestedHistory, setRequestedHistory] = useState<ScopedHistory | null>(null);
-  const scopedHistory = requestedHistory !== null
-    && ("asOf" in requestedHistory.target || "readWorktree" in requestedHistory.target || "worktrees" in requestedHistory.target)
-    && scoped && requestedHistory.target.projectId !== scopedProjectId ? null : requestedHistory;
+  const scopedHistory = scoped && requestedHistory !== null && requestedHistory.target.projectId !== scopedProjectId
+    ? null : requestedHistory;
   const [historyDateTime, setHistoryDateTime] = useState("");
   const [historyProjectId, setHistoryProjectId] = useState("");
   const [firstWorktree, setFirstWorktree] = useState("");
@@ -966,7 +965,6 @@ export default function AgentTimelineSidebar({
       {scopeStorageIssue && <p role="status" className="agent-timeline-caption">プロジェクト絞り込みの設定を保存・復元できません。この画面でのみ適用します。</p>}
       {acknowledgementsIssue && <p role="status" className="agent-timeline-caption">確認済みの設定を保存・復元できません。この画面でのみ適用します。</p>}
       {isPaused && <p className="agent-timeline-paused" role="status" aria-live="polite"><span aria-hidden="true">Ⅱ</span> 表示を固定中。固定後に届いた判断待ち {newDecisionCount}件（全プロジェクト）。新しい報告は表示していません。</p>}
-      {displaySnapshot.error && <p className="agent-timeline-empty agent-timeline-error" role="alert">報告を再取得できませんでした。表示中の情報は最新ではない可能性があります。</p>}
 
       <div className="agent-timeline-scroll">
         <details className="agent-timeline-filters" open={filtersOpen} onToggle={(event) => {
@@ -1003,6 +1001,7 @@ export default function AgentTimelineSidebar({
           <div className="agent-timeline-section-heading"><h3 id="agent-timeline-current-title" tabIndex={-1}>現在の注意・状態</h3><span>{filteredCurrentRows.length}件</span></div>
           <p className="agent-timeline-caption">最新の明示状態を表示。直近は24時間未満です。確認済みはこのブラウザでの閲覧記録で、報告の状態は変えません。タイトル・ホーム集計・上部の件数は確認済みを含みます。</p>
           {currentLoading && <p className="agent-timeline-empty" role="status">現在の状態を取得中…</p>}
+          {displaySnapshot.projectsError && <p className="agent-timeline-empty agent-timeline-error" role="alert">現在の状態を取得できませんでした。{displaySnapshot.projectsError}。表示中の情報は最新ではない可能性があります。</p>}
           {decisionWorktreePending && <p className="agent-timeline-empty" role="status">現在の台帳を取得中です。報告先の判定を保留しています。</p>}
           {!currentLoading && !decisionWorktreePending && !displaySnapshot.projectsError && filteredCurrentRows.length === 0 && currentEmptyMessage !== null && <p className="agent-timeline-empty" role="status">{currentEmptyMessage}</p>}
           {filteredCurrentRows.length > 0 && <>
@@ -1151,8 +1150,10 @@ export default function AgentTimelineSidebar({
           </p>
           {historyDetails.dateWindow.error && <p className="agent-timeline-empty agent-timeline-error" role="alert">{historyDetails.dateWindow.error}</p>}
           {history.length === 0 && initialHistoryLoading && events.length === 0 && <p className="agent-timeline-empty" role="status">履歴を取得中…</p>}
-          {(scopedHistory !== null || history.length === 0) && !initialHistoryLoading && initialHistoryError && <p className="agent-timeline-empty agent-timeline-error" role="alert">履歴を取得できませんでした。</p>}
-          {scopedHistory !== null && initialHistoryError && <button type="button" onClick={loadScopedPage}>再取得</button>}
+          {!initialHistoryLoading && initialHistoryError && <>
+            <p className="agent-timeline-empty agent-timeline-error" role="alert">履歴を取得できませんでした。{initialHistoryError}</p>
+            <button type="button" disabled={isPaused && scopedHistory === null} onClick={scopedHistory === null ? refreshAgentEvents : loadScopedPage}>再取得</button>
+          </>}
           {history.length === 0 && !initialHistoryLoading && !initialHistoryError && !historyDetails.dateWindow.error && events.length === 0 && <p className="agent-timeline-empty" role="status">{historyTarget === null ? "保存されたagentイベントはありません。" : "この対象のagentイベントはありません。"}</p>}
           {history.length === 0 && !initialHistoryLoading && !initialHistoryError && !historyDetails.dateWindow.error && events.length > 0 && <p className="agent-timeline-empty" role="status">条件に一致する取得済み履歴はありません。</p>}
           {sessionIntervals.length > 0 && <SessionIntervals intervals={sessionIntervals} />}

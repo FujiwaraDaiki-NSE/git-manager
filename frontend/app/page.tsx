@@ -96,6 +96,20 @@ const gitFilters: Array<{ key: Exclude<GitFilter, "all">; label: string }> = [
   { key: "prunable", label: "参照先なしworktreeあり" },
 ];
 
+function SavedViewDetails({ name, view }: { name: string; view: HomeView }) {
+  const filters = [
+    view.agentFilter !== "all" && (view.agentFilter === "unknown" ? "agent報告なし" : AGENT_SUMMARY_LABELS[view.agentFilter]),
+    view.gitFilter !== "all" && gitFilters.find(({ key }) => key === view.gitFilter)?.label,
+    view.favoritesOnly && "お気に入りのみ",
+    view.hideDormant && "休眠プロジェクトを隠す",
+  ].filter(Boolean);
+  return <details>
+    <summary>条件の内訳<span className="sr-only">（{name}）</span></summary>
+    <p>検索語: {view.query.trim() === "" ? "なし" : view.query} · 絞り込み: {filters.length === 0 ? "なし" : filters.join("、")}</p>
+    <p>並び順: {{ priority: "優先度", name: "名前", latest: "最近の活動順" }[view.sort]} · カード密度: {view.density === "compact" ? "コンパクト" : "ゆったり"}</p>
+  </details>;
+}
+
 function relativeTime(iso: string | null | undefined) {
   if (!iso) return "未取得";
   const date = new Date(iso);
@@ -237,7 +251,8 @@ function ProjectCard({
         <ul className="project-card-clones">
           {cloneGroup.filter((clone) => clone.id !== project.id).map((clone) => {
             const checkout = reposByPath.get(clone.main_path);
-            const aheadLabel = clone.git_status_available ? `↑ 未push ${clone.git.ahead}件` : "↑ 未push 未取得";
+            const unavailable = clone.git_status_pending > 0 ? "取得中" : "未取得";
+            const aheadLabel = `↑ 未push ${clone.git_status_available ? `${clone.git.ahead}件` : unavailable}`;
             const aheadHref = clone.git_status_available && clone.git.ahead > 0
               ? homeWorktreeSyncHref(clone.main_path, "ahead", homeQuery) : null;
             return (
@@ -249,11 +264,12 @@ function ProjectCard({
                     {" @ "}{checkout.head ? <code title={checkout.head}>{checkout.head.slice(0, 9)}</code> : "HEAD未取得"}
                   </span>
                 ) : <span>作業場所の明細未取得</span>}
-                {" · "}<span title="未コミットの変更がある作業ディレクトリ数">変更あり {clone.git_status_available ? `${clone.git.dirty}件` : "未取得"}</span>
+                {" · "}<span title="未コミットの変更がある作業ディレクトリ数">変更あり {clone.git_status_available ? `${clone.git.dirty}件` : unavailable}</span>
                 {" · "}<span title="追跡先への未pushコミットがある作業ディレクトリ数（ahead > 0）">
                   {aheadHref ? <Link href={aheadHref} prefetch={false}>{aheadLabel}</Link> : aheadLabel}
                 </span>
                 {" · "}<span>追加worktree {clone.worktree_count}件</span>
+                {clone.git_status_pending > 0 && <> · <span>Git状態を取得中 {clone.git_status_pending}件{clone.git_status_available && clone.git_status_failed === 0 && "（件数は取得できた範囲）"}</span></>}
                 {clone.git_status_failed > 0 && (
                   <> · <span>Git状態の取得失敗 {clone.git_status_failed}件{clone.git_status_available ? "（件数は取得できた範囲）" : ""}</span></>
                 )}
@@ -326,9 +342,10 @@ function ProjectCard({
           const isWorktreeSync = key === "ahead" || key === "behind";
           const targetHref = isWorktreeSync ? homeWorktreeSyncHref(target, key, homeQuery) : workHref(key, null);
           const destination = isWorktreeSync ? "作業ツリー" : "作業";
-          return !project.git_status_available ? <span key={key} className="fact" title={title}>{label} <strong>未取得</strong></span> : count > 0 && targetHref ? <Link key={key} className={`fact fact-${color} fact-link`} prefetch={false} href={targetHref} title={`${title}。クリックして該当する${destination}を表示`} aria-label={`${project.name}の${label} ${count}件の${destination}を表示`}>{label} <strong>{count}</strong><span className="fact-arrow" aria-hidden="true">↗</span></Link> : <span key={key} className={count > 0 ? `fact fact-${color}` : "fact"} title={title}>{label} <strong>{count}</strong></span>;
+          return !project.git_status_available ? <span key={key} className="fact" title={title}>{label} <strong>{project.git_status_pending > 0 ? "取得中" : "未取得"}</strong></span> : count > 0 && targetHref ? <Link key={key} className={`fact fact-${color} fact-link`} prefetch={false} href={targetHref} title={`${title}。クリックして該当する${destination}を表示`} aria-label={`${project.name}の${label} ${count}件の${destination}を表示`}>{label} <strong>{count}</strong><span className="fact-arrow" aria-hidden="true">↗</span></Link> : <span key={key} className={count > 0 ? `fact fact-${color}` : "fact"} title={title}>{label} <strong>{count}</strong></span>;
         })}
       </div>
+      {project.git_status_pending > 0 && <small>Git状態を取得中 {project.git_status_pending}件{project.git_status_available && project.git_status_failed === 0 && "（件数は取得できた範囲）"}</small>}
       {project.git_status_failed > 0 && <details className="project-card-extra">
         <summary><strong className="fact fact-danger">Git状態の取得失敗 {project.git_status_failed}件</strong>{project.git_status_available ? "（件数は取得できた範囲）" : ""}</summary>
         <p role="status">{gitStatusFailures === null ? "ライブ明細は未取得です（ライブ更新の受信後に表示します）" : `ライブ明細 ${gitStatusFailures.length}件`}</p>
@@ -602,7 +619,13 @@ export default function Page() {
     return () => { document.title = "gitdash"; };
   }, [totals.waiting_for_user, previousLabel]);
   const unknownProjectTotal = useMemo(() => countProjectsWithUnknownAgentCounts(projects), [projects]);
-  const gitTotals = useMemo(() => ({ conflicts: projects.reduce((sum, item) => sum + item.git.conflict, 0), dirty: projects.reduce((sum, item) => sum + item.git.dirty, 0), failed: projects.reduce((sum, item) => sum + item.git_status_failed, 0), available: projects.some((item) => item.git_status_available), lanes: projects.every((item) => item.lane_count !== null) ? projects.reduce((sum, item) => sum + (item.lane_count ?? 0), 0) : null }), [projects]);
+  const gitTotals = useMemo(() => ({
+    dirty: projects.reduce((sum, item) => sum + item.git.dirty, 0),
+    failed: projects.reduce((sum, item) => sum + item.git_status_failed, 0),
+    pending: projects.reduce((sum, item) => sum + item.git_status_pending, 0),
+    available: projects.some((item) => item.git_status_available),
+    lanes: projects.every((item) => item.lane_count !== null) ? projects.reduce((sum, item) => sum + (item.lane_count ?? 0), 0) : null,
+  }), [projects]);
   const hasActiveFilters = Boolean(view.query.trim() || view.agentFilter !== "all" || view.gitFilter !== "all" || view.favoritesOnly || view.hideDormant || invalidUrlParams.length);
   const startInteraction = (id?: string) => setInteractionId(id || "grid");
   const finishInteraction = () => setInteractionId(null);
@@ -631,7 +654,14 @@ export default function Page() {
   );
   const divergedProjects = useMemo(() => divergedWorktreesByProject(repos.values()), [repos]);
   const stashProjects = useMemo(() => projectsWithStashes(projects, repos), [projects, repos]);
-  const gitProjectCounts = useMemo(() => Object.fromEntries(gitFilters.map(({ key }) => [key, gitCountProjects.filter((project) => matchesGitFilter(project, key)).length])), [gitCountProjects]);
+  const gitProjectCounts = useMemo(() => {
+    const pending = gitCountProjects.some((item) => item.git_status_pending > 0);
+    const available = gitCountProjects.some((item) => item.git_status_available);
+    return Object.fromEntries(gitFilters.map(({ key }) => {
+      if (pending && !available && ["dirty", "conflict", "ahead", "behind"].includes(key)) return [key, "取得中"];
+      return [key, gitCountProjects.filter((project) => matchesGitFilter(project, key)).length];
+    }));
+  }, [gitCountProjects]);
   const toggleFavorite = (projectId: string, index: number, event: MouseEvent<HTMLButtonElement>) => {
     const removing = favorites.has(projectId);
     if (event.detail === 0 && view.favoritesOnly && removing) {
@@ -672,8 +702,12 @@ export default function Page() {
   const agentSummaryQuiet = projects.length > 0 && !projects.some((project) => summaryCards.some(({ key }) => { const count = agentCount(project, key); return count !== null && count > 0; }));
   const agentSummary = (<div className="home-summary" aria-label="ブランチの作業状況サマリー">
         {invalidUrlParams.length > 0 ? <span className="filter-unavailable">URL条件を確認してから一覧を表示します。</span> : <>
-          {summaryCards.filter(({ key }) => loading || error !== null || totals[key] !== null).map(({ key, label }) => <button type="button" className="home-summary-card" data-empty={totals[key] === 0} key={key} aria-label={`${label}のプロジェクトを表示`} aria-pressed={view.agentFilter === key} onClick={() => applyView({ agentFilter: view.agentFilter === key ? "all" : key })}><strong className={totals[key] === null ? "count-unknown" : undefined}>{projectsUnavailable ? projectsUnavailableLabel : formatAgentCount(totals[key])}</strong><span>{label}</span></button>)}
-          <button type="button" className="home-summary-card" aria-label="agent報告がないプロジェクトを表示" aria-pressed={view.agentFilter === "unknown"} onClick={() => applyView({ agentFilter: view.agentFilter === "unknown" ? "all" : "unknown" })}><strong>{projectsUnavailable ? projectsUnavailableLabel : unknownProjectTotal}</strong><span>agent報告なし</span></button>
+          {summaryCards.filter(({ key }) => loading || error !== null || totals[key] !== null).map(({ key, label }) => {
+            const count = totals[key];
+            const spokenCount = projectsUnavailable || count === null ? "ブランチ数未取得" : `${count}ブランチ`;
+            return <button type="button" className="home-summary-card" data-empty={count === 0} key={key} aria-label={`${label} ${spokenCount}、該当するプロジェクトを表示`} aria-pressed={view.agentFilter === key} onClick={() => applyView({ agentFilter: view.agentFilter === key ? "all" : key })}><strong className={count === null ? "count-unknown" : undefined}>{projectsUnavailable ? projectsUnavailableLabel : formatAgentCount(count)}</strong><span>{label}</span></button>;
+          })}
+          <button type="button" className="home-summary-card" aria-label={`agent報告なし ${projectsUnavailable ? "プロジェクト数未取得" : `${unknownProjectTotal}プロジェクト`}、該当するプロジェクトを表示`} aria-pressed={view.agentFilter === "unknown"} onClick={() => applyView({ agentFilter: view.agentFilter === "unknown" ? "all" : "unknown" })}><strong>{projectsUnavailable ? projectsUnavailableLabel : unknownProjectTotal}</strong><span>agent報告なし</span></button>
           {totals.active !== null && projects.length > 0 && (oldActiveReports.length === 0
             ? <p className="home-summary-note">実行中のうち24時間以上更新なし 0件</p>
             : <details className="home-summary-old-reports">
@@ -753,7 +787,11 @@ export default function Page() {
         <button ref={favoritesOnlyButtonRef} type="button" aria-pressed={view.favoritesOnly} onClick={() => applyView({ favoritesOnly: !view.favoritesOnly })}>{view.favoritesOnly ? "★ お気に入りのみ" : "☆ お気に入り"}</button>
         <button type="button" aria-pressed={view.hideDormant} title="最新コミットが30日以上前で、変更・未push・未確認の判断待ち・実行中がないプロジェクト" onClick={() => applyView({ hideDormant: !view.hideDormant })}>休眠プロジェクトを隠す<span className="filter-count">{projectsUnavailable ? "—" : `${dormantCount}件${view.hideDormant ? "を非表示" : ""}`}</span></button>
         <div role="group" aria-label="カード密度"><button type="button" aria-pressed={view.density === "comfortable"} onClick={() => applyView({ density: "comfortable" })}>ゆったり</button><button type="button" aria-pressed={view.density === "compact"} onClick={() => applyView({ density: "compact" })}>コンパクト</button></div>
-        <span className="toolbar-note">{projectsUnavailable ? (loading ? "Git件数を取得中…" : "Git件数の取得失敗") : <>{previousLabel}{gitTotals.lanes === null ? "ローカルブランチ数 未取得" : `ローカルブランチ ${gitTotals.lanes}件`} · {gitTotals.failed === 0 ? `${gitTotals.dirty} 作業ディレクトリに変更` : `${gitTotals.available ? `取得できた範囲で ${gitTotals.dirty} 作業ディレクトリに変更` : "変更件数は未取得"} · Git状態の取得失敗 ${gitTotals.failed}件`}</>}</span>
+        <span className="toolbar-note">{projectsUnavailable ? (loading ? "Git件数を取得中…" : "Git件数の取得失敗") : <>{previousLabel}{gitTotals.lanes === null ? "ローカルブランチ数 未取得" : `ローカルブランチ ${gitTotals.lanes}件`} · {gitTotals.failed === 0 && gitTotals.pending === 0
+          ? `${gitTotals.dirty} 作業ディレクトリに変更`
+          : gitTotals.available ? `取得できた範囲で ${gitTotals.dirty} 作業ディレクトリに変更` : "変更件数は未取得"}
+          {gitTotals.pending > 0 && ` · Git状態を取得中 ${gitTotals.pending}件`}
+          {gitTotals.failed > 0 && ` · Git状態の取得失敗 ${gitTotals.failed}件`}</>}</span>
       </section>}
       <section className="home-saved-views" aria-label="表示条件の保存">
         <p>名前を付けた表示条件は、このブラウザ内（localStorage）に保存します。件数・検索結果は保存しません。</p>
@@ -777,6 +815,7 @@ export default function Page() {
             return current.map((item) => item.name === entry.name ? { name: item.name, view: { ...view } } : item);
           })}>現在の条件で更新</button>
           <button type="button" aria-label={entry.name + "の表示条件を削除"} onClick={() => persistViews((current) => current.filter((item) => item.name !== entry.name))}>削除</button>
+          <SavedViewDetails name={entry.name} view={entry.view} />
         </li>)}</ul>}
         {savedViewsIssue && <div role="alert"><span>{savedViewsIssue}</span>{!savedViewsReady && <button type="button" onClick={() => {
           try {

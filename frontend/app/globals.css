@@ -4561,6 +4561,8 @@ html[data-theme="dark"] {
 
 .home-saved-views { margin-block: 14px; padding: 14px; border: 1px solid var(--control-border); border-radius: 12px; background: var(--control-panel); }
 .home-saved-views p { color: var(--control-muted); font-size: 12px; }
+.home-saved-views details { overflow-wrap: anywhere; min-width: 0; }
+.home-saved-views summary { cursor: pointer; font-size: 13px; }
 .home-saved-views form, .home-saved-views label, .home-saved-views li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .home-saved-views input { min-width: 0; max-width: 100%; }
 .home-saved-views ul { list-style: none; padding: 0; display: grid; gap: 8px; }

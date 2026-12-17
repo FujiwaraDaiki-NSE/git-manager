@@ -261,6 +261,10 @@ function projectFromSearch(search: string) {
     activityQuery: parsed.activityQuery,
     activityFilter: parsed.activityFilter as ActivityFilter,
     activityOrder: parsed.activityOrder as ActivityOrder,
+    activityAuthorFilter: parsed.activityAuthorFilter,
+    activityBranchFilter: parsed.activityBranchFilter,
+    activityStartDate: parsed.activityStartDate,
+    activityEndDate: parsed.activityEndDate,
     invalidParams: parsed.invalidParams,
 
   };
@@ -355,6 +359,23 @@ function WorkLanes({
   onShowMergedChange: (value: boolean) => void;
 }) {
   const [exportStatus, setExportStatus] = useState("");
+  const laneTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (selectedLane !== null || !laneTrigger.current) return;
+    laneTrigger.current.focus({ preventScroll: true });
+    laneTrigger.current.scrollIntoView({ block: "center" });
+    laneTrigger.current = null;
+  }, [selectedLane]);
+  const openLane = (lane: ProjectLane, trigger: HTMLButtonElement) => {
+    onSelectLane(lane);
+    laneTrigger.current = window.matchMedia("(max-width: 1199px)").matches ? trigger : null;
+    if (!laneTrigger.current) return;
+    requestAnimationFrame(() => {
+      const heading = document.getElementById("lane-detail-heading");
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: "center" });
+    });
+  };
   const normalizedQuery = normalizedSearchQuery(searchQuery);
   const checkoutPaths = useMemo(() => checkedOutWorktreePaths(project.worktrees), [project.worktrees]);
   const upstreamFilters = useMemo(() => LANE_UPSTREAM_FILTERS.map((id) => ({ id: id as LaneUpstreamFilter, label: LANE_UPSTREAM_LABELS[id] })), []);
@@ -429,7 +450,7 @@ function WorkLanes({
             {lanes.map((lane) => (
               <tr className={selectedLane === lane.id ? "is-selected" : ""} key={lane.id}>
                 <td data-label="作業">
-                  <button className="lane-name-button" type="button" onClick={() => onSelectLane(lane)}>
+                  <button className="lane-name-button" type="button" onClick={(event) => openLane(lane, event.currentTarget)}>
                     <strong>{laneLabel(lane)}</strong>
                     <code>{shortHash(lane.head)}</code>
                     <span title={lane.path ?? undefined}>{lane.path ?? "作業ディレクトリなし"}</span>
@@ -469,21 +490,18 @@ function activityAgentLabel(event: { kind?: string | null; status?: string | nul
   return event.status ? agentStateLabel(event.status) : "ブランチ状態不明";
 }
 
-function ActivityView({
-  searchQuery, onSearch, order, onOrder,
-  project,
-  filter,
-  onFilter,
-  onResetFilters,
-  onSelect,
-}: {
-  searchQuery: string; onSearch: (query: string) => void; order: ActivityOrder; onOrder: (order: ActivityOrder) => void;
+function ActivityView({ urlState, updateUrl, project, onSelect }: {
+  urlState: ReturnType<typeof projectFromSearch>;
+  updateUrl: ReturnType<typeof useProjectUrl>["update"];
   project: ProjectResponse;
-  filter: ActivityFilter;
-  onFilter: (filter: ActivityFilter) => void;
-  onResetFilters: () => void;
   onSelect: (event: ProjectEvent) => void;
 }) {
+  const {
+    activityQuery: searchQuery, activityOrder: order, activityFilter: filter,
+    activityAuthorFilter: authorFilter, activityBranchFilter: branchFilter,
+    activityStartDate: startDate, activityEndDate: endDate,
+  } = urlState;
+  const onSearch = (value: string) => updateUrl({ activityQuery: value }, "replace");
   const unifiedEvents = useMemo(() => project.events.map((event) => ({
     ...event,
     commit_hash: event.commit_hash ?? null,
@@ -497,16 +515,6 @@ function ActivityView({
     attention: event.source === "agent" ? event.attention ?? null : null,
   })), [project.events]);
   const projectIdentity = `${project.id}|${project.main_path}`;
-  type ActivityLocalFilters = { key: string; authorFilter: string; branchFilter: string; startDate: string | null; endDate: string | null };
-  const emptyLocalFilters = (key: string): ActivityLocalFilters => ({ key, authorFilter: "", branchFilter: "", startDate: null, endDate: null });
-  const [localFilters, setLocalFilters] = useState<ActivityLocalFilters>(() => emptyLocalFilters(projectIdentity));
-  const activeLocalFilters = localFilters.key === projectIdentity ? localFilters : emptyLocalFilters(projectIdentity);
-  useEffect(() => {
-    if (localFilters.key !== projectIdentity) setLocalFilters(emptyLocalFilters(projectIdentity));
-  }, [localFilters.key, projectIdentity]);
-  const updateLocalFilters = (changes: Partial<Omit<ActivityLocalFilters, "key">>) => {
-    setLocalFilters((current) => ({ ...(current.key === projectIdentity ? current : emptyLocalFilters(projectIdentity)), ...changes, key: projectIdentity }));
-  };
   const normalizedQuery = normalizedSearchQuery(searchQuery);
   const filterEvents = useMemo(() => unifiedEvents.filter((event) => {
     if (filter === "all") return true;
@@ -516,13 +524,10 @@ function ActivityView({
     if (filter === "review") return event.status === "review_required" || event.status === "reviewing" || event.agent_state === "review_required" || event.agent_state === "reviewing";
     return event.status === "waiting_for_user" || event.agent_state === "waiting_for_user";
   }), [filter, unifiedEvents]);
-  const dateRangeError = useMemo(() => activityDateRangeError(activeLocalFilters.startDate, activeLocalFilters.endDate), [activeLocalFilters.endDate, activeLocalFilters.startDate]);
+  const dateRangeError = activityDateRangeError(startDate, endDate);
   const detail = useMemo(() => filterActivityDetails(filterEvents, {
-    authorFilter: activeLocalFilters.authorFilter,
-    branchFilter: activeLocalFilters.branchFilter,
-    startDate: activeLocalFilters.startDate,
-    endDate: activeLocalFilters.endDate,
-  }), [activeLocalFilters.authorFilter, activeLocalFilters.branchFilter, activeLocalFilters.endDate, activeLocalFilters.startDate, filterEvents]);
+    authorFilter, branchFilter, startDate, endDate,
+  }), [authorFilter, branchFilter, startDate, endDate, filterEvents]);
   const events = useMemo(() => detail.records
     .filter((event) => activityMatchesSearch(event, normalizedQuery))
     .sort((a, b) => compareActivityEvents(a, b, order)), [detail.records, normalizedQuery, order]);
@@ -530,11 +535,11 @@ function ActivityView({
   const branches = useMemo(() => activityBranches(unifiedEvents), [unifiedEvents]);
   const includesUnknownAuthor = useMemo(() => hasUnknownAuthor(unifiedEvents), [unifiedEvents]);
   const includesUnknownBranch = useMemo(() => hasUnknownBranch(unifiedEvents), [unifiedEvents]);
-  const hasActiveFilters = Boolean(normalizedQuery || filter !== "all" || order !== "newest" || activeLocalFilters.authorFilter || activeLocalFilters.branchFilter || activeLocalFilters.startDate || activeLocalFilters.endDate);
+  const hasActiveFilters = Boolean(normalizedQuery || filter !== "all" || order !== "newest" || authorFilter || branchFilter || startDate || endDate);
   const viewKey = JSON.stringify([
     projectIdentity, project.range, normalizedQuery, filter, order,
-    activeLocalFilters.authorFilter, activeLocalFilters.branchFilter,
-    activeLocalFilters.startDate, activeLocalFilters.endDate,
+    authorFilter, branchFilter,
+    startDate, endDate,
   ]);
   const [page, setPage] = useState({ key: viewKey, limit: 100 });
   useEffect(() => { setPage({ key: viewKey, limit: 100 }); }, [viewKey]);
@@ -553,11 +558,10 @@ function ActivityView({
     nextRowRef.current = shown.length;
     setPage({ key: viewKey, limit: nextLimit });
   };
-  const resetFilters = () => {
-    onResetFilters();
-    setLocalFilters(emptyLocalFilters(projectIdentity));
-    setPage({ key: viewKey, limit: 100 });
-  };
+  const resetFilters = () => updateUrl({
+    activityQuery: null, activityFilter: null, activityOrder: null, event: null,
+    activityAuthorFilter: null, activityBranchFilter: null, activityStartDate: null, activityEndDate: null,
+  });
   const downloadCsv = () => {
     if (!events.length) return;
     const blob = new Blob([activityCsv(events)], { type: "text/csv;charset=utf-8" });
@@ -582,7 +586,7 @@ function ActivityView({
         <button className="subtle-button" type="button" disabled={!searchQuery} onClick={() => onSearch("")}>クリア</button>
         <label>
           <span>作成者（完全一致）</span>
-          <select aria-label="作成者で完全一致の絞り込み" value={activeLocalFilters.authorFilter} onChange={(event) => updateLocalFilters({ authorFilter: event.target.value })}>
+          <select aria-label="作成者で完全一致の絞り込み" value={authorFilter ?? ""} onChange={(event) => updateUrl({ activityAuthorFilter: event.target.value })}>
             <option value="">すべての作成者</option>
             {authors.map((author) => <option key={author} value={encodeActivityAuthor(author)}>{author}</option>)}
             {includesUnknownAuthor && <option value={UNKNOWN_AUTHOR_FILTER}>作成者未取得</option>}
@@ -590,7 +594,7 @@ function ActivityView({
         </label>
         <label>
           <span>関連ブランチ（完全一致）</span>
-          <select aria-label="関連ブランチで完全一致の絞り込み" value={activeLocalFilters.branchFilter} onChange={(event) => updateLocalFilters({ branchFilter: event.target.value })}>
+          <select aria-label="関連ブランチで完全一致の絞り込み" value={branchFilter ?? ""} onChange={(event) => updateUrl({ activityBranchFilter: event.target.value })}>
             <option value="">すべての関連ブランチ</option>
             {branches.map((branch) => <option key={branch} value={encodeActivityBranch(branch)}>{branch}</option>)}
             {includesUnknownBranch && <option value={UNKNOWN_BRANCH_FILTER}>ブランチ未取得</option>}
@@ -598,19 +602,19 @@ function ActivityView({
         </label>
         <label>
           <span>開始日（ローカル）</span>
-          <input aria-describedby={dateRangeError ? "activity-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="アクティビティの開始日" type="date" value={activeLocalFilters.startDate ?? ""} onChange={(event) => updateLocalFilters({ startDate: event.target.value || null })} />
+          <input aria-describedby={dateRangeError ? "activity-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="アクティビティの開始日" type="date" value={startDate ?? ""} onChange={(event) => updateUrl({ activityStartDate: event.target.value })} />
         </label>
         <label>
           <span>終了日（ローカル）</span>
-          <input aria-describedby={dateRangeError ? "activity-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="アクティビティの終了日" type="date" value={activeLocalFilters.endDate ?? ""} onChange={(event) => updateLocalFilters({ endDate: event.target.value || null })} />
+          <input aria-describedby={dateRangeError ? "activity-date-error" : undefined} aria-invalid={Boolean(dateRangeError)} aria-label="アクティビティの終了日" type="date" value={endDate ?? ""} onChange={(event) => updateUrl({ activityEndDate: event.target.value })} />
         </label>
         <button className="subtle-button" type="button" onClick={() => {
           const today = localCalendarDate(new Date().toISOString());
-          updateLocalFilters({ startDate: today, endDate: today });
+          updateUrl({ activityStartDate: today, activityEndDate: today });
         }}>今日</button>
         <label>
           <span>並び順</span>
-          <select aria-label="アクティビティの並び順" value={order} onChange={(event) => onOrder(event.target.value as ActivityOrder)}>
+          <select aria-label="アクティビティの並び順" value={order} onChange={(event) => updateUrl({ activityOrder: event.target.value === "newest" ? null : event.target.value })}>
             <option value="newest">新しい順</option>
             <option value="oldest">古い順</option>
           </select>
@@ -624,7 +628,7 @@ function ActivityView({
       {detail.finiteRangeUnknownDatesExcluded && detail.unknownDates > 0 && <p className="activity-explorer-date-note" role="status">日付が未取得または不正な {detail.unknownDates} 件は、指定期間に含まれると判定できないため除外しています。</p>}
       <div className="activity-filters" role="toolbar" aria-label="イベント種別">
         {activityFilters.map((item) => (
-          <button className="filter-button" aria-pressed={filter === item.id} type="button" key={item.id} onClick={() => onFilter(item.id)}>
+          <button className="filter-button" aria-pressed={filter === item.id} type="button" key={item.id} onClick={() => updateUrl({ activityFilter: item.id === "all" ? null : item.id, event: null })}>
             {item.label}
           </button>
         ))}
@@ -717,7 +721,7 @@ function LaneDetail({ lane, project, defaultBranch, onOpenGit }: { lane: Project
   return (
     <div className="selection-content">
       <div className="selection-kicker">作業レーン</div>
-      <h3>{laneLabel(lane)}</h3>
+      <h3 id="lane-detail-heading" tabIndex={-1}>{laneLabel(lane)}</h3>
       <div className="selection-badges"><span className={`lane-state ${laneStateClass(lane, defaultBranch)}`}>{laneState(lane, defaultBranch)}</span><AgentFact branch={lane.branch} task={agent} /></div>
       <dl className="selection-list">
         <div><dt>作業パス</dt><dd><code>{lane.path ?? "未取得"}</code>{lane.path && <CopyButton value={lane.path} label="作業パスをコピー" />}</dd></div>
@@ -1054,7 +1058,8 @@ export default function ProjectControl() {
   const [detailWidth, setDetailWidth] = usePaneWidth("gitdash.detail-width", 380);
   const { repos, scanning, connected, subscribeAgentEvents, projectUpdates } = useRepoStream();
   const { state: urlState, update: updateUrl } = useProjectUrl();
-  const homeQuery = useSearchParams().get("home");
+  const searchParams = useSearchParams();
+  const homeQuery = searchParams.get("home");
   const homeHref = homeReturnHref(homeQuery);
   const [project, setProject] = useState<ProjectResponse | null>(null);
   const [loadedRequest, setLoadedRequest] = useState<{ path: string; range: string } | null>(null);
@@ -1076,12 +1081,10 @@ export default function ProjectControl() {
   const requestError = projectError?.path === urlState.path && projectError.range === projectFetchRange ? projectError.message : null;
   const invalidUrlKey = urlState.invalidParams.join(",");
   const retryProject = () => setReloadToken((value) => value + 1);
-  const { laneQuery, laneFilter, laneOrder, laneAuthorFilter, laneUpstreamFilter, laneAgentFilter, activityQuery, activityFilter, activityOrder } = urlState;
+  const { laneQuery, laneFilter, laneOrder, laneAuthorFilter, laneUpstreamFilter, laneAgentFilter } = urlState;
   const setLaneQuery = (value: string) => updateUrl({ laneQuery: value }, "replace");
   const setLaneFilter = (value: LaneFilter) => updateUrl({ laneFilter: value === "all" ? null : value });
   const setLaneOrder = (value: LaneOrder) => updateUrl({ laneOrder: value === "name" ? null : value });
-  const setActivityQuery = (value: string) => updateUrl({ activityQuery: value }, "replace");
-  const setActivityOrder = (value: ActivityOrder) => updateUrl({ activityOrder: value === "newest" ? null : value });
   const gitDetail = project && panelReady ? resolveGitDetail(urlState, project.worktrees) : null;
   const gitPath = gitDetail === null ? null : gitDetail.path;
   const [copied, setCopied] = useState<string | null>(null);
@@ -1106,7 +1109,7 @@ export default function ProjectControl() {
 
   useEffect(() => {
     setProjectUrlCopyState("idle");
-  }, [urlState.at, urlState.branchRow, urlState.relationRef, urlState.event, urlState.lane, urlState.merged, urlState.path, urlState.range, urlState.tab, urlState.gitPath, urlState.gitTab, laneQuery, laneFilter, laneOrder, laneAuthorFilter, laneUpstreamFilter, laneAgentFilter, activityQuery, activityFilter, activityOrder]);
+  }, [urlState]);
 
 
   const projectUpdateToken = project ? projectUpdates.get(project.id) : undefined;
@@ -1302,10 +1305,30 @@ export default function ProjectControl() {
     }
   }, [updateUrl]);
   const closeSelection = useCallback(() => updateUrl({ event: null, lane: null, branchRow: null }), [updateUrl]);
+  const topbar = (
+    <header className="control-topbar">
+      <Link className="back-link" href={homeHref}>← プロジェクト一覧</Link>
+      <div className="control-status">
+        <span className={`connection-dot${connected ? " is-on" : ""}`} aria-hidden="true" />{connected ? "ライブ更新" : "再接続中"}
+        {isCurrentProject && project && <>
+          {((panelReady && projectLoading) || project.snapshot?.status === "refreshing") && " · 情報を更新中"}
+          <ProjectSnapshotFreshness snapshot={project.snapshot} />
+        </>}
+      </div>
+      <div className="control-topbar-tools"><ProjectSwitcher currentPath={isCurrentProject && project ? project.main_path : null} homeQuery={homeQuery} /><ThemeControl /><ShortcutHelp /><RescanControl scanning={scanning} /></div>
+    </header>
+  );
   if (urlState.invalidParams.length) {
     return <main className="control-shell" id="main-content" tabIndex={-1}>
-      <Link className="back-link" href={homeHref}>← プロジェクト一覧</Link>
-      <div className="control-state control-error" role="alert"><strong>URLの表示条件を認識できませんでした。</strong><span>確認が必要な条件: {urlState.invalidParams.join("、")}</span><button className="subtle-button" type="button" onClick={() => updateUrl(Object.fromEntries(urlState.invalidParams.map((key) => [key, null])))}>認識できない条件を解除</button></div>
+      {topbar}
+      <div className="control-state control-error" role="alert">
+        <strong>URLの表示条件を認識できませんでした。</strong>
+        {urlState.invalidParams.includes("gitPath") && <span>{!urlState.gitPath?.trim() || !searchParams.get("gitTab")
+          ? "Git詳細を開くには、gitPath と gitTab の両方が必要です。"
+          : "Git詳細のタブ名が不正です。gitTab には status、graph、branches のいずれかを指定してください。"}</span>}
+        <span>確認が必要な条件: {urlState.invalidParams.join("、")}</span>
+        <button className="subtle-button" type="button" onClick={() => updateUrl(Object.fromEntries(urlState.invalidParams.map((key) => [key, null])))}>認識できない条件を解除</button>
+      </div>
     </main>;
   }
 
@@ -1316,7 +1339,7 @@ export default function ProjectControl() {
   if (!project || !isCurrentProject) {
     return (
       <main className="control-shell" id="main-content" tabIndex={-1}>
-        <header className="control-topbar"><Link className="back-link" href={homeHref}>← プロジェクト一覧</Link><span className="connection-state"><span className={`connection-dot${connected ? " is-on" : ""}`} aria-hidden="true" />{connected ? "ライブ更新" : "再接続中"}</span></header>
+        {topbar}
         {projectRequestStatus}
       </main>
     );
@@ -1332,12 +1355,14 @@ export default function ProjectControl() {
 
   return (
     <main className="control-shell" id="main-content" tabIndex={-1}>
-      <header className="control-topbar">
-        <Link className="back-link" href={homeHref}>← プロジェクト一覧</Link>
-        <div className="control-status"><span className={`connection-dot${connected ? " is-on" : ""}`} aria-hidden="true" />{connected ? "ライブ更新" : "再接続中"}{((panelReady && projectLoading) || project.snapshot?.status === "refreshing") && " · 情報を更新中"}<ProjectSnapshotFreshness snapshot={project.snapshot} /></div>
-        <div className="control-topbar-tools"><ProjectSwitcher currentPath={project.main_path} homeQuery={homeQuery} /><ThemeControl /><ShortcutHelp /><RescanControl scanning={scanning} /></div>
-      </header>
+      {topbar}
       {panelReady && requestError !== null && <div className="project-refresh-error" role="alert"><span>最新情報を取得できませんでした。前回取得した内容を表示しています。</span><button className="subtle-button" type="button" onClick={retryProject}>再試行</button></div>}
+      {panelReady && urlState.gitPath !== null && gitDetail === null && (
+        <div className="project-refresh-error" role="alert">
+          <span>指定されたパスはこのプロジェクトのworktreeに含まれていないため、Git詳細を開けません。</span>
+          <button className="subtle-button" type="button" onClick={() => updateUrl({ gitPath: null, gitTab: null }, "replace")}>Git詳細の指定を解除</button>
+        </div>
+      )}
       <section className="control-hero" aria-labelledby="project-title">
         <div className="control-hero-main"><div className="project-identity"><h1 id="project-title">{project.name}</h1><span className="project-baseline">既定 <strong>{project.default_branch ?? "未取得"}</strong></span><span className="project-lane-count">{project.lanes.length} 作業レーン</span><span className="project-url-control"><button aria-describedby={projectUrlCopyState !== "idle" ? "project-url-copy-feedback" : undefined} className="subtle-button project-url-copy" type="button" onClick={copyCurrentProjectUrl}>{projectUrlCopyState === "success" ? "URLをコピーしました" : "この画面のURLをコピー"}</button><span aria-live="polite" className="project-url-feedback" id="project-url-copy-feedback" role={projectUrlCopyState === "error" ? "alert" : projectUrlCopyState === "success" ? "status" : undefined}>{projectUrlCopyState === "success" ? "現在のプロジェクト画面URLをコピーしました。" : projectUrlCopyState === "error" ? "URLをコピーできませんでした。ブラウザのクリップボード機能を利用できません。" : "\u00a0"}</span></span></div><details className="project-context"><summary>プロジェクトの概要・集計</summary><p className="control-description">{project.description || "説明なし"}</p><div className="control-identifiers"><code title={project.remote ?? undefined}>{project.remote ?? "リモート未取得"}</code><span>既定 <strong>{project.default_branch ?? "未取得"}</strong></span><code title={project.main_path}>{project.main_path}</code></div><div className="control-latest-git" aria-label="Git最終イベント"><span className="eyebrow">最新コミット</span>{project.latest_event ? <><strong>{project.latest_event.subject || "(no subject)"}</strong><time dateTime={project.latest_event.occurred_at ?? undefined}>{relativeTime(project.latest_event.occurred_at)} · {exactDate(project.latest_event.occurred_at)}</time><span>Git · コミット · {shortHash(project.latest_event.commit_hash)}</span></> : <span>Git · 最終イベント 未取得</span>}</div>
         <div className="control-metrics" aria-label="プロジェクト集計"><div><strong>{agentCount(project, "waiting_for_user")}</strong><span>入力待ち</span></div><div><strong>{agentCount(project, "blocked")}</strong><span>問題あり</span></div><div><strong>{agentCount(project, "active")}</strong><span>実行中</span></div><div><strong>{agentCount(project, "review_required")}</strong><span>レビュー待ち</span></div><div><strong>{agentCount(project, "merge_ready")}</strong><span title="agentによる準備完了の報告です。実際のマージ可否を保証しません。">マージ準備完了</span></div><div><strong>{project.lanes.length}</strong><span>Gitレーン</span></div></div></details></div>
@@ -1357,12 +1382,12 @@ export default function ProjectControl() {
           {panelReady ? <>
             {urlState.tab === "flow" && <><BranchTimeline onOpenGit={openGit} onRangeChange={(range) => updateUrl({ range, at: 100 })} onSelect={selectEvent} onSelectLane={selectLane} onShowMergedChange={setShowMerged} onTimelineChange={(value) => updateUrl({ at: value }, "replace")} project={project} range={urlState.range} renderSections={(notes) => <BranchFlowSections key={project.main_path} project={project} section={urlState.flowSection} onSectionChange={(flowSection) => updateUrl({ flowSection })} relationRef={urlState.relationRef} selectedLane={selectedLane} selectedRowId={urlState.branchRow} onSelect={selectEvent}>{notes}</BranchFlowSections>} selectedKey={selectedHash} selectedLane={selectedLane} selectedRowId={urlState.branchRow} showMerged={urlState.merged} timeline={urlState.at} /></>}
             {urlState.tab === "lanes" && <><WorktreeOverlaps path={project.main_path} agentTasks={project.agent_tasks} onOpenWorktree={openWorktreeGit} /><WorkLanes authorFilter={laneAuthorFilter} onAuthorFilter={(value) => updateUrl({ laneAuthorFilter: value })} upstreamFilter={laneUpstreamFilter} onUpstreamFilter={(value) => updateUrl({ laneUpstreamFilter: value === "all" ? null : value })} agentFilter={laneAgentFilter} onAgentFilter={(value) => updateUrl({ laneAgentFilter: value === "all" ? null : value })} onResetFilters={() => updateUrl({ laneQuery: null, laneFilter: null, laneAuthorFilter: null, laneUpstreamFilter: null, laneAgentFilter: null })} searchQuery={laneQuery} onSearch={setLaneQuery} filter={laneFilter} onFilter={setLaneFilter} order={laneOrder} onOrder={setLaneOrder} onOpenGit={openGit} onSelectLane={selectLane} onShowMergedChange={setShowMerged} project={project} selectedLane={selectedLane} showMerged={urlState.merged} /></>}
-            {urlState.tab === "activity" && <><div className="activity-toolbar-spacer" /> <ActivityView searchQuery={activityQuery} onSearch={setActivityQuery} order={activityOrder} onOrder={setActivityOrder} filter={activityFilter} onFilter={(filter) => updateUrl({ activityFilter: filter === "all" ? null : filter, event: null })} onResetFilters={() => updateUrl({ activityQuery: null, activityFilter: null, activityOrder: null, event: null })} onSelect={selectEvent} project={project} /></>}
+            {urlState.tab === "activity" && <><div className="activity-toolbar-spacer" /> <ActivityView urlState={urlState} updateUrl={updateUrl} onSelect={selectEvent} project={project} /></>}
             {urlState.tab === "files" && <section className="info-section" aria-labelledby="project-files-title"><div className="section-heading-row"><div><h3 id="project-files-title">ファイルを調べる</h3><p className="section-copy">指定した版の内容や変更元を確認し、無視ルール・改行・Git属性の扱いを調べられます。</p></div></div><ConflictInspector key={`conflicts:${project.main_path}`} path={project.main_path} /><TreeSizes key={`sizes:${project.main_path}`} path={project.main_path} /><ContentSearch key={`content:${project.main_path}`} path={project.main_path} /><RepositoryFiles key={`files:${project.main_path}`} path={project.main_path} remote={project.remote} /><IgnoreInspector key={`ignore:${project.main_path}`} path={project.main_path} /><FileAttributes key={`attributes:${project.main_path}`} path={project.main_path} /></section>}
             {urlState.tab === "info" && <ProjectInfo project={project} onOpenGit={openGit} onSelectLane={selectLane} />}
           </> : projectRequestStatus}
         </section>
-        {hasSelection && <PaneSeparator width={detailWidth} onChange={setDetailWidth} minimum={320} label="選択詳細の幅" />}
+        {hasSelection && <PaneSeparator width={detailWidth} onChange={setDetailWidth} minimum={320} maximum={900} label="選択詳細の幅" />}
         {hasSelection && <SelectionPane onClose={closeSelection} onOpenGit={openGit} project={project} selectedEvent={selectedEvent} selectedHash={selectedHash} selectedLane={selectedLane} />}
       </div>
       {panelReady && <GitGuide key={project.main_path} path={project.main_path} worktrees={project.worktrees} />}
