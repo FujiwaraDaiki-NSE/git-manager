@@ -1,18 +1,17 @@
-import { agentTaskState } from "./agent-overview.mjs";
+import { worktreeAgentReport } from "./worktree-tools.mjs";
 import { AGENT_DECISION_STATUSES } from "./agent-timeline-tools.mjs";
 import { shellQuote } from "./status-file-tools.mjs";
 
 export function overlapPairsWithDecisions(pairs, agentTasks, decisionsOnly) {
-  const decisions = new Map();
-  if (agentTasks !== null) {
-    for (const task of agentTasks) {
-      const status = agentTaskState(task);
-      if (task.branch && AGENT_DECISION_STATUSES.includes(status)) decisions.set(task.branch, status);
-    }
+  function decisionState({ worktree, branch }) {
+    const name = branch === null ? "(detached)" : branch?.replace(/^refs\/heads\//, "");
+    const task = agentTasks?.find(agent => agent.branch === name &&
+      AGENT_DECISION_STATUSES.includes(worktreeAgentReport({ worktree: { path: worktree }, lane: { agent } })?.status));
+    return task?.status;
   }
   return pairs.map(pair => ({
     ...pair,
-    decisionStates: pair.worktrees.map(w => decisions.get(w.branch?.replace(/^refs\/heads\//, ""))),
+    decisionStates: pair.worktrees.map(decisionState),
   })).filter(pair => !decisionsOnly || agentTasks === null || pair.decisionStates.some(Boolean));
 }
 

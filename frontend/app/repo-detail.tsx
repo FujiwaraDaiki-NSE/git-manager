@@ -357,7 +357,10 @@ function StatusPane({ repo }: { repo: Repo }) {
           <h4>表示中の選択 {selectedVisibleFiles.length} 件を差分の塊ごとにステージ</h4>
           {patch.command === null
             ? <p className="status-file-diff-note" role="status">対象外の項目があります（{patch.reasons.join("、")}）。対象外の選択を外してください。</p>
-            : <div className="status-file-diff-command"><code>{patch.command}</code><CopyButton value={patch.command} label="差分の塊ごとにステージするコマンドをコピー" /></div>}
+            : <>
+                <div className="status-file-diff-command"><code>{patch.command}</code><CopyButton value={patch.command} label="差分の塊ごとにステージするコマンドをコピー" /></div>
+                <p className="status-file-diff-note">git add -p はテキストの差分の塊だけを提示します（バイナリの変更は対象外）</p>
+              </>}
         </div>}
         {unstageCommand !== null && <div className="status-file-command-copy">
           <h4>選んだファイルをステージから外す</h4>
@@ -622,9 +625,12 @@ function BranchRow({
       {abandonedCandidate && (
         <details className="branch-state branch-command-target">
           <summary>取り込み状況を確認</summary>
-          {([["既定ブランチ（統合判定の基準）", mergeTarget], ["追跡先", branch.upstream]] as const).map(([label, target]) => (
+          {([
+            ["既定ブランチ（統合判定の基準）", mergeTarget, false],
+            ["追跡先", branch.upstream, branch.track === "[gone]"],
+          ] as const).map(([label, target, gone]) => (
             <div key={label}>
-              {label} · {target ? (
+              {label} · {gone ? "（追跡先は削除済み）" : target ? (
                 <>
                   <code>{target}</code>{" "}
                   <button

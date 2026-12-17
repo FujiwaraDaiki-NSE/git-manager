@@ -8,6 +8,7 @@ export function workspaceFollowUps(projects) {
       const time = eventTime(task.occurred_at);
       const text = [
         `${project.name} / ${task.branch}`,
+        `作業ディレクトリ: ${task.worktree}`,
         `報告日時: ${time === null ? "時刻未取得" : new Date(time).toLocaleString("ja-JP")}`,
         `報告要約: ${task.summary === null ? "報告内容なし" : task.summary}`,
         "判断してほしい点を教えてください",

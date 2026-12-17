@@ -51,9 +51,9 @@ function loadSwitcher({ react, projects, projectsError, window, repos = new Map(
   return exports.default;
 }
 
-function renderSwitcher({ open, query, projects, projectsError, repos, reposLoading, resultKind, currentPath = null, recentPaths = [] }) {
+function renderSwitcher({ open, query, projects, projectsError, repos, reposLoading, resultKind, currentPath = null, recentPaths = [], recentOnly = false }) {
   const React = require('react');
-  const initialState = [open, query, new Set(), false, recentPaths];
+  const initialState = [open, query, new Set(), false, recentPaths, false, false, false, recentOnly];
   const Switcher = loadSwitcher({
     projects, projectsError, repos, reposLoading,
     react: { ...React, useState(initial) {
@@ -129,6 +129,9 @@ test('changed file search waits for the worktree snapshot before declaring no ma
   assert.doesNotMatch(pending, /一致する|0 作業ディレクトリ/);
   const repos = new Map([[path, { path, common_dir: path, branch: 'main', entries: [{ xy: '??', path: options.query, original_path: null }] }]]);
   repos.set(scanning.path, scanning);
+  assert.match(renderSwitcher({ ...options, repos, recentOnly: true }), /0 作業ディレクトリ/);
+  repos.set(scanning.path, { ...scanning, entries: [] });
+  assert.match(renderSwitcher({ ...options, repos }), /作業ディレクトリを取得中/);
   assert.match(renderSwitcher({ ...options, repos }), /data-project-switch-result="worktree".*backend\/uv\.lock/);
   assert.match(renderSwitcher(options), /一致するプロジェクト、作業ディレクトリ、agent報告がありません/);
 });

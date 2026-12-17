@@ -1,0 +1,38 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UI改善 2026-12-17</title><style>body{font:16px/1.7 system-ui;max-width:1100px;margin:32px auto;padding:0 20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}</style>
+<h1>agent報告で絞るPR・台帳検索・質問未記載の聞き返し、ブランチ取り込み確認、add -p、サブモジュールの子の状態、日常画面のバグ修正（2026-12-17）</h1>
+<p>開始時30点 + 検証済み加点 = 30 + (5×10 + 2×1 + 1×6) = <strong>88点</strong>。加点基準による評価であり、客観的な品質保証ではありません。100点には未達です（未検証の実装は加点していません）。</p>
+<p>「再起動直後のfetch殺到」は 2026-11-21 に解消済みのため通常改善。開始時 gitdash は停止中（12/16 17:52 に停止）。起動直後の cold <code>/api/project</code> git-manager 0.65秒 → 16秒後 0.07秒（load 約8）。</p>
+
+<h2>機能追加（+5 × 10）</h2>
+<table><tr><th>改善</th><th>本番GUIでの確認</th></tr>
+<tr><td>ブランチ「作業場所なし・分岐中」「作業場所なし・追跡先消失」</td><td>design_db: fix/agent-log-calendar-date [ahead 1, behind 1162]、poc/drizzle-views / chore/disable-dependabot-version-updates [gone]</td></tr>
+<tr><td>削除候補「取り込み状況を確認」：既定ブランチと追跡先それぞれへの <code>git merge-base --is-ancestor</code></td><td>design_db feat/reviews-issue: コピーしたコマンドの終了値 origin/main=0、origin/feat/reviews-issue=1</td></tr>
+<tr><td>選択した変更ファイルの <code>git add -p -- …</code></td><td>design_db frontend/e2e/design-db-workflow.spec.ts → <code>add -p -- ':(literal)…'</code></td></tr>
+<tr><td>サブモジュールの子の変更から <code>git -C &lt;子&gt; status --short</code></td><td>OCR_PaddleOCR/PaddleOCR（一致・子に追跡済み変更あり・未追跡あり）</td></tr>
+<tr><td>ホーム書き出し「入力待ち・質問の記載なし」と聞き返す文面のコピー</td><td>design_db 9件、コピー内容にブランチ・報告日時・要約</td></tr>
+<tr><td>オープンPRを「ローカルブランチのagent報告あり」で絞り、行に報告を表示</td><td>design_db #888 / #892 / #891 に各ローカルブランチの報告</td></tr>
+<tr><td>worktree台帳検索でagent報告の要約・質問も対象</td><td>design_db「195種類」+ 変更あり → feat/ueda-888-p01（1 / 142件）、共有URLで再現</td></tr>
+<tr><td>アクティビティの作成者・ブランチ・開始日・終了日を共有URLに保存</td><td>git-manager FujiwaraDaiki-NSE + 2026-12-10 → 3 / 1065件、再読み込み後も同じ</td></tr>
+<tr><td>Ctrl K 検索結果の種類選択（すべて／プロジェクト／作業ディレクトリ／agent報告）</td><td>「design_db」: 11 / 312 / 1 → agent報告のみ 0 / 0 / 1、件数表示は維持</td></tr>
+<tr><td>Ctrl K 検索結果から <code>/</code> で検索欄へ戻る</td><td>結果リンクで <code>/</code> → 検索欄、カーソル末尾、ダイアログは開いたまま</td></tr></table>
+
+<h2>UIリッチ化（+2 × 1）</h2>
+<table><tr><th>改善</th><th>確認</th></tr>
+<tr><td>保存した表示条件の「条件の内訳」</td><td>thinkplatform + 未push + 最近の活動順 + コンパクトを保存 → 内訳が一致（検証後に削除）</td></tr></table>
+
+<h2>バグ修正（+1 × 6）</h2>
+<table><tr><th>修正</th><th>確認</th></tr>
+<tr><td>初回走査中のworktreeを「変更あり0件」と数えない（<code>git_status_pending</code>）</td><td>backend再起動直後の <code>/api/projects</code>: thinkplatform 19件・git-manager 7件が pending → 0（画面上は約2秒のため API で確認）</td></tr>
+<tr><td>agent集計ボタンの読み上げに件数と単位</td><td>「入力待ち 9ブランチ、該当するプロジェクトを表示」、取得前は「ブランチ数未取得」</td></tr>
+<tr><td>不正な gitTab / gitPath の理由表示</td><td><code>gitTab=grph</code> → 指定可能な値と解除ボタン</td></tr>
+<tr><td>プロジェクト読み込み中も Ctrl K を使える</td><td>design_db 読み込み中に切替ボタンが表示</td></tr>
+<tr><td>関係の固定を Esc で解除しても選択詳細を閉じない</td><td>design_db フロー: 1回目 Esc で選択維持、2回目で解除</td></tr>
+<tr><td>保存済みサイドバー幅で主列が潰れない</td><td>幅1000px・保存900px → サイドバー344px、主列600px</td></tr></table>
+
+<h2>未加点（実装・単体テスト済み、本番GUIで検証できず）</h2>
+<ul>
+<li>重なりペアの「判断待ちを含む組だけ」（判断待ちのある design_db に重なりが0組）</li>
+<li>狭い画面でレーン詳細へフォーカス移動（ペイン非表示で requestAnimationFrame が止まり確認不能。Esc で行へ戻るのは確認済み）</li>
+<li>フロー: 過去時点の行名から未来のコミットを開かない／追加履歴の保持／未push文言、Ctrl K 台帳到着前の「一致なし」抑止、agentタイムラインのスコープ切替・全体履歴の再取得・エラー区別</li>
+<li>Codexレビュー指摘の修正（2回、計9件採用・5件見送り）</li>
+</ul>

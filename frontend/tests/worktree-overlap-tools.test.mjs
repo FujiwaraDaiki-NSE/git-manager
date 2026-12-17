@@ -6,14 +6,26 @@ test("decision filtering checks each pair, keeping all pairs while reports are u
   const worktrees = ["a", "b", "c"].map(name => ({ worktree: `/${name}`, branch: `refs/heads/${name}`, xy: [" M"] }));
   const pairs = groupWorktreeOverlapPairs([{ path: "shared.ts", worktrees }]);
   const tasks = [
-    { branch: "a", kind: "lifecycle", status: "waiting_for_user" },
-    { branch: "b", kind: "status", status: "review_required" },
-    { branch: "c", kind: "status", status: "completed" },
+    { branch: "a", worktree: "/a", kind: "lifecycle", status: "waiting_for_user" },
+    { branch: "b", worktree: "/b", kind: "status", status: "review_required" },
+    { branch: "c", worktree: "/c", kind: "status", status: "completed" },
   ];
   assert.deepEqual(overlapPairsWithDecisions(pairs, tasks, true).map(pair => pair.decisionStates),
     [[undefined, "review_required"], ["review_required", undefined]]);
   assert.equal(overlapPairsWithDecisions(pairs, null, true).length, 3);
   assert.equal(overlapPairsWithDecisions(pairs, [], true).length, 0);
+});
+
+test("decision reports require the current worktree path even for detached HEAD", () => {
+  const pairs = groupWorktreeOverlapPairs([{ path: "shared.ts", worktrees: [
+    { worktree: "/a", branch: "refs/heads/topic", xy: [" M"] },
+    { worktree: "/b", branch: null, xy: [" M"] },
+  ] }]);
+  const tasks = [
+    { branch: "topic", worktree: "/old", kind: "status", status: "review_required" },
+    { branch: "(detached)", worktree: "/b", kind: "status", status: "waiting_for_user" },
+  ];
+  assert.deepEqual(overlapPairsWithDecisions(pairs, tasks, true)[0].decisionStates, [undefined, "waiting_for_user"]);
 });
 
 test("groups each pair by worktree path and ranks by distinct shared paths", () => {

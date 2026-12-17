@@ -538,6 +538,10 @@ function ActivityView({ urlState, updateUrl, project, onSelect }: {
   const branches = useMemo(() => activityBranches(unifiedEvents), [unifiedEvents]);
   const includesUnknownAuthor = useMemo(() => hasUnknownAuthor(unifiedEvents), [unifiedEvents]);
   const includesUnknownBranch = useMemo(() => hasUnknownBranch(unifiedEvents), [unifiedEvents]);
+  const decodedAuthor = authorFilter && authorFilter !== UNKNOWN_AUTHOR_FILTER ? decodeFilterValue(authorFilter, AUTHOR_FILTER_PREFIX).value : null;
+  const hasAuthor = decodedAuthor !== null && authors.includes(decodedAuthor);
+  const decodedBranch = branchFilter && branchFilter !== UNKNOWN_BRANCH_FILTER ? decodeFilterValue(branchFilter, BRANCH_FILTER_PREFIX).value : null;
+  const hasBranch = decodedBranch !== null && branches.includes(decodedBranch);
   const hasActiveFilters = Boolean(normalizedQuery || filter !== "all" || order !== "newest" || authorFilter || branchFilter || startDate || endDate);
   const viewKey = JSON.stringify([
     projectIdentity, project.range, normalizedQuery, filter, order,
@@ -589,22 +593,22 @@ function ActivityView({ urlState, updateUrl, project, onSelect }: {
         <button className="subtle-button" type="button" disabled={!searchQuery} onClick={() => onSearch("")}>クリア</button>
         <label>
           <span>作成者（完全一致）</span>
-          <select aria-label="作成者で完全一致の絞り込み" value={authorFilter ?? ""} onChange={(event) => updateUrl({ activityAuthorFilter: event.target.value })}>
+          <select aria-label="作成者で完全一致の絞り込み" value={hasAuthor ? encodeActivityAuthor(decodedAuthor) : authorFilter ?? ""} onChange={(event) => updateUrl({ activityAuthorFilter: event.target.value })}>
             <option value="">すべての作成者</option>
             {authors.map((author) => <option key={author} value={encodeActivityAuthor(author)}>{author}</option>)}
-            {authorFilter && authorFilter !== UNKNOWN_AUTHOR_FILTER && !authors.some((author) => encodeActivityAuthor(author) === authorFilter) && (
-              <option value={authorFilter}>{decodeFilterValue(authorFilter, AUTHOR_FILTER_PREFIX).value}（候補なし）</option>
+            {authorFilter && authorFilter !== UNKNOWN_AUTHOR_FILTER && !hasAuthor && (
+              <option value={authorFilter}>{decodedAuthor}（候補なし）</option>
             )}
             {(includesUnknownAuthor || authorFilter === UNKNOWN_AUTHOR_FILTER) && <option value={UNKNOWN_AUTHOR_FILTER}>作成者未取得</option>}
           </select>
         </label>
         <label>
           <span>関連ブランチ（完全一致）</span>
-          <select aria-label="関連ブランチで完全一致の絞り込み" value={branchFilter ?? ""} onChange={(event) => updateUrl({ activityBranchFilter: event.target.value })}>
+          <select aria-label="関連ブランチで完全一致の絞り込み" value={hasBranch ? encodeActivityBranch(decodedBranch) : branchFilter ?? ""} onChange={(event) => updateUrl({ activityBranchFilter: event.target.value })}>
             <option value="">すべての関連ブランチ</option>
             {branches.map((branch) => <option key={branch} value={encodeActivityBranch(branch)}>{branch}</option>)}
-            {branchFilter && branchFilter !== UNKNOWN_BRANCH_FILTER && !branches.some((branch) => encodeActivityBranch(branch) === branchFilter) && (
-              <option value={branchFilter}>{decodeFilterValue(branchFilter, BRANCH_FILTER_PREFIX).value}（候補なし）</option>
+            {branchFilter && branchFilter !== UNKNOWN_BRANCH_FILTER && !hasBranch && (
+              <option value={branchFilter}>{decodedBranch}（候補なし）</option>
             )}
             {(includesUnknownBranch || branchFilter === UNKNOWN_BRANCH_FILTER) && <option value={UNKNOWN_BRANCH_FILTER}>ブランチ未取得</option>}
           </select>

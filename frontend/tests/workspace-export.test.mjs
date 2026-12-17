@@ -6,7 +6,7 @@ const project = {name:' =SUM(1,2)', main_path:'/test/"a\nb"', remote:null, lane_
 const view = {query:'test', gitFilter:'dirty'};
 const time = '2026-10-09T03:50:00Z';
 test('follow-ups include only current explicit input requests without a question', () => {
-  const task = { project_id: 'p', branch: 'fix', kind: 'status', status: 'waiting_for_user', occurred_at: time, summary: 'AかBか', decision: null };
+  const task = { project_id: 'p', branch: 'fix', worktree: '/repo/fix', kind: 'status', status: 'waiting_for_user', occurred_at: time, summary: 'AかBか', decision: null };
   const rows = workspaceFollowUps([{ name: 'test', agent_tasks: [
     task,
     { ...task, branch: 'asked', decision: { question: 'どちらですか？' } },
@@ -15,7 +15,7 @@ test('follow-ups include only current explicit input requests without a question
     { ...task, branch: 'hook', kind: 'lifecycle' },
   ] }]);
   assert.deepEqual(rows.map(row => row.text), [
-    `test / fix\n報告日時: ${new Date(time).toLocaleString('ja-JP')}\n報告要約: AかBか\n判断してほしい点を教えてください`,
+    `test / fix\n作業ディレクトリ: /repo/fix\n報告日時: ${new Date(time).toLocaleString('ja-JP')}\n報告要約: AかBか\n判断してほしい点を教えてください`,
   ]);
 });
 test('CSV keeps exact selected rows, explicit unknowns, view and timestamp, and neutralizes formulas',()=>{

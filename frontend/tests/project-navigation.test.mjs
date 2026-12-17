@@ -274,6 +274,23 @@ test("選択中のタブへのクリックとキー操作は履歴を追加し�
   assert.deepEqual(ui.history.map((href) => new URL(href).searchParams.get("tab")), ["info"]);
 });
 
+test("接頭辞なしのアクティビティ条件は既存の候補を選択する", async () => {
+  const ui = navigation();
+  ui.window.location.search += "&activityAuthorFilter=Alice&activityBranchFilter=feat/ui";
+  ui.window.location.searchParams.set("tab", "activity");
+  ui.startRequest().respond({ ...fixture, events: [{ author: "Alice", branch: "feat/ui", type: "commit" }] });
+  await setImmediate();
+  const activity = find(ui.render(), (element) => element.type.name === "ActivityView");
+  const view = activity.type(activity.props);
+  for (const [label, value] of [["作成者", "Alice"], ["関連ブランチ", "feat/ui"]]) {
+    const select = find(view, (element) => element.props["aria-label"] === `${label}で完全一致の絞り込み`);
+    const options = React.Children.toArray(select.props.children);
+    assert.equal(options.length, 2);
+    assert.equal(options[1].props.children, value);
+    assert.equal(options[1].props.value, select.props.value);
+  }
+});
+
 test("アクティビティの共有条件を復元し、「今日」と一括解除は各1件だけ履歴を追加する", async () => {
   const ui = navigation();
   const { searchParams } = ui.window.location;

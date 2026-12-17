@@ -267,7 +267,13 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
   const visibleProjects = resultKind === "all" || resultKind === "project" ? matches : [];
   const visibleWorktrees = resultKind === "all" || resultKind === "worktree" ? worktreeMatches : [];
   const visibleReports = resultKind === "all" || resultKind === "report" ? reportMatches : [];
-  const worktreesLoading = showResults && hasQuery && (reposLoading || [...repos.values()].some((repo) => repo.pending && !Array.isArray(repo.entries)));
+  const worktreesLoading = useMemo(() => {
+    if (!showResults || !hasQuery) return false;
+    if (reposLoading) return true;
+    const scope = filterProjectSwitcherProjects(orderedProjects, { ...filters, query: "" });
+    const ids = new Set(scope.filter((project) => project.main_path !== null).map((project) => project.id));
+    return [...repos.values()].some((repo) => repo.pending && repo.worktree_state !== "prunable" && ids.has(repo.common_dir));
+  }, [showResults, hasQuery, reposLoading, orderedProjects, filters, repos]);
   const waitingForWorktrees = worktreesLoading && (resultKind === "all" || resultKind === "worktree");
   const worktreeCount = worktreesLoading ? "作業ディレクトリを取得中…" : `${worktreeMatches.length} 作業ディレクトリ`;
   const activeFilterLabel = favoritesOnly && recentOnly
