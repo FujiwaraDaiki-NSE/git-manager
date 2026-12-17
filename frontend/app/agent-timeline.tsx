@@ -647,8 +647,11 @@ export default function AgentTimelineSidebar({
   const [projectFilter, setProjectFilter] = useState("");
   const [decisionWorktreeFilter, setDecisionWorktreeFilter] = useState<Parameters<typeof filterTimelineDecisionWorktrees>[1]>("all");
   const [requestedHistory, setRequestedHistory] = useState<ScopedHistory | null>(null);
-  const scopedHistory = scoped && requestedHistory !== null && requestedHistory.target.projectId !== scopedProjectId
-    ? null : requestedHistory;
+  const outsideScope = scoped && requestedHistory !== null && requestedHistory.target.projectId !== scopedProjectId;
+  const scopedHistory = outsideScope ? null : requestedHistory;
+  useEffect(() => {
+    if (outsideScope && scopedProjectId !== null) setRequestedHistory(null);
+  }, [outsideScope, scopedProjectId]);
   const [historyDateTime, setHistoryDateTime] = useState("");
   const [historyProjectId, setHistoryProjectId] = useState("");
   const [firstWorktree, setFirstWorktree] = useState("");

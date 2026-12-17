@@ -55,6 +55,9 @@ import {
   activityCsv,
   activityDateRangeError,
   activityMarkdown,
+  AUTHOR_FILTER_PREFIX,
+  BRANCH_FILTER_PREFIX,
+  decodeFilterValue,
   encodeActivityAuthor,
   encodeActivityBranch,
   filterActivityDetails,
@@ -589,7 +592,10 @@ function ActivityView({ urlState, updateUrl, project, onSelect }: {
           <select aria-label="作成者で完全一致の絞り込み" value={authorFilter ?? ""} onChange={(event) => updateUrl({ activityAuthorFilter: event.target.value })}>
             <option value="">すべての作成者</option>
             {authors.map((author) => <option key={author} value={encodeActivityAuthor(author)}>{author}</option>)}
-            {includesUnknownAuthor && <option value={UNKNOWN_AUTHOR_FILTER}>作成者未取得</option>}
+            {authorFilter && authorFilter !== UNKNOWN_AUTHOR_FILTER && !authors.some((author) => encodeActivityAuthor(author) === authorFilter) && (
+              <option value={authorFilter}>{decodeFilterValue(authorFilter, AUTHOR_FILTER_PREFIX).value}（候補なし）</option>
+            )}
+            {(includesUnknownAuthor || authorFilter === UNKNOWN_AUTHOR_FILTER) && <option value={UNKNOWN_AUTHOR_FILTER}>作成者未取得</option>}
           </select>
         </label>
         <label>
@@ -597,7 +603,10 @@ function ActivityView({ urlState, updateUrl, project, onSelect }: {
           <select aria-label="関連ブランチで完全一致の絞り込み" value={branchFilter ?? ""} onChange={(event) => updateUrl({ activityBranchFilter: event.target.value })}>
             <option value="">すべての関連ブランチ</option>
             {branches.map((branch) => <option key={branch} value={encodeActivityBranch(branch)}>{branch}</option>)}
-            {includesUnknownBranch && <option value={UNKNOWN_BRANCH_FILTER}>ブランチ未取得</option>}
+            {branchFilter && branchFilter !== UNKNOWN_BRANCH_FILTER && !branches.some((branch) => encodeActivityBranch(branch) === branchFilter) && (
+              <option value={branchFilter}>{decodeFilterValue(branchFilter, BRANCH_FILTER_PREFIX).value}（候補なし）</option>
+            )}
+            {(includesUnknownBranch || branchFilter === UNKNOWN_BRANCH_FILTER) && <option value={UNKNOWN_BRANCH_FILTER}>ブランチ未取得</option>}
           </select>
         </label>
         <label>

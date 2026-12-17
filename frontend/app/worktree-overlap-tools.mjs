@@ -1,4 +1,20 @@
+import { agentTaskState } from "./agent-overview.mjs";
+import { AGENT_DECISION_STATUSES } from "./agent-timeline-tools.mjs";
 import { shellQuote } from "./status-file-tools.mjs";
+
+export function overlapPairsWithDecisions(pairs, agentTasks, decisionsOnly) {
+  const decisions = new Map();
+  if (agentTasks !== null) {
+    for (const task of agentTasks) {
+      const status = agentTaskState(task);
+      if (task.branch && AGENT_DECISION_STATUSES.includes(status)) decisions.set(task.branch, status);
+    }
+  }
+  return pairs.map(pair => ({
+    ...pair,
+    decisionStates: pair.worktrees.map(w => decisions.get(w.branch?.replace(/^refs\/heads\//, ""))),
+  })).filter(pair => !decisionsOnly || agentTasks === null || pair.decisionStates.some(Boolean));
+}
 
 export function groupWorktreeOverlapPairs(overlaps) {
   const pairs = new Map();

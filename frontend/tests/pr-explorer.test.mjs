@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 import { Children, createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import * as agentOverview from "../app/agent-overview.mjs";
 import * as projectFlow from "../app/project-flow.mjs";
 import * as prTools from "../app/pr-tools.mjs";
 import * as prFilePatch from "../app/pr-file-patch.mjs";
@@ -48,6 +49,7 @@ runInNewContext(compiled.outputText, {
       };
     }
     if (id === "./repo-stream") return { useRepoStream: () => ({ repos: worktreeFixture.repos, reposLoading: false }) };
+    if (id === "./agent-overview.mjs") return agentOverview;
     if (id === "./pr-tools.mjs") return prTools;
     if (id === "./pr-file-patch.mjs") return prFilePatch;
     if (id === "./patch-view") return () => null;
@@ -99,8 +101,8 @@ test("PR比較を閉じても選択と結果を保ち、ファイルを開いた
   const toggle = (details, open) => details.props.onToggle({ currentTarget: { open } });
   const component = (node, name) => findPrElement(node, (child) => child?.type?.name === name);
   try {
-    const [attention] = exports.default({ project: { main_path: path, github: { open }, branch_rows: [], worktrees: [] } }).props.children;
-    const comparison = component(renderWithState(attention, ["", "", false, false, "", "", "", "", "newest", false]), "OpenPullRequestCommonFiles");
+    const [attention] = exports.default({ project: { main_path: path, github: { open }, lanes: [], branch_rows: [], worktrees: [] } }).props.children;
+    const comparison = component(renderWithState(attention, ["", "", false, false, "", "", "", "", "newest", false, false]), "OpenPullRequestCommonFiles");
     const renderDetails = () => renderWithState(comparison, detailsState);
     const body = () => component(renderDetails(), "OpenPullRequestFileComparison");
     assert.equal(body(), undefined);
@@ -154,15 +156,15 @@ test("オープンPRの検索解除は検索語だけを消し、一括解除は
   };
   const older = { ...pull, number: 2, title: "古いPR", updatedAt: "2026-12-08T00:00:00Z" };
   const open = { status: "available", checked_at: null, pulls: [pull, older] };
-  const [attention] = exports.default({ project: { main_path: "/repo", github: { open }, branch_rows: [], worktrees: [] } }).props.children;
-  const filters = ["検索語", "main", true, true, "APPROVED", "SUCCESS", "same", "alice", "oldest", true];
+  const [attention] = exports.default({ project: { main_path: "/repo", github: { open }, lanes: [], branch_rows: [], worktrees: [] } }).props.children;
+  const filters = ["検索語", "main", true, true, "APPROVED", "SUCCESS", "same", "alice", "oldest", true, true];
   const render = () => renderWithState(attention, filters);
   const button = (label) => findPrElement(render(), (node) => node?.type === "button" && node.props.children === label);
   button("検索を解除").props.onClick();
-  assert.deepEqual(filters, ["", "main", true, true, "APPROVED", "SUCCESS", "same", "alice", "oldest", true]);
+  assert.deepEqual(filters, ["", "main", true, true, "APPROVED", "SUCCESS", "same", "alice", "oldest", true, true]);
   filters[0] = "検索語";
   button("絞り込みをすべて解除").props.onClick();
-  assert.deepEqual(filters, ["", "", false, false, "", "", "", "", "oldest", false]);
+  assert.deepEqual(filters, ["", "", false, false, "", "", "", "", "oldest", false, false]);
   assert.match(renderToStaticMarkup(render()), /2 \/ 2 件表示.*PR #2.*PR #1/);
 });
 
@@ -210,8 +212,8 @@ test("選んだworktreeの未コミット変更を、操作時に取得したPR�
     finally { openState = null; }
   }
   try {
-    const [attention] = exports.default({ project: { main_path: path, github: { open }, branch_rows: [], worktrees: [worktree] } }).props.children;
-    const list = render(attention, ...["", "", false, false, "", "", "", "", "newest", false].map((value) => [value]));
+    const [attention] = exports.default({ project: { main_path: path, github: { open }, lanes: [], branch_rows: [], worktrees: [worktree] } }).props.children;
+    const list = render(attention, ...["", "", false, false, "", "", "", "", "newest", false, false].map((value) => [value]));
     const comparison = find(list, (node) => node?.type?.name === "OpenPullRequestWorktreeComparison");
     const renderDetails = () => render(comparison, [hasOpened, (value) => { hasOpened = value; }]);
     assert.equal(find(renderDetails(), (node) => node?.type?.name === "OpenPullRequestWorktreeComparisonBody"), undefined);
@@ -300,9 +302,9 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、追跡
   const open = { status: "available", checked_at: null, pulls };
   let trackedOnly = false;
   function render(branchRows, query = "") {
-    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}], ["", () => {}], ["", () => {}], ["newest", () => {}], [false, () => {}]];
+    openState = [[query, () => {}], ["main", () => {}], [true, () => {}], [trackedOnly, (checked) => { trackedOnly = checked; }], ["", () => {}], ["", () => {}], ["", () => {}], ["", () => {}], ["newest", () => {}], [false, () => {}], [false, () => {}]];
     try {
-      const [component] = exports.default({ project: { github: { open, repository: "example/repo" }, branch_rows: branchRows, worktrees: [] } }).props.children;
+      const [component] = exports.default({ project: { github: { open, repository: "example/repo" }, branch_rows: branchRows, lanes: [lane], worktrees: [] } }).props.children;
       return component.type(component.props);
     } finally {
       openState = null;
@@ -335,10 +337,35 @@ test("ローカル追跡ブランチの絞り込みはPR番号を使い、追跡
   assert.match(renderToStaticMarkup(render(null)), /判定できません.*4 \/ 4 件表示/);
 });
 
+test("agent報告ありはPR番号に対応する各レーンの最新の明示報告を表示し、未取得時は保留する", () => {
+  const pull = { number: 1, title: "対象", headRefName: "topic", baseRefName: "main", headRefOid: "a".repeat(40) };
+  const fork = { ...pull, number: 2, title: "同名fork", isCrossRepository: true };
+  const agent = { kind: "status", status: "testing", summary: "動作確認", occurred_at: "2026-10-02T00:00:00Z" };
+  const lanes = [
+    { id: "a", branch: "topic", agent },
+    { id: "b", branch: "other", agent: { ...agent, status: "completed", summary: "修正済み" } },
+    { id: "c", branch: "hook", agent: { ...agent, kind: "lifecycle" } },
+  ];
+  const rows = [
+    { locals: [{ ...lanes[0], agent: null }, lanes[1]], open_pull_requests: [pull] },
+    { locals: [lanes[2]], open_pull_requests: [fork] },
+  ];
+  const open = { status: "available", checked_at: null, pulls: [pull, fork] };
+  const render = (branch_rows) => {
+    const [attention] = exports.default({ project: { github: { open }, lanes, branch_rows, worktrees: [] } }).props.children;
+    return renderToStaticMarkup(renderWithState(attention, ["", "", false, false, "", "", "", "", "newest", false, true]));
+  };
+  assert.match(render(null), /追跡情報を確認中/);
+  const html = render(rows);
+  assert.match(html, /1 \/ 2 件表示.*topic.*テスト中.*動作確認.*2026-10-02T00:00:00Z.*other.*完了.*修正済み/);
+  assert.doesNotMatch(html, /同名fork/);
+});
+
 test("オープンPRの取得結果から件数と照会時刻を表示する", () => {
   const checkedAt = Date.parse("2026-10-02T00:00:00Z") / 1000;
   const render = (open) => renderToStaticMarkup(createElement(exports.default, {
     project: {
+      lanes: [],
       main_path: "/repo",
       worktrees: [],
       branch_rows: [{
@@ -395,6 +422,7 @@ test("オープンPRの取得結果から件数と照会時刻を表示する", 
 test("照会中のオープンPRとマージ済みPRは進行中の表示を使い、取得失敗と区別する", () => {
   const render = (status, reason) => renderToStaticMarkup(createElement(exports.default, {
     project: {
+      lanes: [],
       branch_rows: [],
       observed_at: 0,
       github: { status, reason, repository: null, open: { status, reason, checked_at: null, pulls: [] } },
@@ -502,7 +530,7 @@ test("マージ済みPRのカードと表から取り込みSHAを渡す", () => 
 
 test("上限に達したPR履歴は照会件数を表示し、空の結果も照会範囲に限定する", () => {
   const render = (complete) => renderToStaticMarkup(createElement(exports.default, {
-    project: { branch_rows: [], observed_at: 0, github: { status: "available", repository: null, complete, merged_count: 2000 } },
+    project: { lanes: [], branch_rows: [], observed_at: 0, github: { status: "available", repository: null, complete, merged_count: 2000 } },
   }));
   assert.match(render(false), /PR作成日時.*マージ済みPR 2000件までを照会/);
   assert.match(render(false), /照会範囲内にマージ済みPRの記録はありません/);

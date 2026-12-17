@@ -267,8 +267,9 @@ export default function ProjectSwitcher({ currentPath, homeQuery }: { currentPat
   const visibleProjects = resultKind === "all" || resultKind === "project" ? matches : [];
   const visibleWorktrees = resultKind === "all" || resultKind === "worktree" ? worktreeMatches : [];
   const visibleReports = resultKind === "all" || resultKind === "report" ? reportMatches : [];
-  const waitingForWorktrees = hasQuery && reposLoading && (resultKind === "all" || resultKind === "worktree");
-  const worktreeCount = reposLoading ? "作業ディレクトリを取得中…" : `${worktreeMatches.length} 作業ディレクトリ`;
+  const worktreesLoading = showResults && hasQuery && (reposLoading || [...repos.values()].some((repo) => repo.pending && !Array.isArray(repo.entries)));
+  const waitingForWorktrees = worktreesLoading && (resultKind === "all" || resultKind === "worktree");
+  const worktreeCount = worktreesLoading ? "作業ディレクトリを取得中…" : `${worktreeMatches.length} 作業ディレクトリ`;
   const activeFilterLabel = favoritesOnly && recentOnly
     ? "お気に入り・最近見たもの"
     : favoritesOnly

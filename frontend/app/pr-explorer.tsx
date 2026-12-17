@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { agentStateLabel, agentTaskState } from "./agent-overview.mjs";
 import ScrollShadow from "./scroll-shadow";
 import CopyButton from "./copy-button";
 import { buildComparisonQuery, comparisonReproductionCommand } from "./commit-compare-tools.mjs";
@@ -432,9 +433,10 @@ function OpenPullRequestWorktreeComparison(props: Parameters<typeof OpenPullRequ
   </details>;
 }
 
-function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
+function OpenPullRequestAttention({ open, branchRows, lanes, path, worktrees }: {
   open: ProjectResponse["github"]["open"];
   branchRows: ProjectResponse["branch_rows"];
+  lanes: ProjectResponse["lanes"];
   path: string;
   worktrees: ProjectResponse["worktrees"];
 }) {
@@ -448,13 +450,15 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
   const [reviewer, setReviewer] = useState("");
   const [order, setOrder] = useState<"newest" | "oldest">("newest");
   const [withoutReviewRequests, setWithoutReviewRequests] = useState(false);
-  const hasFilters = query !== "" || target !== "" || excludeDraft || trackedOnly || reviewFilter !== ""
+  const [reportedOnly, setReportedOnly] = useState(false);
+  const hasFilters = query !== "" || target !== "" || excludeDraft || trackedOnly || reportedOnly || reviewFilter !== ""
     || ciFilter !== "" || sourceFilter !== "" || reviewer !== "" || withoutReviewRequests;
   const resetFilters = () => {
     setQuery("");
     setTarget("");
     setExcludeDraft(false);
     setTrackedOnly(false);
+    setReportedOnly(false);
     setReviewFilter("");
     setCiFilter("");
     setSourceFilter("");
@@ -464,7 +468,16 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
   const searchParams = useSearchParams();
   const pulls = open?.status === "available" ? Array.from(new Map(open.pulls.map((pr) => [pr.number, pr])).values()) : [];
   const targets = [...new Set(pulls.map((pr) => pr.baseRefName))].sort();
-  const trackingPending = trackedOnly && branchRows === null;
+  // ライブ更新は branch_rows のコピーではなく project.lanes に届く。
+  const agents = new Map(lanes.map((lane) => [lane.id, lane.agent]));
+  const reports = new Map(pulls.map(({ number }) => [number,
+    openPullRequestLocalLanes(branchRows, number).flatMap(({ id, branch }) => {
+      const agent = agents.get(id);
+      const status = agentTaskState(agent);
+      return agent && status && branch ? [{ id, branch, agent, status }] : [];
+    }),
+  ]));
+  const trackingPending = (trackedOnly || reportedOnly) && branchRows === null;
   let filtered = trackingPending ? null : filterOpenPullRequests(pulls, {
     query, target, excludeDraft, review: reviewFilter, ci: ciFilter, source: sourceFilter, reviewer, withoutReviewRequests,
   });
@@ -476,6 +489,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
     }
     filtered = filtered.filter((pr) => trackedNumbers.has(pr.number));
   }
+  if (filtered !== null && reportedOnly) filtered = filtered.filter((pr) => reports.get(pr.number)?.length);
   if (filtered !== null) filtered = sortOpenPullRequestsByUpdate(filtered, order);
   const incompleteReviewRequests = pulls.some((pr) => pr.reviewRequests?.complete !== true);
   const result = open?.status === "available" ? {
@@ -578,6 +592,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                   </label>
                   <label><input type="checkbox" checked={excludeDraft} onChange={(event) => setExcludeDraft(event.target.checked)} /> Draftを除く</label>
                   <label><input type="checkbox" checked={trackedOnly} disabled={branchRows === null && !trackedOnly} onChange={(event) => setTrackedOnly(event.target.checked)} /> ローカル追跡ブランチあり</label>
+                  <label><input type="checkbox" checked={reportedOnly} disabled={branchRows === null && !reportedOnly} onChange={(event) => setReportedOnly(event.target.checked)} /> ローカルブランチのagent報告あり</label>
                   <label><input type="checkbox" checked={withoutReviewRequests} onChange={(event) => setWithoutReviewRequests(event.target.checked)} /> レビュー依頼先なし</label>
                   {hasFilters && <button type="button" className="pr-explorer-clear-toolbar" onClick={resetFilters}>絞り込みをすべて解除</button>}
                   <div className="pr-explorer-copy-urls">
@@ -586,7 +601,7 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                       : <button className="copy-button" type="button" disabled>{openPullRequestCopyLabel}</button>}
                   </div>
                 </div>
-                {branchRows === null && !trackingPending && <p className="pr-explorer-inline-note" role="status">ブランチ行が未取得のため、ローカル追跡ブランチの有無を判定できません。</p>}
+                {branchRows === null && !trackingPending && <p className="pr-explorer-inline-note" role="status">ブランチ行が未取得のため、ローカル追跡ブランチとagent報告の有無を判定できません。</p>}
                 {reviewer.trim() !== "" && incompleteReviewRequests && <p className="pr-explorer-inline-note" role="status">検索対象は取得済みのユーザー名です。チームへの依頼は「一部未取得」と表示します。</p>}
                 {withoutReviewRequests && incompleteReviewRequests && <p className="pr-explorer-inline-note" role="status">レビュー依頼先が未取得・一部未取得のPRは除外しています。</p>}
                 <p className="pr-explorer-inline-note" role="status">{filtered === null ? "追跡情報を確認中" : `${filtered.length} / ${result.pulls.length} 件表示`}</p>
@@ -624,6 +639,16 @@ function OpenPullRequestAttention({ open, branchRows, path, worktrees }: {
                           <div>レビュー依頼先 {reviewRequests == null ? "未取得"
                             : reviewRequests.reviewers.length === 0 && reviewRequests.complete ? "依頼なし"
                             : <>{reviewRequests.reviewers.join("、")}{!reviewRequests.complete && <> {reviewRequests.reviewers.length > 0 && "· "}一部未取得</>}</>}</div>
+                          {reports.get(pr.number)?.map(({ id, branch, agent, status }) => (
+                            <div key={id}>agent報告 <Link href={updateProjectUrl(`/project?${searchParams.toString()}`, {
+                              tab: "lanes", lane: id, event: null, branchRow: null, relationRef: null,
+                            })}><code>{branch}</code></Link>
+                              {" · "}{agentStateLabel(status)} · {agent.summary || "報告内容なし"} · {" "}
+                              {agent.occurred_at !== null && Number.isFinite(Date.parse(agent.occurred_at))
+                                ? <time dateTime={agent.occurred_at}>{new Date(agent.occurred_at).toLocaleString("ja-JP")}</time>
+                                : "報告日時未取得"}
+                            </div>
+                          ))}
                           <div>{compareHref === null ? "PR比較用のSHA未取得"
                             : <a href={compareHref} target="_blank" rel="noreferrer">ローカルGitでPR差分を比較 <span aria-label="新しいタブで開く">↗</span></a>}</div>
                           {matchingWorktrees.map((worktree) => (
@@ -1043,7 +1068,7 @@ function MergedPullRequestExplorer({ project }: { project: ProjectResponse }) {
 export default function PullRequestExplorer({ project }: { project: ProjectResponse }) {
   return (
     <>
-      <OpenPullRequestAttention open={project.github.open} branchRows={project.branch_rows} path={project.main_path} worktrees={project.worktrees} />
+      <OpenPullRequestAttention open={project.github.open} branchRows={project.branch_rows} lanes={project.lanes} path={project.main_path} worktrees={project.worktrees} />
       <MergedPullRequestExplorer key={project.main_path} project={project} />
     </>
   );

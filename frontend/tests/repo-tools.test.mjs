@@ -63,6 +63,22 @@ test("branches without an upstream are visible only in the local group", () => {
   assert.deepEqual(visibleBranches(remotes, { ...remoteOptions, filter: "all" }), remotes);
 });
 
+test("unassigned filters require explicit local worktree and tracking facts", () => {
+  const diverged = branch("fix", { upstream: "origin/fix", track: "[ahead 1, behind 1162]" });
+  const gone = branch("old", { upstream: "origin/old", track: "[gone]", merged: true });
+  const branches = [
+    diverged, gone, branch("unknown"), branch("ahead", { track: "[ahead 1]" }),
+    { ...diverged, worktree: "/repo" }, { ...gone, worktree: undefined },
+  ];
+  const options = { query: "", filter: "unassigned-diverged", showMerged: true, sort: "name", scope: "local" };
+  assert.deepEqual(visibleBranches(branches, options), [diverged]);
+  assert.deepEqual(visibleBranches(branches, { ...options, scope: "remote" }), []);
+  const goneOptions = { ...options, filter: "unassigned-gone" };
+  assert.deepEqual(visibleBranches(branches, goneOptions), [gone]);
+  assert.deepEqual(visibleBranches(branches, { ...goneOptions, showMerged: false }), []);
+  assert.deepEqual(visibleBranches(branches, { ...goneOptions, query: "fix" }), []);
+});
+
 test("branch sorting puts missing or invalid dates last and does not mutate input", () => {
   const latest = branch("latest", { date: "2026-09-03T00:00:00Z" });
   const old = branch("old", { date: "2026-09-01T00:00:00Z" });

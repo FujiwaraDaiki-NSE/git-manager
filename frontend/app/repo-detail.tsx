@@ -24,6 +24,7 @@ import {
   STATUS_FILE_EXTENSION_NONE,
   shellQuote,
   buildStatusDiffCommands,
+  buildStatusPatchCommand,
   buildStatusStageCommands,
   buildStatusUnstageCommand,
   buildUntrackedDirectoryCommand,
@@ -66,7 +67,7 @@ type RepoDetailProps = {
 };
 
 type LoadState = "idle" | "loading" | "ready" | "error";
-type BranchFilter = "all" | "current" | "worktree" | "untracked-upstream";
+type BranchFilter = "all" | "current" | "worktree" | "untracked-upstream" | "unassigned-diverged" | "unassigned-gone";
 type BranchSort = "name" | "date";
 type StatusFileFilter = "all" | "staged" | "unstaged" | "untracked" | "conflict";
 type StatusFileOrder = "asc" | "desc";
@@ -197,6 +198,8 @@ function StatusPane({ repo }: { repo: Repo }) {
   const visibleStageFiles = visible.filter((entry) => statusStagePaths(entry).length > 0);
   const stageFiles = visibleStageFiles.filter((entry) => selectedFiles.has(fileKey(entry)));
   const stageCommands = buildStatusStageCommands(repo.path, stageFiles);
+  const hasHiddenSelection = statusFiltered && availableEntries.filter((entry) => selectedFiles.has(fileKey(entry))).length > selectedVisibleFiles.length;
+  const patch = hasHiddenSelection ? null : buildStatusPatchCommand(repo.path, selectedVisibleFiles);
   const hasHead = Boolean(repo.head);
   const unstageCommand = buildStatusUnstageCommand(repo.path, hasHead, selectedVisibleFiles, availableEntries);
   const excluded = diffCommands?.excluded;
@@ -349,6 +352,13 @@ function StatusPane({ repo }: { repo: Repo }) {
             </>}
           </div>
         )}
+        {hasHiddenSelection && <p className="status-file-diff-note" role="status">非表示の選択項目があります。差分の塊ごとにステージするには、絞り込みを解除してください。</p>}
+        {patch !== null && <div className="status-file-command-copy">
+          <h4>表示中の選択 {selectedVisibleFiles.length} 件を差分の塊ごとにステージ</h4>
+          {patch.command === null
+            ? <p className="status-file-diff-note" role="status">対象外の項目があります（{patch.reasons.join("、")}）。対象外の選択を外してください。</p>
+            : <div className="status-file-diff-command"><code>{patch.command}</code><CopyButton value={patch.command} label="差分の塊ごとにステージするコマンドをコピー" /></div>}
+        </div>}
         {unstageCommand !== null && <div className="status-file-command-copy">
           <h4>選んだファイルをステージから外す</h4>
           <div className="status-file-diff-command"><code>{unstageCommand}</code><CopyButton value={unstageCommand} label="ステージから外すコマンドをコピー" /></div>
@@ -545,12 +555,14 @@ function BranchRow({
   repos,
   onOpenWorktree,
   branch,
+  mergeTarget,
   onCopy,
 }: {
   repo: Repo;
   repos: ReadonlyMap<string, Repo>;
   onOpenWorktree: (path: string) => void;
   branch: BranchesResponse["local"][number];
+  mergeTarget: string | null;
   onCopy: (command: string) => void;
 }) {
   const collapsedMerged = branch.merged && !branch.current;
@@ -607,6 +619,29 @@ function BranchRow({
           <span className="branch-merged">統合済み</span>
         )}
       </span>
+      {abandonedCandidate && (
+        <details className="branch-state branch-command-target">
+          <summary>取り込み状況を確認</summary>
+          {([["既定ブランチ（統合判定の基準）", mergeTarget], ["追跡先", branch.upstream]] as const).map(([label, target]) => (
+            <div key={label}>
+              {label} · {target ? (
+                <>
+                  <code>{target}</code>{" "}
+                  <button
+                    type="button"
+                    className="copy"
+                    aria-label={`${label}への取り込み確認コマンドをコピー`}
+                    onClick={() => onCopy(worktreeCommand(`git merge-base --is-ancestor ${shellQuote(branch.name)} ${shellQuote(target)}`, repo.path, repo.common_dir))}
+                  >
+                    確認コマンドをコピー
+                  </button>
+                </>
+              ) : "なし"}
+            </div>
+          ))}
+          <div>実行直後に <code>echo $?</code> で終了値を確認します。0 は取り込み済み、1 は未取り込み、それ以外は判定失敗です。</div>
+        </details>
+      )}
     </div>
   );
 }
@@ -712,7 +747,7 @@ function BranchesPane({
           <div className="branch-group">
             <h4>ローカル</h4>
             {visibleLocal.map((branch) => (
-              <BranchRow key={branch.name} branch={branch} repo={repo} repos={repos} onOpenWorktree={onOpenWorktree} onCopy={onCopy} />
+              <BranchRow key={branch.name} branch={branch} mergeTarget={data.merge_target} repo={repo} repos={repos} onOpenWorktree={onOpenWorktree} onCopy={onCopy} />
             ))}
             {mergedCount > 0 && (
               <button
@@ -730,7 +765,7 @@ function BranchesPane({
           <div className="branch-group">
             <h4>リモート</h4>
             {visibleRemote.map((branch) => (
-              <BranchRow key={branch.name} branch={branch} repo={repo} repos={repos} onOpenWorktree={onOpenWorktree} onCopy={onCopy} />
+              <BranchRow key={branch.name} branch={branch} mergeTarget={data.merge_target} repo={repo} repos={repos} onOpenWorktree={onOpenWorktree} onCopy={onCopy} />
             ))}
             {visibleRemote.length === 0 && (
               <div className="muted-line">{remote.length === 0 ? "リモートブランチはありません" : "条件に一致するリモートブランチはありません"}</div>

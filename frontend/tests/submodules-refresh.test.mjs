@@ -93,6 +93,7 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   await respond(true, "uninitialized");
   const before = render(repo);
   assert.match(before, /未初期化/);
+  assert.doesNotMatch(before, /status --short/);
   assert.match(before, /現在のチェックアウト <code>未確定<\/code>/);
   assert.doesNotMatch(before, /取得できませんでした/);
   assert.doesNotMatch(before, /<output>/);
@@ -122,6 +123,7 @@ test("repo更新で再取得し、取得中の表示保持・失敗表示・成�
   assert.match(render(repo), /未初期化/);
   await respond(true);
   assert.match(render(repo), /一致/);
+  assert.match(render(repo), /git -C &#x27;\/repo\/lib&#x27; status --short --untracked-files=normal/);
   assert.match(render(repo), /一致<\/span> <span>子に追跡済み変更あり<\/span> <span>子に未追跡ファイルあり<\/span>/);
   assert.match(render(repo), /親のindex <code>a{40}<\/code>.*現在のチェックアウト <code>a{40}<\/code>/);
   assert.doesNotMatch(render(repo), /未初期化/);

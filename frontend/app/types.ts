@@ -107,6 +107,7 @@ export type Branch = {
 export type BranchesResponse = {
   local: Branch[];
   remotes: Branch[];
+  merge_target: string | null;
   command: string;
 };
 

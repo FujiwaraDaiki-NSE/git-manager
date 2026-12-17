@@ -35,6 +35,7 @@ export function activityBranches(events: ProjectEvent[]): string[];
 export function hasUnknownBranch(events: ProjectEvent[]): boolean;
 export function encodeActivityAuthor(author: string): string;
 export function encodeActivityBranch(branch: string): string;
+export function decodeFilterValue(value: string, prefix: string): { valid: boolean; value: string | null };
 export function filterActivityEvents(events: ProjectEvent[], options: ActivityFilterOptions): ProjectEvent[];
 export function filterActivityDetails(events: ProjectEvent[], options: ActivityFilterOptions): ActivityExplorerDetails;
 export function activityCsv(events: ProjectEvent[]): string;

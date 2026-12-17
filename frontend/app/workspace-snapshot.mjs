@@ -1,3 +1,21 @@
+import { agentReportKey, eventTime } from "./agent-overview.mjs";
+import { currentAgentTasks } from "./agent-timeline-tools.mjs";
+
+export function workspaceFollowUps(projects) {
+  return currentAgentTasks(projects)
+    .filter(({ task }) => task.status === "waiting_for_user" && !task.decision?.question?.trim())
+    .map(({ project, task }) => {
+      const time = eventTime(task.occurred_at);
+      const text = [
+        `${project.name} / ${task.branch}`,
+        `報告日時: ${time === null ? "時刻未取得" : new Date(time).toLocaleString("ja-JP")}`,
+        `報告要約: ${task.summary === null ? "報告内容なし" : task.summary}`,
+        "判断してほしい点を教えてください",
+      ].join("\n");
+      return { key: agentReportKey(task), text };
+    });
+}
+
 export function workspaceSnapshot(projects, view, capturedAt) {
   return JSON.stringify({
     format: "gitdash-projects-v1", capturedAt, view,

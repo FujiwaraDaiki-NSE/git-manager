@@ -3,8 +3,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { agentStateLabel, agentTaskState } from "./agent-overview.mjs";
 import { fileStatusDescription } from "./file-status.mjs";
 import { shellQuote } from "./status-file-tools.mjs";
-import { buildWorktreeOverlapDiffCommand, groupWorktreeOverlapPairs } from "./worktree-overlap-tools.mjs";
-import type { WorktreeOverlap, WorktreeOverlapPair } from "./worktree-overlap-tools.mjs";
+import { buildWorktreeOverlapDiffCommand, groupWorktreeOverlapPairs, overlapPairsWithDecisions } from "./worktree-overlap-tools.mjs";
+import type { WorktreeOverlap, ReportedOverlapPair } from "./worktree-overlap-tools.mjs";
 import CopyButton from "./copy-button";
 import CommitFiles from "./commit-files";
 import PatchView from "./patch-view";
@@ -124,14 +124,17 @@ function isUntrackedOnlyOverlap(item: WorktreeOverlap) {
   return item.worktrees.length > 0 && item.worktrees.every(worktree => worktree.xy.length > 0 && worktree.xy.every(xy => xy === "??"));
 }
 
-function WorktreePairDetails({ pair }: { pair: WorktreeOverlapPair }) {
+function WorktreePairDetails({ pair }: { pair: ReportedOverlapPair }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [left, right] = pair.worktrees;
   const activeSelectedPath = selectedPath !== null && pair.paths.includes(selectedPath) ? selectedPath : null;
   const command = buildWorktreeOverlapDiffCommand(left.worktree, right.worktree, activeSelectedPath);
   return <details className="tag-explorer-commit">
     <summary className="tag-explorer-collapse-label">
-      <strong>{overlapBranchLabel(left.branch)} ／ {overlapBranchLabel(right.branch)}</strong>（{pair.paths.length}件）
+      <strong>{pair.worktrees.map((w, index) => {
+        const state = pair.decisionStates[index];
+        return overlapBranchLabel(w.branch) + (state ? `（${agentStateLabel(state)}）` : "");
+      }).join(" ／ ")}</strong>（{pair.paths.length}件）
     </summary>
     <div className="tag-explorer-commit-meta"><code>{left.worktree}</code><code>{right.worktree}</code></div>
     <ul className="repository-investigation-list">
@@ -163,6 +166,7 @@ function Investigation(props: InvestigationProps) {
   const [pageLoading, setPageLoading] = useState<string | null>(null);
   const [overlapWorktree, setOverlapWorktree] = useState("");
   const [excludeUntrackedOnly, setExcludeUntrackedOnly] = useState(false);
+  const [decisionsOnly, setDecisionsOnly] = useState(false);
   const [tipsOnly, setTipsOnly] = useState(false);
   const [overlapPathQuery, setOverlapPathQuery] = useState("");
   const visibleOverlaps = data?.overlaps?.filter(item => !excludeUntrackedOnly || !isUntrackedOnlyOverlap(item));
@@ -172,6 +176,7 @@ function Investigation(props: InvestigationProps) {
   const matchingOverlaps = overlaps?.filter(item => overlapPathTerm === "" || item.path?.toLowerCase().includes(overlapPathTerm));
   const overlapPairs = visibleOverlaps && groupWorktreeOverlapPairs(visibleOverlaps)
     .filter(pair => overlapWorktree === "" || pair.worktrees.some(w => w.worktree === overlapWorktree));
+  const shownPairs = kind === "overlaps" && overlapPairs && overlapPairsWithDecisions(overlapPairs, props.agentTasks, decisionsOnly);
   const overlappingPaths = overlaps && new Set(overlaps.map(item => item.path).filter(Boolean));
   const overlappingWorktrees = overlaps && new Set(overlaps.flatMap(item => item.worktrees.map(w => w.worktree)).filter(Boolean));
   const commits = tipsOnly ? data?.commits?.filter(c => c.is_tip === true) : data?.commits;
@@ -280,9 +285,17 @@ function Investigation(props: InvestigationProps) {
               </select>
             </label>}
           </div>}
-          {kind === "overlaps" && overlapPairs && overlapPairs.length > 0 && <section className="tag-explorer-detail">
-            <div className="tag-explorer-detail-heading"><h3>worktreeの組別（重複パスが多い順）</h3></div>
-            {overlapPairs.map(pair => <WorktreePairDetails key={pair.key} pair={pair} />)}
+          {kind === "overlaps" && overlapPairs && overlapPairs.length > 0 && shownPairs && <section className="tag-explorer-detail">
+            <div className="tag-explorer-detail-heading">
+              <h3>worktreeの組別（重複パスが多い順）</h3>
+              <label className="tag-explorer-collapse">
+                <input type="checkbox" disabled={props.agentTasks === null} checked={props.agentTasks !== null && decisionsOnly} onChange={e => setDecisionsOnly(e.target.checked)} />
+                判断待ちを含む組だけ
+              </label>
+              {props.agentTasks === null ? <span>agent報告未取得のため絞り込めません。</span>
+                : decisionsOnly && <span>該当 {shownPairs.length}組</span>}
+            </div>
+            {shownPairs.map(pair => <WorktreePairDetails key={pair.key} pair={pair} />)}
           </section>}
           {kind === "overlaps" && !overlaps && <p className="tag-explorer-note">重複パスは未取得です。</p>}
           {kind === "overlaps" && matchingOverlaps && (

@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildWorktreeOverlapDiffCommand, groupWorktreeOverlapPairs } from "../app/worktree-overlap-tools.mjs";
+import { buildWorktreeOverlapDiffCommand, groupWorktreeOverlapPairs, overlapPairsWithDecisions } from "../app/worktree-overlap-tools.mjs";
+
+test("decision filtering checks each pair, keeping all pairs while reports are unavailable", () => {
+  const worktrees = ["a", "b", "c"].map(name => ({ worktree: `/${name}`, branch: `refs/heads/${name}`, xy: [" M"] }));
+  const pairs = groupWorktreeOverlapPairs([{ path: "shared.ts", worktrees }]);
+  const tasks = [
+    { branch: "a", kind: "lifecycle", status: "waiting_for_user" },
+    { branch: "b", kind: "status", status: "review_required" },
+    { branch: "c", kind: "status", status: "completed" },
+  ];
+  assert.deepEqual(overlapPairsWithDecisions(pairs, tasks, true).map(pair => pair.decisionStates),
+    [[undefined, "review_required"], ["review_required", undefined]]);
+  assert.equal(overlapPairsWithDecisions(pairs, null, true).length, 3);
+  assert.equal(overlapPairsWithDecisions(pairs, [], true).length, 0);
+});
 
 test("groups each pair by worktree path and ranks by distinct shared paths", () => {
   const a = { worktree: "/repo/a", branch: "refs/heads/topic", xy: [" M"] };

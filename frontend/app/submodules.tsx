@@ -137,7 +137,8 @@ export default function Submodules({ repo }: { repo: Repo }) {
           {recorded !== null && <RecordedChanges key={recorded.recordedCommit} {...recorded} />}
           {historySourceUrl !== null && hasHead && <a className="subtle-button" href={buildRepositoryFileHistoryHref(historySourceUrl, path, head, entry.path, false)}>親での参照更新履歴</a>}
           {entry.status === "same" && <p>親リポジトリの記録コミットと一致しています。</p>}
-          {submoduleCommands(entry.status, entry.path, path, entry.recorded_commit, entry.checkout_commit).map(({ meaning, command }) => <div key={command}>
+          {submoduleCommands(entry.status, entry.path, path, entry.recorded_commit, entry.checkout_commit,
+            childHasTrackedChanges || childHasUntrackedFiles).map(({ meaning, command }) => <div key={command}>
             <p>{meaning}</p><code>{command}</code> <CopyButton value={command} label={`${entry.path}: ${command} をコピー`} />
           </div>)}
         </details>;

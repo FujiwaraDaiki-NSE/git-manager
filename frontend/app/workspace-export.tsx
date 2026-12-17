@@ -1,12 +1,13 @@
 "use client";
 import { useMemo, useState } from "react";
 import CopyButton from "./copy-button";
-import { workspaceCsv, workspaceMarkdown, workspaceSnapshot } from "./workspace-snapshot.mjs";
+import { workspaceCsv, workspaceFollowUps, workspaceMarkdown, workspaceSnapshot } from "./workspace-snapshot.mjs";
 import type { ProjectSummary } from "./types";
 import "./workspace-export.css";
 
 export default function WorkspaceExport({ projects, view, disabled }: { projects: ProjectSummary[]; view: object; disabled: boolean }) {
   const [error, setError] = useState(false);
+  const followUps = useMemo(() => workspaceFollowUps(projects), [projects]);
   const markdown = useMemo(() => workspaceMarkdown(projects, view, new Date().toISOString()), [projects, view]);
   const save = (format: "json" | "csv") => {
     setError(false);
@@ -26,6 +27,13 @@ export default function WorkspaceExport({ projects, view, disabled }: { projects
     <button type="button" onClick={() => save("json")} disabled={unavailable} title="表示中のプロジェクトと検索条件をJSONで保存">表示中の一覧をJSON保存</button>
     <button type="button" onClick={() => save("csv")} disabled={unavailable}>表示中の一覧をCSV保存</button>
     <CopyButton value={markdown} label="表示中の一覧をMarkdownでコピー" />
+    {!unavailable && followUps.length > 0 && <details>
+      <summary>入力待ち・質問の記載なし（{followUps.length}件）</summary>
+      {followUps.map(({ key, text }) => <div key={key}>
+        <p>{text}</p>
+        <CopyButton value={text} label="聞き返す文面をコピー" />
+      </div>)}
+    </details>}
     {error && <span role="alert">ファイルを作成できませんでした。</span>}
   </fieldset>;
 }

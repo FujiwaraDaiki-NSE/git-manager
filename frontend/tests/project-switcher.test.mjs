@@ -123,7 +123,12 @@ test('changed file search waits for the worktree snapshot before declaring no ma
   const waiting = renderSwitcher({ ...options, reposLoading: true });
   assert.match(waiting, /作業ディレクトリを取得中/);
   assert.doesNotMatch(waiting, /一致する|0 作業ディレクトリ/);
+  const scanning = { path: '/linked', common_dir: path, pending: true };
+  const pending = renderSwitcher({ ...options, repos: new Map([[scanning.path, scanning]]) });
+  assert.match(pending, /作業ディレクトリを取得中/);
+  assert.doesNotMatch(pending, /一致する|0 作業ディレクトリ/);
   const repos = new Map([[path, { path, common_dir: path, branch: 'main', entries: [{ xy: '??', path: options.query, original_path: null }] }]]);
+  repos.set(scanning.path, scanning);
   assert.match(renderSwitcher({ ...options, repos }), /data-project-switch-result="worktree".*backend\/uv\.lock/);
   assert.match(renderSwitcher(options), /一致するプロジェクト、作業ディレクトリ、agent報告がありません/);
 });

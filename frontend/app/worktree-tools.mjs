@@ -541,6 +541,7 @@ export function worktreeBranchLabel(row) {
 function searchableValues(row) {
   const worktree = row.worktree;
   const lane = row.lane;
+  const agent = worktreeAgentReport(row) === null ? null : lane.agent;
   return [
     worktree.path,
     basename(worktree.path),
@@ -549,6 +550,8 @@ function searchableValues(row) {
     lane?.id,
     lane?.name,
     lane?.branch,
+    agent?.summary,
+    agent?.decision?.question,
     worktreeState(worktree),
     ...worktreeStateTokens(worktree),
     worktreeHealth(row),

@@ -1,10 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workspaceCsv, workspaceMarkdown, workspaceSnapshot} from '../app/workspace-snapshot.mjs';
+import {workspaceCsv, workspaceFollowUps, workspaceMarkdown, workspaceSnapshot} from '../app/workspace-snapshot.mjs';
 
 const project = {name:' =SUM(1,2)', main_path:'/test/"a\nb"', remote:null, lane_count:null, worktree_count:0, git:{dirty:2,conflict:null,ahead:0,behind:1},git_status_available:true,git_status_failed:0,agent_state:null};
 const view = {query:'test', gitFilter:'dirty'};
 const time = '2026-10-09T03:50:00Z';
+test('follow-ups include only current explicit input requests without a question', () => {
+  const task = { project_id: 'p', branch: 'fix', kind: 'status', status: 'waiting_for_user', occurred_at: time, summary: 'AかBか', decision: null };
+  const rows = workspaceFollowUps([{ name: 'test', agent_tasks: [
+    task,
+    { ...task, branch: 'asked', decision: { question: 'どちらですか？' } },
+    { ...task, branch: 'done' },
+    { ...task, branch: 'done', status: 'completed' },
+    { ...task, branch: 'hook', kind: 'lifecycle' },
+  ] }]);
+  assert.deepEqual(rows.map(row => row.text), [
+    `test / fix\n報告日時: ${new Date(time).toLocaleString('ja-JP')}\n報告要約: AかBか\n判断してほしい点を教えてください`,
+  ]);
+});
 test('CSV keeps exact selected rows, explicit unknowns, view and timestamp, and neutralizes formulas',()=>{
   const csv = workspaceCsv([project],view,time);
   assert.ok(csv.startsWith('\uFEFF'));

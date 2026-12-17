@@ -37,4 +37,5 @@ export declare function canUnstageStatusFile(hasHead: boolean, entry: Entry): bo
 export declare function buildStatusUnstageCommand(repoPath: string, hasHead: boolean, selectedEntries: Entry[], allEntries: Entry[]): string | null;
 export declare function statusStagePaths(entry: Entry): string[];
 export declare function buildStatusStageCommands(repoPath: string, entries: Entry[]): { dryRun: string; add: string } | null;
+export declare function buildStatusPatchCommand(repoPath: string, entries: Entry[]): { command: string | null; reasons: string[] } | null;
 export declare function buildStatusDiffCommands(repoPath: string, entries: Entry[]): StatusFileDiffCommands;

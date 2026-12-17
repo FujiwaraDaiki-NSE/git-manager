@@ -8,6 +8,7 @@ import {
   STATUS_FILE_DIRECTORY_ROOT,
   STATUS_FILE_EXTENSION_NONE,
   buildStatusDiffCommands,
+  buildStatusPatchCommand,
   buildStatusStageCommands,
   buildStatusUnstageCommand,
   buildUntrackedDirectoryCommand,
@@ -125,6 +126,19 @@ test("stage commands target exactly the selected literal paths", (t) => {
   assert.equal(git("diff", "--cached", "--name-only"), "");
   execSync(commands.add);
   assert.deepEqual(git("diff", "--cached", "--name-only", "-z").split("\0"), ["literal[ab].txt", "space 'file", ""]);
+});
+
+test("patch staging quotes each selected path and rejects the entire mixed selection", () => {
+  const file = { xy: ".M", path: "src/a [1].ts", original_path: null, regular_file: true };
+  const build = (...entries) => buildStatusPatchCommand("/repo", entries);
+  assert.equal(build(), null);
+  assert.equal(build(file, { ...file, xy: "MM", path: "it's" }).command,
+    "git -C '/repo' add -p -- ':(literal)src/a [1].ts' ':(literal)it'\\''s'");
+  for (const invalid of [{ xy: "??" }, { xy: "UU" }, { xy: "M." }, { regular_file: false }, { regular_file: undefined }]) {
+    const result = build(file, { ...file, path: "other", ...invalid });
+    assert.equal(result.command, null);
+    assert.ok(result.reasons.length > 0);
+  }
 });
 
 test("only a worktree rename with both paths adds its source to the stage command", () => {

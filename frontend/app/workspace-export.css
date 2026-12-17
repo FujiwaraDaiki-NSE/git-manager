@@ -17,3 +17,6 @@
 .workspace-export button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .workspace-export > button:not(:disabled):hover { background: var(--hover); }
 .workspace-export .copy-button { white-space: normal; }
+.workspace-export details { flex-basis: 100%; min-width: 0; font: 13px/1.6 var(--sans); }
+.workspace-export summary { cursor: pointer; color: var(--accent); }
+.workspace-export details p { margin: 10px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }

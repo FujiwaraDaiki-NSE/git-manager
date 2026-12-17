@@ -218,6 +218,22 @@ export function buildStatusStageCommands(repoPath, entries) {
   return { dryRun: `${command} --dry-run -- ${pathspecs}`, add: `${command} -- ${pathspecs}` };
 }
 
+export function buildStatusPatchCommand(repoPath, entries) {
+  if (entries.length === 0) return null;
+  const reasons = new Set();
+  for (const entry of entries) {
+    const kind = entryKind(entry);
+    if (kind === "untracked") reasons.add("未追跡");
+    else if (kind === "conflict") reasons.add("競合中");
+    else if (kind !== "tracked" || entry.path.includes("\uFFFD") || entry.path.endsWith("/")) reasons.add("状態またはパスが不明");
+    else if (entry.regular_file !== true) reasons.add("通常ファイルと確認できない");
+    else if (!fileStatusGroups(entry.xy).unstaged) reasons.add("未ステージの変更なし");
+  }
+  if (reasons.size > 0) return { command: null, reasons: [...reasons] };
+  const paths = entries.map((entry) => literalPathspec(entry.path)).join(" ");
+  return { command: `git -C ${shellQuote(repoPath)} add -p -- ${paths}`, reasons: [] };
+}
+
 function diffCommand(repoPath, mode, paths, check) {
   if (paths.length === 0) return null;
   const cached = mode === "staged" ? " --cached" : "";

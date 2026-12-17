@@ -239,6 +239,20 @@ test("inventory shows only explicit agent reports attributed to that exact workt
   }
 });
 
+test("worktree search combines Git filters with summaries and questions from exact explicit reports", () => {
+  const rows = ["/repo/main", "/repo/other", "/repo/hook", "/repo/clean"].map((path) => {
+    const agent = {
+      worktree: path === "/repo/other" ? "/repo/main" : path,
+      kind: path === "/repo/hook" ? "lifecycle" : "status",
+      status: "waiting_for_user", summary: "認証を修正", decision: { question: "公開しますか？" },
+    };
+    return { worktree: worktree({ path }), lane: lane(path, { agent, dirty: path !== "/repo/clean" }) };
+  });
+  for (const query of ["認証", "公開"]) {
+    assert.deepEqual(filterWorktreeInventory(rows, filterOptions({ query, health: "dirty" })), [rows[0]]);
+  }
+});
+
 test("the decision filter uses timeline decision statuses only on the reported worktree path", () => {
   const statuses = ["waiting_for_user", "review_required", "merge_ready", "blocked", "implementing", "waiting_for_user"];
   const rows = statuses.map((status, index) => {

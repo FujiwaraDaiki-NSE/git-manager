@@ -176,14 +176,15 @@ def get_branches(repo: str) -> dict[str, Any] | None:
         return None
     default_branch = gitinfo.default_branch(repo)
     default_local_ref = f"refs/heads/{default_branch}" if default_branch is not None else None
+    merge_target = f"refs/remotes/origin/{default_branch}" if default_branch else None
     merged: set[str] | None = None
-    if default_branch:
+    if merge_target is not None:
         merged_raw = gitinfo._run(
             repo,
             [
                 "branch",
                 "--merged",
-                f"refs/remotes/origin/{default_branch}",
+                merge_target,
                 "--format=%(refname:short)",
             ],
         )
@@ -208,6 +209,7 @@ def get_branches(repo: str) -> dict[str, Any] | None:
     return {
         "local": local,
         "remotes": remotes,
+        "merge_target": merge_target,
         "command": "git branch -vv",
     }
 

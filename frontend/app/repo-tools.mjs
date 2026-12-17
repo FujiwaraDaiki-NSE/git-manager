@@ -11,6 +11,8 @@ export const BRANCH_FILTERS = [
   { key: "current", label: "現在" },
   { key: "worktree", label: "作業場所あり" },
   { key: "untracked-upstream", label: "追跡先なし" },
+  { key: "unassigned-diverged", label: "作業場所なし・分岐中" },
+  { key: "unassigned-gone", label: "作業場所なし・追跡先消失" },
 ];
 
 export const BRANCH_SORTS = [
@@ -38,6 +40,9 @@ export function branchMatchesFilter(branch, filter, scope) {
   if (filter === "current") return branch.current === true;
   if (filter === "worktree") return typeof branch.worktree === "string" && branch.worktree.length > 0;
   if (filter === "untracked-upstream") return scope === "local" && branch.upstream === null;
+  if (scope !== "local" || branch.worktree !== null) return false;
+  if (filter === "unassigned-diverged") return /^\[ahead [1-9]\d*, behind [1-9]\d*\]$/.test(branch.track);
+  if (filter === "unassigned-gone") return branch.track === "[gone]";
   return false;
 }
 

@@ -132,7 +132,7 @@ export function encodeActivityBranch(branch) {
   return encodeFilterValue(BRANCH_FILTER_PREFIX, branch);
 }
 
-function decodeFilterValue(value, prefix) {
+export function decodeFilterValue(value, prefix) {
   if (typeof value !== "string" || !value.startsWith(prefix)) return { valid: true, value };
   const encoded = value.slice(prefix.length);
   if (encoded.length === 0) return { valid: false, value: null };

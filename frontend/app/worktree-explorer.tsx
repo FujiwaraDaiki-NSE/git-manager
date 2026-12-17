@@ -566,7 +566,7 @@ export default function WorktreeExplorer({ project, onOpenGit, onSelectLane }: W
       <div className="worktree-explorer-toolbar">
         <label className="worktree-explorer-search">
           <span className="sr-only">作業ツリーを検索</span>
-          <input ref={searchInput} type="search" value={query} placeholder="パス・ブランチ・HEADを検索" onChange={(event) => updateFilters({ query: event.target.value })} />
+          <input ref={searchInput} type="search" value={query} placeholder="パス・ブランチ・HEAD・agentの要約・質問を検索" onChange={(event) => updateFilters({ query: event.target.value })} />
         </label>
         <div className="worktree-explorer-toolbar-controls">
           <label className="worktree-explorer-order">

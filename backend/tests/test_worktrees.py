@@ -102,6 +102,7 @@ def test_branches_include_worktree_path(
     repo, worktree = repo_with_worktree
     result = detail.get_branches(str(repo))
     assert result is not None
+    assert result["merge_target"] is None
     feature = next(branch for branch in result["local"] if branch["name"] == "feature")
     assert feature["worktree"] == str(worktree)
     assert next(branch for branch in result["local"] if branch["name"] == "main")["worktree"] == str(repo)
@@ -117,6 +118,7 @@ def test_branch_details_identify_default_without_changing_merged_status(repo_wit
 
     result = detail.get_branches(str(repo))
     assert result is not None
+    assert result["merge_target"] == "refs/remotes/origin/main"
     default, = [branch for branch in result["local"] if branch["is_default"]]
     assert default["name"] == "heads/main"
     assert default["merged"] is True
